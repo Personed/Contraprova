@@ -1,110 +1,81 @@
-# Validação, piloto e reversão
+# Validação da v1.0 Comercial
 
-[SDD](SDD.md) · [Plano e dependências](TASKS.md) · [Detalhamento do M0](P0.md) · [Decisão de lançamento](https://github.com/Personed/Contraprova/issues/24)
+[SDD](SDD.md) · [Plano de execução](TASKS.md) · [P0](P0.md) · [Aceite da versão](https://github.com/Personed/Contraprova/issues/26)
 
-Esta é a matriz de aceite para as entregas futuras. Um resultado do laboratório serve de referência. A comprovação da integração deve usar as versões que serão distribuídas, com a API, o painel, o MCP, o executor e as dependências habilitadas em homologação.
+Este roteiro especifica ensaios a executar. A publicação do planejamento e a CI da documentação não comprovam a implementação. A decisão comercial requer **quatro resultados positivos para a mesma revisão**.
 
-## 1. Preparar a execução
+## 1. Integridade obrigatória · M0
 
-1. Registrar commits do Contraprova, Brain e Krygo, versões do runtime e do compilador, backend, digest das imagens, banco, sistema e configuração dos limites. Identificar a revisão em cada relatório.
-2. Usar dois espaços de teste com projetos homônimos e dados sintéticos distintos. Preparar titular, editor revisor, leitor e dois agentes com credenciais separadas. Manter o executor em máquina de teste descartável.
-3. Preparar os dois fluxos abaixo com o GitHub App de homologação. Nos testes automáticos de unidade e integração, usar respostas controladas para atrasos, falhas e atualização de PR.
-4. Salvar uma cópia restaurável antes da migração. Usar marcadores fictícios identificáveis para verificar que dados restritos não aparecem nas saídas públicas.
-5. Registrar o início do ensaio, primeira medição válida, detecção da divergência, aprovação da correção e consulta pelo segundo agente. Indicar a origem dos tempos e as interrupções simuladas.
+Executar os [cenários completos](P0.md) antes de qualquer funcionalidade. Repetir no candidato comercial. Anexar à issue correspondente o teste que falha na revisão de origem, o controle positivo, os casos negativos, o argumento de correção e a CI da correção.
 
-## 2. Fluxo de aceite comum
-
-| Etapa | Ação | Evidência para aceitar |
+| Frente | Ensaio exigido | Condição de aprovação |
 |---|---|---|
-| Configuração | Associar repositório e perfil pelo painel e conectar um cliente MCP | Um projeto, uma configuração e lista de ferramentas compatível com o papel |
-| Decisão | Registrar a decisão e criar um rascunho com entrada e unidade | O rascunho referencia a decisão e ainda não autoriza execução automática |
-| Aprovação | Titular confere a regra e fixa a referência | Revisão imutável com revisor, data e vínculo da referência |
-| Coordenação | Dois agentes solicitam a mesma tarefa e depois o segundo assume outra | Uma única reserva por tarefa e checkpoint com arquivos e revisão |
-| Análise | Abrir PRs e formar lote explícito | Check identifica base, participantes, política, cobertura e revisão medida |
-| Investigação | Comparar cada estado e abrir o caso | O mínimo corresponde ao cenário. Falhas da base e estados incertos aparecem separados |
-| Correção | Tentar um resultado sem relação, depois executar o ajuste equivalente | Recusa do primeiro e aceite do segundo com o vínculo de prova preservado |
-| Retomada | Outro agente recupera o histórico por MCP | Decisão, tarefa e prova correspondem à mesma entrega e respeitam o escopo |
+| [#1](https://github.com/Personed/Contraprova/issues/1) · Cobertura | Abrir A+B+C. Tentar fechar apenas com `trace`. Repetir com `ledger-fix` e com duas resoluções concorrentes | A prova alheia recebe 409. A correção com 8/8 estados e mapeamento válido encerra somente o caso correspondente, uma vez |
+| [#1](https://github.com/Personed/Contraprova/issues/1) · Propriedades | Variar isoladamente cada uma das 62 posições para lotes de 1 a 5 mudanças. Forçar duplicação, ausência, troca, erro e divergência | Todas as variantes inválidas são recusadas. Aceitar a matriz íntegra de cada tamanho |
+| [#2](https://github.com/Personed/Contraprova/issues/2) · Origem | Exercitar as transições de origem, inversões, reenvios e gravações concorrentes, inclusive após reinício | Após falha do executor, nenhuma importação resolve o caso ou rebaixa a exigência. O executor pode provar a correção |
+| [#3](https://github.com/Personed/Contraprova/issues/3) · Check | Alterar base, PR, regra, política ou geração em cada etapa. Atrasar webhook e resposta. Simular falha de leitura | Sem autorização de sucesso diante de divergência ou incerteza. Mudança durante o envio é detectada e reconciliada. Sem duplicar trabalho ou cota |
+| M0 · Banco | Repetir e interromper a migração num PostgreSQL descartável. Restaurar em outro destino de teste | IDs, vínculos, origem exigida e auditoria preservados. Dados ambíguos não habilitam resolução automática |
 
-### Perfil A · adaptador externo
+**Bloqueio operacional.** Somente prosseguir após fechar as três issues e o [M0](https://github.com/Personed/Contraprova/milestone/1). Reabrir qualquer P0 suspende toda funcionalidade e invalida o aceite comercial até nova verificação.
 
-Usar o [exemplo de débito por geração](../LABORATORIO.md) e o [procedimento do executor](../EXECUTOR.md). Medir `stream`, `router`, `ledger`, `batch` e `model` nessa ordem. A entrada tem total 1.200 tokens. Repetir com `ledger-fix` no lugar de `ledger`.
+## 2. Brain embutido · M2
 
-| Medida | Antes | Depois |
-|---|---:|---:|
-| Estados medidos | 32 | 32 |
-| Estados aprovados | 30 | 32 |
-| Estados divergentes | A+B+C e A+B+C+E | Nenhum |
-| Mínimo confirmado | A+B+C | Nenhum |
-| Débito no trio | 2.500 | 1.200 |
-| Débito no conjunto completo | 1.200 | 1.200 |
-| Ordens simuladas que atravessam falha | 30 de 120 | 0 de 120 |
+Usar o Contraprova em Node 24 ESM, um PostgreSQL real com pgvector e clientes independentes. Criar dois projetos com nomes de tarefas e conteúdos semelhantes. Não usar um emulador como única evidência de concorrência.
 
-Verificar que a combinação final verde não oculta o defeito intermediário na política estrita. Confirmar também que o projeto funciona sem instalar o compilador Krygo. As ordens representam ativações simuladas sobre uma medição por subconjunto em ordem fixa de merge. Não medir concorrência ou migrações por inferência a partir desses dados.
-
-### Perfil B · programa Krygo
-
-Criar uma amostra determinística com `Console` e `FileWrite`. O console informa o consumo declarado. O programa grava o débito em `debito.txt` antes de imprimir o total. A regra exige uma única cobrança do total acumulado final.
-
-- A base emite apenas `[1200]` e cobra a última leitura. Aprovar uma gravação completa da base fora das branches avaliadas.
-- A muda o fluxo para `[400,1200]`. B soma todas as leituras. Manter as duas alterações em módulos independentes.
-- O ajuste substitui a soma pela última leitura válida da série acumulada crescente. Estornos ou eventos incrementais exigem regra própria.
-- Confirmar o valor gravado numa execução comum em diretório descartável. Em seguida, comparar os efeitos com replay. Não depender de uma nova gravação em disco durante o replay.
-
-| Estado | Console | Arquivo antes | Replay antes | Arquivo depois |
-|---|---:|---:|---|---:|
-| Base | 1.200 | 1.200 | Igual | 1.200 |
-| A | 1.200 | 1.200 | Igual | 1.200 |
-| B | 1.200 | 1.200 | Igual | 1.200 |
-| A+B | 1.200 | 1.600 | Evento 1 de `fs.write` divergente | 1.200 |
-
-A matriz de replay tem expectativa 1. Exigir os indicadores `[1,1,1,0]` antes e `[1,1,1,1]` depois. A prova identifica o primeiro evento e permite recuperar o resumo via MCP. Repetir com gravação truncada. Esse ensaio deve ser inconclusivo e impedir encerramento.
-
-## 3. Critérios de regressão e resiliência
-
-| Teste | Injeção ou ação | Resultado obrigatório | Issues |
-|---|---|---|---|
-| V01 | Tentar fechar A+B+C com outra mudança ou rebaixar origem por importação | Caso aberto e recusa auditável. Prova válida posterior funciona | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2) |
-| V02 | Alterar base, PR ou política em andamento e atrasar uma publicação | Nenhum sucesso atribuído ao lote desatualizado. Reentrega sem custo duplicado | [#3](https://github.com/Personed/Contraprova/issues/3) |
-| V03 | Arquivar regra protegida, trocar expectativa e propor sucessora | Migrar por equivalência revisada ou encerrar por decisão explícita. Manter a distinção de correção | [#4](https://github.com/Personed/Contraprova/issues/4) |
-| V04 | B falha sozinho. Depois deixar um subconjunto inconclusivo e paginar 31 casos e 51 trabalhos | Escopo do Check explícito, mínimo pendente corretamente identificado e totais completos | [#5](https://github.com/Personed/Contraprova/issues/5), [#6](https://github.com/Personed/Contraprova/issues/6) |
-| V05 | Cinco clientes disputam uma tarefa. Expirar e renovar reservas, concluir por outro revisor | Reserva exclusiva, geração antiga recusada e nenhum vínculo ativo após conclusão | [#7](https://github.com/Personed/Contraprova/issues/7), [#8](https://github.com/Personed/Contraprova/issues/8) |
-| V06 | Parar o processo após aceite e após aplicação antes da confirmação | Eventos retomados sem repetir efeitos. Índice converge e não recua | [#9](https://github.com/Personed/Contraprova/issues/9), [#11](https://github.com/Personed/Contraprova/issues/11) |
-| V07 | Trocar o projeto no corpo, revogar credencial e usar chave antiga em operação nova | Autorizações respeitadas em leitura, gravação, busca e embeddings | [#10](https://github.com/Personed/Contraprova/issues/10), [#12](https://github.com/Personed/Contraprova/issues/12), [#13](https://github.com/Personed/Contraprova/issues/13) |
-| V08 | Desligar o Brain durante um ensaio e iniciar outro | Medição continua. Contexto parcial sinalizado. Sem reserva falsa ou perda de evento | [#11](https://github.com/Personed/Contraprova/issues/11), [#12](https://github.com/Personed/Contraprova/issues/12) |
-| V09 | Introduzir erro de compilação, limite de recursos e versão de replay desconhecida | Etapa identificada, nenhum falso resultado funcional e cópias temporárias limpas | [#14](https://github.com/Personed/Contraprova/issues/14), [#15](https://github.com/Personed/Contraprova/issues/15), [#18](https://github.com/Personed/Contraprova/issues/18) |
-| V10 | Remover teste embutido, mover declaração ou interromper o índice | Remoção detectada, movimento distinguido e cobertura incompleta sinalizada | [#16](https://github.com/Personed/Contraprova/issues/16), [#17](https://github.com/Personed/Contraprova/issues/17) |
-| V11 | Consultar dados de outro espaço e procurar o marcador privado de uma gravação | Sem conteúdo bruto em eventos, painel público, logs, Check, memória ou índice | [#10](https://github.com/Personed/Contraprova/issues/10), [#18](https://github.com/Personed/Contraprova/issues/18) |
-| V12 | Configurar um projeto novo, atualizar um existente e retomar pelo link do Check | Fluxo navegável por teclado e em tela estreita, com permissões corretas e vínculo estável | [#19](https://github.com/Personed/Contraprova/issues/19), [#20](https://github.com/Personed/Contraprova/issues/20) |
-| V13 | Injetar fila longa, repetir medições com e sem reutilização | Nenhuma dupla reserva, cobertura equivalente e instabilidade preservada | [#21](https://github.com/Personed/Contraprova/issues/21), [#22](https://github.com/Personed/Contraprova/issues/22) |
-| V14 | Interromper atualização, restaurar e repetir migração | IDs, vínculos e exigências preservados. Nenhum escritor antigo ignora os P0 | [#23](https://github.com/Personed/Contraprova/issues/23), [#24](https://github.com/Personed/Contraprova/issues/24) |
-
-## 4. Verificações por componente
-
-| Componente | Verificações de referência |
-|---|---|
-| Contraprova | `npm ci --ignore-scripts`, `npm test`, `npm run smoke` e teste Docker do [workflow](../../.github/workflows/ci.yml) em Linux. Rodar a demo e gerar o laboratório offline em cópia descartável |
-| Brain | `bun install --frozen-lockfile`, `bun run typecheck`, `bun run check` e `bun test` segundo a [CI do Brain](https://github.com/Personed/shared-agent-brain/blob/397e510ba8847763b991c88a04f372a9304d3ba4/.github/workflows/ci.yml). Incluir concorrência e retomada com SQLite em disco |
-| Krygo | `cargo test --locked`, testes da CLI e [CI do compilador](https://github.com/Personed/Krygo/blob/792a9e78fd7f30dac2adc9d5f3a9f30515eb2d40/.github/workflows/ci.yml) em Linux, Windows e macOS. Conferir a versão efetivamente consumida pelo executor |
-| Produto integrado | Banco temporário SQLite e PostgreSQL real para migração e concorrência. Dois perfis no executor Linux em Docker, cliente MCP e navegador real. Conferir artefatos e rastreabilidade das revisões |
-
-## 5. Desempenho e sinais de decisão
-
-O número nominal de chamadas é `2ⁿ × regras × repetições`. Cinco mudanças, 25 regras e duas repetições permitem até 1.600 invocações válidas. O laço atual por regra pode exigir 800 montagens. Esses valores são limites calculados, não medições de duração.
-
-- **Custo por etapa.** Cronometrar fila, montagem Git, compilação, execução, replay, publicação do Check e atraso da memória. Reportar mediana, p95, máximo quando aplicável, quantidade de amostras e ambiente.
-- **Fila.** Usar mais de mil itens, dois projetos, dois executores e entradas contínuas. Incluir reservas expiradas e encerramentos concorrentes. Medir a idade do item elegível mais antigo.
-- **Comparação pareada.** Variar uma, três e cinco mudanças, cache frio e aquecido, dois perfis e pelo menos cinco repetições do benchmark por cenário. Publicar amostras brutas sanitizadas. Poucas amostras não sustentam uma promessa de latência de produção.
-- **Equivalência.** Comparar máscaras, valores, estados desconhecidos, conflitos, mínimos, ordens e cotas. Manter invocações independentes para detectar instabilidade. Desabilitar a reutilização se a equivalência ou o ganho não forem demonstrados.
-- **Uso pela equipe.** Medir tempo até a primeira prova, até a correção e até a retomada. Contar falhas exclusivas de combinações, falsos bloqueios confirmados por revisão humana, resultados inconclusivos por causa e reaberturas por falha de evidência.
-
-## 6. Atualização e reversão
-
-| Situação | Ação operacional | Condição para retomar |
+| Frente | Ensaio | Condição de aprovação |
 |---|---|---|
-| Migração incompleta ou origem incerta | Pausar escritas de resolução afetadas e retomar a partir do último lote confirmado. Restaurar cópia isolada se necessário | Contagens, IDs, vínculos e exigências conferidos. Legado ambíguo em revisão |
-| Brain indisponível | Manter a fila de eventos e a verificação de qualidade. Sinalizar defasagem, suspender novas reservas que dependam do Brain | Eventos reconciliados, índice na revisão esperada e nenhuma reserva duplicada |
-| Perfil Krygo incompatível | Desabilitar o perfil afetado. Preservar o perfil externo e marcar trabalhos que exigem replay como inconclusivos | Compatibilidade da imagem e da gravação comprovada no perfil B |
-| Check desatualizado | Suspender a publicação antiga, marcar o lote e enfileirar a revisão atual uma vez | Estado do GitHub reconciliado com a geração vigente |
-| Isolamento violado | Interromper o piloto, revogar o vínculo afetado e preservar somente evidência operacional restrita | Correção revisada e matriz de isolamento repetida com êxito |
+| [#9](https://github.com/Personed/Contraprova/issues/9) · Instalação | Instalar e atualizar, repetir migração, reiniciar, restaurar backup. Simular ausência de `DATABASE_URL` e de extensão `vector` | Produção exige PostgreSQL mesmo com `ALLOW_SQLITE=1`. A extensão é conferida antes da liberação. Apenas um banco é usado |
+| [#9](https://github.com/Personed/Contraprova/issues/9) · Busca | Inserir decisões distintas com o mesmo termo. Usar vetores sintéticos conhecidos, uma dimensão incompatível e dados sem vetor | `tsvector` encontra o texto confirmado sem API externa. `pgvector` classifica apenas os registros compatíveis do projeto |
+| [#7](https://github.com/Personed/Contraprova/issues/7) · Reserva | Renovar, expirar, retomar e concluir por revisor. Injetar falha ao auditar | Uma reserva vigente por tarefa. Geração antiga recusada. Estado, prazo e auditoria avançam ou são desfeitos juntos |
+| [#8](https://github.com/Personed/Contraprova/issues/8) · Tarefa e checkpoint | Cinco clientes disputam a única tarefa livre. Testar dependência pendente, perda da resposta após commit e reinício | Um vencedor. Um único checkpoint por operação. O novo detentor recupera a revisão confirmada |
 
-A decisão da [#24](https://github.com/Personed/Contraprova/issues/24) deve registrar revisões, ambiente, medições dos dois perfis, links das CIs, riscos, pendências, responsável pela decisão e procedimento de reversão ensaiado. Liberar apenas com os P0 corrigidos, os fluxos obrigatórios demonstrados, isolamento preservado e restauração verificada. Adiar se faltar evidência e indicar a issue que impede o avanço. A aprovação do piloto não publica uma versão automaticamente.
+Confirmar as contagens com uma conexão independente após o commit e após o rollback. Registrar a revisão do esquema e o resultado de restauração. Encerrar o [M2](https://github.com/Personed/Contraprova/milestone/3) após esses ensaios.
+
+## 3. MCP unificado · M3
+
+Usar o mesmo `POST /mcp` para todos os clientes. Gerar credenciais de teste do projeto A e do projeto B. Usar identidades diferentes para leitura e coordenação. Manter uma chave de leitura antiga e o token global como controles.
+
+| Frente | Ensaio | Condição de aprovação |
+|---|---|---|
+| [#10](https://github.com/Personed/Contraprova/issues/10) · Bearer | Trocar o projeto nos argumentos, revogar, rotacionar e repetir a chamada. Verificar o escopo em `tools/list` e `tools/call` | Dados, contagens, IDs e permissões permanecem isolados. Chaves antigas não ganham escrita. Credenciais não aparecem nos registros |
+| [#11](https://github.com/Personed/Contraprova/issues/11) · ACID | Interromper uma operação que vincula decisão, execução e auditoria após cada escrita. Repetir após perda da resposta | Tudo ou nada no mesmo PostgreSQL. A leitura seguinte vê os vínculos e o veredito oficial sem atraso de entrega nem duplicação |
+| [#12](https://github.com/Personed/Contraprova/issues/12) · Contexto | Usar um cliente MCP HTTP para inicializar, listar, ler, buscar e paginar. Derrubar a conexão ao banco | Uma chamada autorizada encontra a decisão, o checkpoint e a prova. A indisponibilidade produz erro explícito sem fornecer aprovação ou dados de outro projeto |
+| [#13](https://github.com/Personed/Contraprova/issues/13) · Comandos | Registrar decisão, reservar tarefa, salvar checkpoint e liberar. Retomar por outro agente. Repetir um comando antigo | Uma geração vencida não escreve. O segundo agente recupera a revisão correta. O agente não altera regras aprovadas, cobrança, política ou resolução de casos |
+
+Verificar que a aplicação usa diretamente as tabelas `brain_*` e `cp_items`. Não iniciar servidor Brain nem tarefas de replicação. Encerrar o [M3](https://github.com/Personed/Contraprova/milestone/4) com o contrato HTTP reproduzido.
+
+## 4. Stripe em BRL · [#25](https://github.com/Personed/Contraprova/issues/25)
+
+A suíte de [integrações](../../test/integrations.test.mjs) usa respostas controladas. Além dela, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
+
+| Etapa | Exercício | Condição de aprovação |
+|---|---|---|
+| Oferta | Comparar os preços oferecidos com `plans` em [common.mjs](../../platform/common.mjs). Testar moeda, intervalo ou valor incorreto | Apenas os preços mensais ativos em BRL, com valor correto em centavos, permitem Checkout |
+| Compra | Repetir o pedido e retornar ao painel antes do webhook. Repetir com usuário sem permissão | A sessão não duplica a assinatura. O retorno isolado não concede o plano. Somente o titular pode gerenciar a compra |
+| Webhook | Enviar um evento válido e outro com assinatura inválida, repetir o evento válido e inverter a entrega de dois eventos. Simular leituras concorrentes e falha transitória | Reconsultar a assinatura válida. O plano não regride por mensagem atrasada. Uma aplicação por evento, com atualização e auditoria do espaço correto |
+| Ciclo de vida | Usar o portal. Alterar plano, renovar, falhar, recuperar e cancelar efetivamente. Observar uma conta de controle | Plano e cotas refletem a assinatura vigente. Apenas preços reconhecidos em `active` ou `trialing` conferem acesso pago. O histórico permanece após retorno ao Free |
+| Configuração comercial | Conferir domínio HTTPS, preço por plano, portal, credenciais e destino `/api/hooks/stripe` do mesmo ambiente | Evidência de configuração sem segredos nem informações de pagamento. Procedimento testado para suspender novas compras preservando webhooks e assinaturas existentes |
+
+## Decisão e reversão
+
+Na [#26](https://github.com/Personed/Contraprova/issues/26), reunir apenas as quatro evidências acima. Registrar SHA, versão de Node, PostgreSQL e extensão, identificação da imagem do adaptador Docker, resultado da CI e decisão do titular. Usar identificadores mascarados para o Stripe. O [milestone comercial](https://github.com/Personed/Contraprova/milestone/7) permanece aberto enquanto faltar qualquer evidência.
+
+A instalação limpa e o ensaio do candidato devem funcionar sem Bun, sqlite-vec, arquivo de banco do Brain, serviço de sincronização ou Krygo. Conferir dependências, imagens e comandos obrigatórios. Apenas o adaptador isolado do Contraprova via Docker executa o código avaliado. M1, M4 e M5 não participam do aceite.
+
+| Se ocorrer | Ação imediata | Antes de retomar |
+|---|---|---|
+| Prova incorreta ou Check desatualizado | Suspender resoluções ou publicações afetadas e reabrir o P0 | Revalidar casos e gerações, repetir o M0 e atualizar o aceite |
+| Migração ou reserva inconsistente | Suspender escritas afetadas. Preservar o banco e testar a restauração em cópia isolada | Conferir contagens, vínculos, gerações e origens. Não reativar versão que ignore os P0 |
+| Falha de isolamento no MCP | Revogar credenciais afetadas e desativar operações privadas impactadas | Repetir testes de isolamento, rotação e concorrência |
+| Divergência na assinatura | Suspender novas compras. Manter recepção de eventos válidos e preservar o histórico | Conferir a assinatura por cliente e revalidar plano, eventos e cotas antes de reabrir |
+
+### Comandos já disponíveis
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run demo
+npm run smoke
+```
+
+A [CI atual](../../.github/workflows/ci.yml) também executa um cenário Docker. Os ensaios específicos de PostgreSQL real, pgvector, MCP ampliado e Stripe em ambiente de teste devem ser anexados às respectivas issues. Os comandos acima, sozinhos, não encerram o marco.

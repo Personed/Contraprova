@@ -1,141 +1,107 @@
-# Plano de execução da unificação
+# Plano de execução · v1.0 Comercial
 
-[SDD do produto](SDD.md) · [Reproduções dos P0](P0.md) · [Validação e lançamento](VALIDACAO.md) · [Milestones no GitHub](https://github.com/Personed/Contraprova/milestones)
+[SDD](SDD.md) · [Cenários P0](P0.md) · [Validação](VALIDACAO.md) · [Milestones](https://github.com/Personed/Contraprova/milestones) · [Decisão de lançamento](https://github.com/Personed/Contraprova/issues/26)
 
-**Comece por [#1](https://github.com/Personed/Contraprova/issues/1) e [#3](https://github.com/Personed/Contraprova/issues/3).** A [#2](https://github.com/Personed/Contraprova/issues/2) usa o modelo da [#1](https://github.com/Personed/Contraprova/issues/1). As três formam o primeiro marco obrigatório. A implementação das capacidades integradas só será ativada depois de aprovado o M0.
+**Começar pela [#1](https://github.com/Personed/Contraprova/issues/1).** A [#2](https://github.com/Personed/Contraprova/issues/2) usa o modelo de caso da primeira. A [#3](https://github.com/Personed/Contraprova/issues/3) é independente. Em um time solo, executar uma por vez e manter qualquer nova funcionalidade bloqueada até encerrar o M0. Se um P0 reabrir, interromper a entrega da versão.
 
-O plano inicial contém **6 marcos, 24 issues e 100 tarefas**. As caixas de seleção ficam nas próprias issues. Use os links para consultar o andamento. Os marcos agrupam resultados de produto. A coluna de dependências indica o que cada frente precisa para começar e permite trabalho paralelo quando os pré-requisitos já estão prontos.
+O escopo comercial tem **12 issues e 55 itens de checklist**, incluindo os quatro itens da decisão final. O andamento é registrado nas próprias issues. O [marco comercial](https://github.com/Personed/Contraprova/milestone/7) reúne a validação do Stripe e o aceite da versão. Os três marcos técnicos mantêm as respectivas implementações. A porcentagem do marco comercial, isoladamente, não representa o avanço dos três.
 
-| Marco | Issues | Tarefas | Resultado esperado |
+## Ordem de execução
+
+| Marco | Issues | Itens | Quando encerrar |
 |---|---:|---:|---|
-| [M0 · P0 — Integridade das provas e dos Checks](https://github.com/Personed/Contraprova/milestone/1) | 3 | 15 | Uma prova incompatível não encerra um caso. Um Check desatualizado não declara sucesso. A migração preserva as garantias da origem e da cobertura. |
-| [M1 · Regras, regressões e revisão de PRs](https://github.com/Personed/Contraprova/milestone/2) | 3 | 12 | O revisor identifica a parte que falhou, encontra os casos abertos e consegue validar uma correção mesmo após mudança de versão da regra. |
-| [M2 · Coordenação e memória dos agentes](https://github.com/Personed/Contraprova/milestone/3) | 3 | 12 | Dois agentes disputam uma tarefa sem dupla reserva. Conclusão pelo revisor libera o vínculo e reinício recupera entregas pendentes. |
-| [M3 · Projeto, identidade e MCP unificados](https://github.com/Personed/Contraprova/milestone/4) | 4 | 16 | Um cliente MCP recupera a decisão, a regra e a prova do projeto autorizado. A memória pode estar indisponível sem interromper a verificação. |
-| [M4 · Krygo e replay de efeitos](https://github.com/Personed/Contraprova/milestone/5) | 5 | 20 | O executor identifica o primeiro efeito divergente do piloto, reconhece testes embutidos e preserva os quatro estados corrigidos. Uma gravação inválida fica inconclusiva. |
-| [M5 · Experiência unificada e piloto de equipe](https://github.com/Personed/Contraprova/milestone/6) | 6 | 25 | Uma equipe completa os dois perfis de ponta a ponta. Há registro da restauração, do custo observado, das limitações e da decisão de lançamento. |
-
-## Como executar
-
-- **P0** bloqueia a confiança na aprovação. Incluir teste que reproduza o defeito antes da correção.
-- **P1** entrega uma capacidade necessária ao piloto ou remove um impedimento para o uso em equipe.
-- **P2** avalia uma melhoria de desempenho. O piloto exige o resultado da avaliação. A ativação da otimização depende do ganho medido.
-- Todas as issues ficam no **Contraprova**. Quando o código muda em outro repositório, referenciar a issue pelo nome completo, como `Personed/Contraprova#14`. Vincular o PR, o commit e a versão compatível. Confirmar o consumo no Contraprova antes de fechar.
-- Marcar cada tarefa na issue quando a evidência estiver disponível. Anotar impedimentos e mudanças de escopo. Manter aqui apenas os vínculos, dependências e critérios de saída.
-- Datas e atribuições ficam abertas até a equipe assumir cada frente. Um milestone representa uma entrega verificável e pode abranger mais de uma versão técnica.
-
-## Caminho até o piloto
+| [M0 · P0 — Integridade das provas e dos Checks](https://github.com/Personed/Contraprova/milestone/1) | 3 | 18 | As três garantias foram demonstradas contra os defeitos originais, com testes positivos, negativos e concorrentes |
+| [M2 · Brain embutido no PostgreSQL](https://github.com/Personed/Contraprova/milestone/3) | 3 | 12 | O mesmo PostgreSQL atende memória e coordenação com rollback, busca textual e vetorial |
+| [M3 · MCP unificado e identidade por projeto](https://github.com/Personed/Contraprova/milestone/4) | 4 | 16 | Um Bearer por projeto permite as operações autorizadas no único endpoint MCP |
+| [v1.0 Comercial](https://github.com/Personed/Contraprova/milestone/7) | 2 | 9 | Stripe BRL validado e os quatro requisitos aprovados na [#26](https://github.com/Personed/Contraprova/issues/26) |
 
 ```mermaid
 flowchart TD
-  A["M0 · Integridade"] --> B["M1 · Revisão de PRs"]
-  A --> C["M2 · Coordenação"]
-  A --> D["Krygo · CLI e executor"]
-  B --> E["M3 · Identidade e MCP"]
-  C --> E
-  D --> F["M4 · Índice e replay"]
-  E --> F
-  E --> G["M5 · Instalação e operação"]
-  F --> G
-  G --> H["Aceite em dois projetos"]
+    A["#1 Cobertura"] --> B["#2 Origem"]
+    B --> P["M0 encerrado"]
+    C["#3 Validade dos Checks"] --> P
+    P --> D["M2 · Brain no PostgreSQL"]
+    D --> E["M3 · MCP por projeto"]
+    P --> F["#25 Stripe BRL"]
+    E --> G["#26 Aceite dos quatro requisitos"]
+    F --> G
+    P --> G
 ```
 
-O diagrama resume as frentes. Para iniciar uma issue, aplicar as dependências individuais das tabelas abaixo.
+### M0 · Integridade antes de qualquer funcionalidade
 
-## M0 · P0 — Integridade das provas e dos Checks
+| Issue | Pré-requisito | Itens |
+|---|---|---:|
+| [#1 · Exigir que a prova de correção cubra a regressão original](https://github.com/Personed/Contraprova/issues/1) | Pode começar | 6 |
+| [#2 · Preservar a exigência de prova do executor após importações](https://github.com/Personed/Contraprova/issues/2) | [#1](https://github.com/Personed/Contraprova/issues/1) | 6 |
+| [#3 · Invalidar Checks quando a base, os PRs ou a política mudarem](https://github.com/Personed/Contraprova/issues/3) | Pode começar | 6 |
 
-Iniciar [#1](https://github.com/Personed/Contraprova/issues/1) e [#3](https://github.com/Personed/Contraprova/issues/3). Integrar [#2](https://github.com/Personed/Contraprova/issues/2) sobre o modelo da [#1](https://github.com/Personed/Contraprova/issues/1).
+Implementar #1 e #2 com ativação conjunta. Exigir as propriedades formais e os ensaios do [roteiro P0](P0.md). Nenhum resultado inconclusivo libera o marco.
 
-| Prioridade | Issue | Componentes | Depende de | Tarefas |
-|---|---|---|---|---:|
-| P0 | [#1 · Exigir que a prova de correção cubra a regressão original](https://github.com/Personed/Contraprova/issues/1) | Contraprova | Pode iniciar | 5 |
-| P0 | [#2 · Preservar a exigência de prova do executor após importações](https://github.com/Personed/Contraprova/issues/2) | Contraprova | [#1](https://github.com/Personed/Contraprova/issues/1) | 5 |
-| P0 | [#3 · Invalidar Checks quando a base, os PRs ou a política mudarem](https://github.com/Personed/Contraprova/issues/3) | Contraprova | Pode iniciar | 5 |
+### M2 · Brain embutido
 
-**Critério para avançar**
+| Issue | Pré-requisito | Itens |
+|---|---|---:|
+| [#9 · Embutir o Brain no PostgreSQL com pgvector e tsvector](https://github.com/Personed/Contraprova/issues/9) | M0 fechado | 4 |
+| [#7 · Renovar e liberar reservas em transações locais do PostgreSQL](https://github.com/Personed/Contraprova/issues/7) | [#9](https://github.com/Personed/Contraprova/issues/9) | 4 |
+| [#8 · Reservar tarefas e salvar checkpoints de forma atômica no PostgreSQL](https://github.com/Personed/Contraprova/issues/8) | [#7](https://github.com/Personed/Contraprova/issues/7) e [#9](https://github.com/Personed/Contraprova/issues/9) | 4 |
 
-Uma prova incompatível não encerra um caso. Um Check desatualizado não declara sucesso. A migração preserva as garantias da origem e da cobertura.
+A #9 cria o esquema e a camada de acesso. A #7 estabelece a validade da reserva e a #8 a utiliza para atribuição e checkpoints. Trabalhar somente em Node 24 ESM e no PostgreSQL do Contraprova.
 
-## M1 · Regras, regressões e revisão de PRs
+### M3 · MCP unificado
 
-Fazer [#4](https://github.com/Personed/Contraprova/issues/4) e [#5](https://github.com/Personed/Contraprova/issues/5) em paralelo e juntar os fluxos na [#6](https://github.com/Personed/Contraprova/issues/6).
+| Issue | Pré-requisito | Itens |
+|---|---|---:|
+| [#10 · Autorizar o MCP com token Bearer por projeto no Contraprova](https://github.com/Personed/Contraprova/issues/10) | M0 e M2 fechados | 4 |
+| [#11 · Vincular decisões, checkpoints e provas em uma única transação PostgreSQL](https://github.com/Personed/Contraprova/issues/11) | [#10](https://github.com/Personed/Contraprova/issues/10), [#9](https://github.com/Personed/Contraprova/issues/9) e [#8](https://github.com/Personed/Contraprova/issues/8) | 4 |
+| [#12 · Consultar o PostgreSQL diretamente pelo endpoint MCP unificado](https://github.com/Personed/Contraprova/issues/12) | [#10](https://github.com/Personed/Contraprova/issues/10) e [#11](https://github.com/Personed/Contraprova/issues/11) | 4 |
+| [#13 · Registrar decisões, tarefas, reservas e checkpoints pelo MCP](https://github.com/Personed/Contraprova/issues/13) | [#7](https://github.com/Personed/Contraprova/issues/7), [#8](https://github.com/Personed/Contraprova/issues/8), [#10](https://github.com/Personed/Contraprova/issues/10), [#11](https://github.com/Personed/Contraprova/issues/11), [#12](https://github.com/Personed/Contraprova/issues/12) | 4 |
 
-| Prioridade | Issue | Componentes | Depende de | Tarefas |
-|---|---|---|---|---:|
-| P1 | [#4 · Manter regressões protegidas tratáveis ao substituir uma regra](https://github.com/Personed/Contraprova/issues/4) | Contraprova | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2) | 4 |
-| P1 | [#5 · Distinguir o resultado individual, as interações e o risco do lote no Check](https://github.com/Personed/Contraprova/issues/5) | Contraprova | [#3](https://github.com/Personed/Contraprova/issues/3) | 4 |
-| P1 | [#6 · Mostrar mínimos inconclusivos e localizar todas as provas elegíveis](https://github.com/Personed/Contraprova/issues/6) | Contraprova | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#4](https://github.com/Personed/Contraprova/issues/4), [#5](https://github.com/Personed/Contraprova/issues/5) | 4 |
+A #11 liga decisões e provas por transação local. A #12 lê as tabelas diretamente e a #13 expõe a coordenação. As melhorias de revisão do M1 ficam fora do MCP inicial.
 
-**Critério para avançar**
+### Aceite comercial
 
-O revisor identifica a parte que falhou, encontra os casos abertos e consegue validar uma correção mesmo após mudança de versão da regra.
+| Issue | Pré-requisito | Itens |
+|---|---|---:|
+| [#25 · Validar a assinatura em BRL no Stripe de ponta a ponta](https://github.com/Personed/Contraprova/issues/25) | M0 fechado | 5 |
+| [#26 · Decidir o lançamento da v1.0 Comercial com quatro critérios de aceite](https://github.com/Personed/Contraprova/issues/26) | M0, M2 e M3 fechados e [#25](https://github.com/Personed/Contraprova/issues/25) validada | 4 |
 
-## M2 · Coordenação e memória dos agentes
+A #25 pode avançar após M0, sem esperar a camada MCP. Para trabalho solo, concluir M2 e M3 antes do ensaio integrado do Stripe reduz a troca de contexto. A #26 exige o mesmo candidato para as quatro evidências do [roteiro de validação](VALIDACAO.md). Fechar o escopo não autoriza publicação nem cobrança.
 
-Executar [#7](https://github.com/Personed/Contraprova/issues/7) e [#9](https://github.com/Personed/Contraprova/issues/9) em paralelo. Usar o vínculo da reserva de [#7](https://github.com/Personed/Contraprova/issues/7) em [#8](https://github.com/Personed/Contraprova/issues/8).
+## Fora da versão
 
-| Prioridade | Issue | Componentes | Depende de | Tarefas |
-|---|---|---|---|---:|
-| P1 | [#7 · Renovar reservas de tarefa e liberá-las na conclusão por revisor](https://github.com/Personed/Contraprova/issues/7) | Brain e Contraprova | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#3](https://github.com/Personed/Contraprova/issues/3) | 4 |
-| P1 | [#8 · Criar, importar e reservar a próxima tarefa de forma atômica](https://github.com/Personed/Contraprova/issues/8) | Brain e Contraprova | [#7](https://github.com/Personed/Contraprova/issues/7) | 4 |
-| P1 | [#9 · Recuperar a sincronização do Brain após falhas, reinícios e reentregas](https://github.com/Personed/Contraprova/issues/9) | Brain e Contraprova | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#3](https://github.com/Personed/Contraprova/issues/3) | 4 |
+As 14 issues abaixo ficam em P2. Nenhuma é pré-requisito direto ou indireto da #26. Preservar o histórico técnico para reavaliar o trabalho após o lançamento.
 
-**Critério para avançar**
+### [M1 · Pós-v1 — Regras, regressões e revisão de PRs](https://github.com/Personed/Contraprova/milestone/2)
 
-Dois agentes disputam uma tarefa sem dupla reserva. Conclusão pelo revisor libera o vínculo e reinício recupera entregas pendentes.
+- [#4 · Manter regressões protegidas tratáveis ao substituir uma regra](https://github.com/Personed/Contraprova/issues/4)
+- [#5 · Distinguir o resultado individual, as interações e o risco do lote no Check](https://github.com/Personed/Contraprova/issues/5)
+- [#6 · Mostrar mínimos inconclusivos e localizar todas as provas elegíveis](https://github.com/Personed/Contraprova/issues/6)
 
-## M3 · Projeto, identidade e MCP unificados
+### [M4 · CONGELADO — Krygo após a v1 comercial](https://github.com/Personed/Contraprova/milestone/5)
 
-Começar pela identidade em [#10](https://github.com/Personed/Contraprova/issues/10). Publicar contexto de leitura antes de habilitar escritas.
+**Congelamento formal.** Exigir uma nova decisão explícita depois da v1 comercial para retomar o M4. O adaptador do Contraprova isolado em Docker é o único executor da v1. Excluir Krygo do build, das imagens, das dependências, das medições e da CI obrigatória.
 
-| Prioridade | Issue | Componentes | Depende de | Tarefas |
-|---|---|---|---|---:|
-| P1 | [#10 · Unificar a identidade de projeto e autorizar agentes por operação](https://github.com/Personed/Contraprova/issues/10) | Contraprova e Brain | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#3](https://github.com/Personed/Contraprova/issues/3), [#7](https://github.com/Personed/Contraprova/issues/7) | 4 |
-| P1 | [#11 · Sincronizar decisões e resultados com uma fila transacional de eventos](https://github.com/Personed/Contraprova/issues/11) | Contraprova e Brain | [#3](https://github.com/Personed/Contraprova/issues/3), [#9](https://github.com/Personed/Contraprova/issues/9), [#10](https://github.com/Personed/Contraprova/issues/10) | 4 |
-| P1 | [#12 · Reunir contexto, regras e evidências em uma única entrada MCP](https://github.com/Personed/Contraprova/issues/12) | Contraprova e Brain | [#6](https://github.com/Personed/Contraprova/issues/6), [#10](https://github.com/Personed/Contraprova/issues/10), [#11](https://github.com/Personed/Contraprova/issues/11) | 4 |
-| P1 | [#13 · Ligar decisão, tarefa, checkpoint e proposta de regra pelo MCP](https://github.com/Personed/Contraprova/issues/13) | Contraprova e Brain | [#4](https://github.com/Personed/Contraprova/issues/4), [#8](https://github.com/Personed/Contraprova/issues/8), [#10](https://github.com/Personed/Contraprova/issues/10), [#12](https://github.com/Personed/Contraprova/issues/12) | 4 |
+- [#14 · Oferecer diagnóstico de replay do Krygo em JSON versionado](https://github.com/Personed/Contraprova/issues/14)
+- [#15 · Compilar e executar cenários Krygo em ambiente isolado](https://github.com/Personed/Contraprova/issues/15)
+- [#16 · Indexar declarações e testes .kg no contexto do projeto](https://github.com/Personed/Contraprova/issues/16)
+- [#17 · Detectar remoção e enfraquecimento de testes embutidos em Krygo](https://github.com/Personed/Contraprova/issues/17)
+- [#18 · Vincular o primeiro efeito divergente à matriz e proteger as gravações](https://github.com/Personed/Contraprova/issues/18)
 
-**Critério para avançar**
+### [M5 · Pós-v1 — Experiência e piloto ampliado](https://github.com/Personed/Contraprova/milestone/6)
 
-Um cliente MCP recupera a decisão, a regra e a prova do projeto autorizado. A memória pode estar indisponível sem interromper a verificação.
+- [#19 · Oferecer instalação guiada e configuração única por projeto](https://github.com/Personed/Contraprova/issues/19)
+- [#20 · Construir a revisão da entrega com decisão, matriz e comparação da correção](https://github.com/Personed/Contraprova/issues/20)
+- [#21 · Garantir atendimento da fila e medir o custo de cada etapa](https://github.com/Personed/Contraprova/issues/21)
+- [#22 · Reduzir preparações repetidas sem perder cobertura ou detecção de instabilidade](https://github.com/Personed/Contraprova/issues/22)
+- [#23 · Ensaiar atualização, restauração e reversão das integrações](https://github.com/Personed/Contraprova/issues/23)
+- [#24 · Avaliar o piloto ampliado com Krygo após a retomada do M4](https://github.com/Personed/Contraprova/issues/24)
 
-## M4 · Krygo e replay de efeitos
+A #24 decide se o piloto posterior merece ampliação. A única decisão sobre a primeira versão comercial é a #26.
 
-Desenvolver o contrato de replay e o ambiente isolado em paralelo. Separar o índice para auditoria da evidência de execução.
+## Como registrar a conclusão
 
-| Prioridade | Issue | Componentes | Depende de | Tarefas |
-|---|---|---|---|---:|
-| P1 | [#14 · Oferecer diagnóstico de replay do Krygo em JSON versionado](https://github.com/Personed/Contraprova/issues/14) | Krygo · contrato consumido pelo Contraprova | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#3](https://github.com/Personed/Contraprova/issues/3) | 4 |
-| P1 | [#15 · Compilar e executar cenários Krygo em ambiente isolado](https://github.com/Personed/Contraprova/issues/15) | Contraprova · executor e Krygo | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#3](https://github.com/Personed/Contraprova/issues/3) | 4 |
-| P1 | [#16 · Indexar declarações e testes .kg no contexto do projeto](https://github.com/Personed/Contraprova/issues/16) | Brain e executor do Contraprova | [#9](https://github.com/Personed/Contraprova/issues/9), [#10](https://github.com/Personed/Contraprova/issues/10), [#15](https://github.com/Personed/Contraprova/issues/15) | 4 |
-| P1 | [#17 · Detectar remoção e enfraquecimento de testes embutidos em Krygo](https://github.com/Personed/Contraprova/issues/17) | Contraprova · auditoria de mudanças | [#5](https://github.com/Personed/Contraprova/issues/5), [#16](https://github.com/Personed/Contraprova/issues/16) | 4 |
-| P1 | [#18 · Vincular o primeiro efeito divergente à matriz e proteger as gravações](https://github.com/Personed/Contraprova/issues/18) | Contraprova, Krygo e Brain | [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2), [#11](https://github.com/Personed/Contraprova/issues/11), [#14](https://github.com/Personed/Contraprova/issues/14), [#15](https://github.com/Personed/Contraprova/issues/15) | 4 |
-
-**Critério para avançar**
-
-O executor identifica o primeiro efeito divergente do piloto, reconhece testes embutidos e preserva os quatro estados corrigidos. Uma gravação inválida fica inconclusiva.
-
-## M5 · Experiência unificada e piloto de equipe
-
-Medir a fila antes de otimizar. Entregar a experiência, testar restauração e reunir os resultados na [#24](https://github.com/Personed/Contraprova/issues/24).
-
-| Prioridade | Issue | Componentes | Depende de | Tarefas |
-|---|---|---|---|---:|
-| P1 | [#19 · Oferecer instalação guiada e configuração única por projeto](https://github.com/Personed/Contraprova/issues/19) | Contraprova · distribuição e painel | [#10](https://github.com/Personed/Contraprova/issues/10), [#11](https://github.com/Personed/Contraprova/issues/11), [#12](https://github.com/Personed/Contraprova/issues/12), [#15](https://github.com/Personed/Contraprova/issues/15) | 4 |
-| P1 | [#20 · Construir a revisão da entrega com decisão, matriz e comparação da correção](https://github.com/Personed/Contraprova/issues/20) | Contraprova · experiência de revisão | [#6](https://github.com/Personed/Contraprova/issues/6), [#12](https://github.com/Personed/Contraprova/issues/12), [#13](https://github.com/Personed/Contraprova/issues/13), [#17](https://github.com/Personed/Contraprova/issues/17), [#18](https://github.com/Personed/Contraprova/issues/18) | 4 |
-| P1 | [#21 · Garantir atendimento da fila e medir o custo de cada etapa](https://github.com/Personed/Contraprova/issues/21) | Contraprova · persistência e observabilidade | [#3](https://github.com/Personed/Contraprova/issues/3), [#11](https://github.com/Personed/Contraprova/issues/11) | 4 |
-| P2 | [#22 · Reduzir preparações repetidas sem perder cobertura ou detecção de instabilidade](https://github.com/Personed/Contraprova/issues/22) | Contraprova · executor e benchmarks | [#15](https://github.com/Personed/Contraprova/issues/15), [#18](https://github.com/Personed/Contraprova/issues/18), [#21](https://github.com/Personed/Contraprova/issues/21) | 4 |
-| P1 | [#23 · Ensaiar atualização, restauração e reversão das integrações](https://github.com/Personed/Contraprova/issues/23) | Contraprova e Brain · operação | [#4](https://github.com/Personed/Contraprova/issues/4), [#9](https://github.com/Personed/Contraprova/issues/9), [#11](https://github.com/Personed/Contraprova/issues/11), [#18](https://github.com/Personed/Contraprova/issues/18), [#19](https://github.com/Personed/Contraprova/issues/19), [#21](https://github.com/Personed/Contraprova/issues/21) | 4 |
-| P1 | [#24 · Validar o produto unificado em dois projetos e decidir a liberação](https://github.com/Personed/Contraprova/issues/24) | Contraprova · aceite do produto integrado | [#19](https://github.com/Personed/Contraprova/issues/19), [#20](https://github.com/Personed/Contraprova/issues/20), [#21](https://github.com/Personed/Contraprova/issues/21), [#22](https://github.com/Personed/Contraprova/issues/22), [#23](https://github.com/Personed/Contraprova/issues/23) | 5 |
-
-**Critério para avançar**
-
-Uma equipe completa os dois perfis de ponta a ponta. Há registro da restauração, do custo observado, das limitações e da decisão de lançamento.
-
-## Quando encerrar uma issue
-
-1. Cumprir a lista de tarefas e demonstrar os critérios de aceite com uma reprodução positiva e uma negativa.
-2. Vincular a revisão testada, os PRs e a CI aplicável. Documentar qualquer incompatibilidade ou limitação residual no componente afetado.
-3. Para persistência e contratos, anexar o ensaio de atualização, repetição e recuperação. Para o painel, anexar evidência com dados sintéticos.
-4. Confirmar que as dependências estão entregues e os consumidores usam versões compatíveis. Evitar o fechamento automático pela primeira parte de uma mudança distribuída.
-5. Fechar o marco após comprovar seu resultado. Registrar a decisão final e as pendências residuais na [#24](https://github.com/Personed/Contraprova/issues/24).
+- Trabalhar na issue que contém a lista de tarefas. Vincular o PR e a revisão testada. Marcar cada item somente com sua evidência.
+- Para os P0, anexar a falha na revisão de origem, o controle positivo e negativo após a correção e o resultado de CI. Registrar os limites do que o teste demonstra.
+- Para persistência e integração, testar migração, concorrência, repetição e recuperação no PostgreSQL real. Anexar resultados sem tokens nem dados pessoais.
+- Encerrar cada marco técnico somente depois de todas as suas issues e da validação correspondente. Na #26, registrar a decisão final do titular para o candidato verificado.
