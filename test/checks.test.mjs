@@ -1,0 +1,367 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, createHmac } from 'node:crypto'
+import { site, rule } from './helpers.mjs'
+import { isolatedPostgres, pgOnly } from './postgres.mjs'
+import { github } from '../platform/github.mjs'
+
+const { privateKey } = generateKeyPairSync('rsa', {
+  modulusLength: 2048,
+  privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+})
+const shared = { installation: { id: 2 }, repository: { id: 3, full_name: 'org/fixture' } }
+const oldBase = 'a'.repeat(40),
+  newBase = 'b'.repeat(40)
+
+async function fixture(t, store) {
+  const secret = 'somente-no-simulador'
+  const env = { GITHUB_PRIVATE_KEY: privateKey, GITHUB_APP_ID: '111', GITHUB_WEBHOOK_SECRET: secret }
+  const prs = [1, 2].map((number) => ({
+    number,
+    title: 'Mudança ' + number,
+    state: 'open',
+    draft: false,
+    user: { login: 'teste' },
+    labels: [],
+    head: { repo: { id: 3 }, sha: String(number).repeat(40) },
+    base: { ref: 'main', sha: oldBase },
+    changed_files: 1,
+  }))
+  let proof
+  const calls = [],
+    checks = [],
+    remote = { base: oldBase }
+  function move(sha = newBase) {
+    remote.base = sha
+    for (const pr of prs) pr.base.sha = sha
+  }
+  const reply = (data) => Response.json(data)
+  const fetcher = async (url, options) => {
+    const path = new URL(url).pathname
+    calls.push([options.method, path])
+    if (path.endsWith('/installation')) return reply({ id: 2 })
+    if (path.endsWith('/access_tokens')) return reply({ token: 'fixture' })
+    if (path === '/repos/org/fixture')
+      return reply({ id: 3, full_name: 'org/fixture', default_branch: 'main' })
+    if (path.endsWith('connect.txt'))
+      return reply({ type: 'file', encoding: 'base64', content: Buffer.from(proof).toString('base64') })
+    if (remote.failRead && options.method === 'GET') return new Response(null, { status: 503 })
+    if (path.includes('/git/ref/heads/'))
+      return reply({ ref: 'refs/heads/main', object: { type: 'commit', sha: remote.base } })
+    if (path.endsWith('/files')) return reply([{ filename: 'a.js', patch: '+const a=1' }])
+    if (path.endsWith('/pulls'))
+      return reply(prs.filter((pr) => pr.state === 'open' && pr.base.ref === 'main'))
+    if (path.includes('/pulls/')) return reply(prs.find((p) => p.number === Number(path.split('/').pop())))
+    if (path.includes('/check-runs')) {
+      if (options.method === 'GET')
+        return reply({ total_count: checks.length, check_runs: checks.filter((c) => c.head_sha) })
+      const body = JSON.parse(options.body)
+      const id =
+        options.method === 'POST'
+          ? 100 + checks.filter((x) => x.head_sha).length
+          : Number(path.split('/').pop())
+      checks.push({ ...body, id, app: { id: 111 } })
+      if (body.conclusion === 'success') await remote.duringSuccess?.()
+      if (remote.loseCreate && options.method === 'POST') {
+        remote.loseCreate = false
+        throw Error('Resposta perdida')
+      }
+      return reply({ id })
+    }
+    throw Error('Rota inesperada ' + path)
+  }
+  const s = await site(t, {
+    env,
+    fetcher,
+    ...(store ? { store: { tx: store.tx, close: async () => {} } } : {}),
+  })
+  const { owner, state, action, api } = s
+  proof = (await state()).proof
+  await action('connect', { repo: 'org/fixture' })
+  const { id: ruleId } = await action('rule', rule)
+  await action('decide', { ruleId, status: 'approved' })
+  const { key } = await action('key')
+  const send = (type, body) =>
+    owner.request('hooks/github', body, 200, {
+      'x-github-event': type,
+      'x-hub-signature-256':
+        'sha256=' + createHmac('sha256', secret).update(JSON.stringify(body)).digest('hex'),
+    })
+  const pull = (which = 0, event = 'opened', changes) =>
+    send('pull_request', {
+      ...shared,
+      action: event,
+      number: prs[which].number,
+      pull_request: prs[which],
+      changes,
+    })
+  const push = (after = newBase, before = oldBase, ref = 'refs/heads/main') =>
+    send('push', { ...shared, ref, before, after })
+  const runner = (op, body, code = 200) =>
+    owner.request('runner/' + op, body, code, { authorization: 'Bearer ' + key })
+  const claim = () => runner('claim', {})
+  const complete = (job, code = 200) => {
+    const report = {
+      format: 'contraprova/1',
+      rule: rule.name,
+      unit: rule.unit,
+      expected: 1200,
+      branches: job.heads.map((h) => 'PR ' + h.pr),
+      commits: [job.base, ...job.heads.map((h) => h.sha)],
+      rows: Array.from({ length: 2 ** job.heads.length }, (_, mask) => ({ mask, value: 1200 })),
+    }
+    return runner('complete', { id: job.id, lease: job.lease, reports: [report] }, code)
+  }
+  const drain = async () => {
+    for (let i = 0; i < 16; i++) if (!(await api.github.tick())) return
+    assert.fail('Fila não convergiu')
+  }
+  const start = async () => {
+    await pull()
+    await drain()
+    const job = await claim()
+    assert.equal(job.heads.length, 2)
+    return job
+  }
+  return {
+    ...s,
+    ruleId,
+    calls,
+    checks,
+    prs,
+    fetcher,
+    move,
+    push,
+    pull,
+    start,
+    complete,
+    claim,
+    drain,
+    remote,
+  }
+}
+
+for (const when of ['durante a medição', 'depois de complete', 'sem webhook']) {
+  test('#3 · base mudou ' + when, async (t) => {
+    const f = await fixture(t)
+    const job = await f.start()
+    if (when !== 'durante a medição') await f.complete(job)
+    f.move()
+    if (when !== 'sem webhook') {
+      assert.ok((await f.push()).ok)
+      assert.ok((await f.push()).duplicate)
+    }
+    if (when === 'durante a medição') await f.complete(job, 409)
+    await f.drain()
+    assert.equal(
+      f.checks.some((c) => c.conclusion === 'success'),
+      false,
+    )
+    assert.equal(f.checks.filter((c) => c.head_sha).length, 2)
+    const next = await f.claim()
+    assert.equal(next.base, newBase)
+    assert.ok((await f.claim()).idle)
+    await f.complete(next)
+    assert.ok((await f.complete(next)).duplicate)
+    await f.drain()
+    assert.deepEqual(
+      f.checks.filter((c) => c.conclusion === 'success').map((c) => c.id),
+      [101],
+    )
+    assert.equal((await f.state()).usage, 2)
+  })
+}
+
+test('#3 · um push alheio e a reentrega não duplicam Check, execução ou consumo', async (t) => {
+  const f = await fixture(t)
+  const job = await f.start()
+  assert.ok((await f.push(newBase, oldBase, 'refs/heads/other')).ignored)
+  assert.ok((await f.pull()).duplicate)
+  await f.complete(job)
+  f.calls.length = 0
+  await f.drain()
+  assert.ok(f.calls.some(([, p]) => p.endsWith('/pulls/1')))
+  assert.ok(f.calls.some(([, p]) => p.endsWith('/pulls/2')))
+  assert.ok(f.calls.some(([, p]) => p.endsWith('/git/ref/heads/main')))
+  assert.equal(f.checks.length, 2)
+  assert.equal(f.checks[1].conclusion, 'success')
+  assert.equal((await f.state()).usage, 1)
+})
+
+for (const [label, change] of [
+  [
+    'SHA participante',
+    async (f) => {
+      f.prs[1].head.sha = 'f'.repeat(40)
+    },
+  ],
+  [
+    'rascunho',
+    async (f) => {
+      f.prs[1].draft = true
+      await f.pull(1, 'converted_to_draft')
+    },
+  ],
+  [
+    'fechamento',
+    async (f) => {
+      f.prs[1].state = 'closed'
+      await f.pull(1, 'closed')
+    },
+  ],
+  [
+    'troca de base',
+    async (f) => {
+      f.prs[1].base.ref = 'dev'
+      await f.pull(1, 'edited', { base: { ref: { from: 'main' } } })
+    },
+  ],
+  [
+    'política A → B → A',
+    async (f) => {
+      await f.action('settings', { blockAudit: false })
+      await f.action('settings', { blockAudit: true })
+    },
+  ],
+  [
+    'regra arquivada',
+    async (f) => {
+      await f.action('decide', { ruleId: f.ruleId, status: 'archived' })
+    },
+  ],
+  [
+    'referência do projeto',
+    async (f) => {
+      await f.action('settings', { base: 'dev' })
+    },
+  ],
+  [
+    'PR principal fechado',
+    async (f) => {
+      f.prs[0].state = 'closed'
+    },
+  ],
+]) {
+  test('#3 · ' + label + ' invalida Check antes da publicação', async (t) => {
+    const f = await fixture(t)
+    await f.complete(await f.start())
+    await change(f)
+    await f.drain()
+    assert.equal(
+      f.checks.some((c) => c.conclusion === 'success'),
+      false,
+    )
+    assert.ok(f.checks.some((c) => c.id === 100 && c.conclusion === 'action_required'))
+    const state = await f.state()
+    assert.ok(state.jobs.filter((j) => j.status === 'waiting').length <= 1)
+    assert.ok(state.usage <= 2)
+  })
+}
+
+test('#3 · mudança durante PATCH exige invalidação corretiva e apenas uma nova análise', async (t) => {
+  const f = await fixture(t)
+  await f.complete(await f.start())
+  f.remote.duringSuccess = async () => {
+    f.move()
+    delete f.remote.duringSuccess
+  }
+  await f.drain()
+  const old = f.checks.filter((c) => c.id === 100)
+  assert.deepEqual(
+    old.map((c) => c.conclusion),
+    [undefined, 'success', 'action_required'],
+  )
+  assert.equal((await f.claim()).base, newBase)
+  assert.ok((await f.claim()).idle)
+})
+
+test(
+  '#3 · PostgreSQL, uma resposta antiga após nova geração não substitui o Check novo',
+  pgOnly,
+  async (t) => {
+    const { connect } = await isolatedPostgres(t)
+    const f = await fixture(t, await connect())
+    const second = github(f.env, await connect(), f.fetcher)
+    await f.complete(await f.start())
+    let sent = false
+    f.remote.duringSuccess = async () => {
+      if (sent) return
+      sent = true
+      f.move()
+      await f.push()
+      for (let i = 0; i < 6; i++) if (!(await second.tick())) break
+      const job = await f.claim()
+      assert.equal(job.base, newBase)
+      await f.complete(job)
+      await second.tick()
+    }
+    await f.drain()
+    assert.ok(sent)
+    assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+    assert.equal(f.checks.filter((c) => c.id === 101).at(-1).conclusion, 'success')
+    assert.equal((await f.state()).usage, 2)
+  },
+)
+
+test('#3 · indisponibilidade da leitura nunca autoriza sucesso, nem após retentativas', async (t) => {
+  const f = await fixture(t)
+  const job = await f.start()
+  await f.complete(job)
+  f.remote.failRead = true
+  for (let i = 0; i < 4; i++) await f.api.github.tick(Date.now() + i * 300000)
+  assert.equal(
+    f.checks.some((c) => c.conclusion === 'success'),
+    false,
+  )
+  assert.equal(f.checks.at(-1).conclusion, 'action_required')
+  const state = await f.state()
+  assert.equal(state.usage, 1)
+  assert.ok(state.activity.some((a) => a.event.includes('3 tentativas')))
+})
+
+test('#3 · recuperar resposta perdida do POST sem recriar Check ou cobrar outra vez', async (t) => {
+  const f = await fixture(t)
+  f.remote.loseCreate = true
+  await f.pull()
+  await f.api.github.tick()
+  await f.api.github.tick(Date.now() + 300000)
+  assert.equal(f.checks.filter((c) => c.head_sha).length, 1)
+  const job = await f.claim()
+  assert.ok(job.id)
+  await f.complete(job)
+  const state = await f.state()
+  const publication = await f.api.store.tx((db) => db.get('task', '', job.id))
+  assert.deepEqual(publication.checks, state.jobs[0].checks)
+  const c = publication.checks
+  assert.equal(c.base, oldBase)
+  assert.equal(c.ref, 'main')
+  assert.equal(c.repoId, 3)
+  assert.ok(c.generation > 0)
+  assert.deepEqual(
+    c.heads.map((h) => [h.pr, h.sha]),
+    job.heads.map((h) => [h.pr, h.sha]),
+  )
+  assert.deepEqual(c.rules, [f.ruleId])
+  assert.ok(c.policy)
+  assert.equal(state.usage, 1)
+})
+
+test('#3 · invalidar sucesso já publicado e reunir pushes em uma única atualização', async (t) => {
+  const f = await fixture(t)
+  await f.complete(await f.start())
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  f.move()
+  await f.push()
+  f.move(oldBase)
+  await f.push(oldBase, newBase)
+  await f.drain()
+  assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+  assert.equal(f.checks.filter((c) => c.head_sha).length, 2)
+  const next = await f.claim()
+  assert.equal(next.base, oldBase)
+  assert.ok((await f.claim()).idle)
+  const { usage, jobs } = await f.state()
+  assert.equal(usage, 2)
+  assert.ok(jobs[0].checks.generation > jobs[1].checks.generation)
+})
