@@ -1,3 +1,4 @@
+import { migrateChecks } from './checks.mjs'
 import { migrateCases } from './evidence.mjs'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -136,7 +137,9 @@ export async function openStore(env = {}, emulator = null) {
       await c.query(pg ? 'BEGIN' : 'BEGIN IMMEDIATE')
       const { rows } = await c.query('SELECT version FROM cp_version WHERE id=1' + (pg ? ' FOR UPDATE' : ''))
       if (rows[0].version === 1) {
-        await migrateCases(repo((q, a) => c.query(q, a)))
+        const db = repo((q, a) => c.query(q, a))
+        await migrateCases(db)
+        await migrateChecks(db)
         await c.query('UPDATE cp_version SET version=2 WHERE id=1')
       }
       await c.query('COMMIT')

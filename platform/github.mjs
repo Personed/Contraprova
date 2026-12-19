@@ -220,6 +220,8 @@ export function github(env, store, fetcher = fetch) {
         e.action !== 'closed'
       if (eligible) targets.add(integer(e.number, 1))
       for await (const { value: batch } of db.scan('checkBatch', p.id)) {
+        // Uma releitura antes da publicação pode já ter incorporado o push.
+        if (push && e.after && e.after === batch.base) continue
         if (
           push ||
           batch.pr === e.number ||
@@ -250,7 +252,7 @@ export function github(env, store, fetcher = fetch) {
           typeof pr.draft === 'boolean' &&
           typeof pr.base?.ref === 'string' &&
           pr.head &&
-          Object.hasOwn(pr.head, 'repo'),
+          (pr.head.repo === null || Number.isSafeInteger(pr.head.repo?.id)),
         'Leitura incompleta do PR.',
         502,
       )
@@ -266,7 +268,7 @@ export function github(env, store, fetcher = fetch) {
     if (p.parallel) {
       const list = await get('/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base))
       check(
-        Array.isArray(list) && list.some((x) => x.number === target || list.length === 100),
+        Array.isArray(list) && (list.length === 100 || list.some((x) => x.number === target)),
         'Lista incompleta de PRs.',
         502,
       )

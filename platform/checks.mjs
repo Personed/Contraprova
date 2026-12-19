@@ -102,3 +102,47 @@ export async function currentJob(db, p, job) {
   const batch = await batchOf(db, p, c.pr)
   return batch?.generation === c.generation && batch.checkId === c.checkId && batch.jobId === job.id
 }
+
+// Na primeira inicialização só reagendar trabalho que ainda estava em voo.
+// Registrar o último Check já entregue para permitir sua invalidação futura.
+export async function migrateChecks(db) {
+  for await (const { value: job } of db.scan('job')) {
+    const c = job.checks
+    if (!c || c.generation) continue
+    const p = await db.get('project', job.w, job.p)
+    const pr = job.heads[0]?.pr
+    const linked = pr && p?.github?.repoId === c.repoId
+    const active = ['waiting', 'running'].includes(job.status)
+    const publishing = await db.get('task', '', job.id)
+    if (active || publishing) {
+      await db.remove('queue', job.p, job.id)
+      await db.remove('task', '', job.id)
+      job.invalidated = now()
+      if (active) {
+        job.status = 'canceled'
+        job.note = 'Atualização do formato de Check.'
+        job.finished = job.invalidated
+        delete job.until
+        delete job.lease
+      }
+      await db.put('job', job.p, job.id, job)
+      if (linked) {
+        await retireCheck(db, p, c.checkId)
+        if (!(await batchOf(db, p, pr))?.pending)
+          await refreshBatch(db, p, pr, 'Atualização do formato de Check.')
+      }
+    } else if (linked) {
+      const previous = await batchOf(db, p, pr)
+      if (!previous || (previous.legacyAt && previous.legacyAt < job.at)) {
+        await saveBatch(db, p, {
+          pr,
+          legacyAt: job.at,
+          jobId: job.id,
+          checkId: c.checkId,
+          heads: job.heads,
+          base: job.base,
+        })
+      }
+    }
+  }
+}
