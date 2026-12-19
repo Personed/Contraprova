@@ -1,0 +1,610 @@
+[
+  {
+    "format": "contraprova/1",
+    "rule": "Uma geração deve debitar apenas o total final",
+    "unit": "tokens",
+    "expected": 1200,
+    "branches": [
+      "stream",
+      "router",
+      "ledger",
+      "trace",
+      "model"
+    ],
+    "commits": [
+      "c18ee244ebb6b20edd92e99e961268f9e22d6491",
+      "068eec409fc680f41e12814e5a904f6a0047dde7",
+      "51cd0ce48906ede0a4a283d6a38a3c2ddd3a6c39",
+      "988859a84681b3072b17a578125fb4fd862dd6d1",
+      "02a146606eddb2d901e7cabd53cd26eef7958f55",
+      "f8accb62dfc460022a18f643f649922d206b940e"
+    ],
+    "repeat": 1,
+    "rows": [
+      {
+        "mask": 0,
+        "value": 1200
+      },
+      {
+        "mask": 1,
+        "value": 1200
+      },
+      {
+        "mask": 2,
+        "value": 1200
+      },
+      {
+        "mask": 4,
+        "value": 1200
+      },
+      {
+        "mask": 8,
+        "value": 1200
+      },
+      {
+        "mask": 16,
+        "value": 1200
+      },
+      {
+        "mask": 3,
+        "value": 1200
+      },
+      {
+        "mask": 5,
+        "value": 1200
+      },
+      {
+        "mask": 6,
+        "value": 1200
+      },
+      {
+        "mask": 9,
+        "value": 1200
+      },
+      {
+        "mask": 10,
+        "value": 1200
+      },
+      {
+        "mask": 12,
+        "value": 1200
+      },
+      {
+        "mask": 17,
+        "value": 1200
+      },
+      {
+        "mask": 18,
+        "value": 1200
+      },
+      {
+        "mask": 20,
+        "value": 1200
+      },
+      {
+        "mask": 24,
+        "value": 1200
+      },
+      {
+        "mask": 7,
+        "value": 2500
+      },
+      {
+        "mask": 11,
+        "value": 1200
+      },
+      {
+        "mask": 13,
+        "value": 1200
+      },
+      {
+        "mask": 14,
+        "value": 1200
+      },
+      {
+        "mask": 19,
+        "value": 1200
+      },
+      {
+        "mask": 21,
+        "value": 1200
+      },
+      {
+        "mask": 22,
+        "value": 1200
+      },
+      {
+        "mask": 25,
+        "value": 1200
+      },
+      {
+        "mask": 26,
+        "value": 1200
+      },
+      {
+        "mask": 28,
+        "value": 1200
+      },
+      {
+        "mask": 15,
+        "value": 2500
+      },
+      {
+        "mask": 23,
+        "value": 2500
+      },
+      {
+        "mask": 27,
+        "value": 1200
+      },
+      {
+        "mask": 29,
+        "value": 1200
+      },
+      {
+        "mask": 30,
+        "value": 1200
+      },
+      {
+        "mask": 31,
+        "value": 2500
+      }
+    ]
+  },
+  {
+    "format": "contraprova/1",
+    "rule": "Uma geração deve debitar apenas o total final",
+    "unit": "tokens",
+    "expected": 1200,
+    "branches": [
+      "stream",
+      "router",
+      "ledger-fix",
+      "trace",
+      "model"
+    ],
+    "commits": [
+      "c18ee244ebb6b20edd92e99e961268f9e22d6491",
+      "068eec409fc680f41e12814e5a904f6a0047dde7",
+      "51cd0ce48906ede0a4a283d6a38a3c2ddd3a6c39",
+      "2afe54a4f1de5c9cb9e1fffda3e722fb6401ca1c",
+      "02a146606eddb2d901e7cabd53cd26eef7958f55",
+      "f8accb62dfc460022a18f643f649922d206b940e"
+    ],
+    "repeat": 1,
+    "rows": [
+      {
+        "mask": 0,
+        "value": 1200
+      },
+      {
+        "mask": 1,
+        "value": 1200
+      },
+      {
+        "mask": 2,
+        "value": 1200
+      },
+      {
+        "mask": 4,
+        "value": 1200
+      },
+      {
+        "mask": 8,
+        "value": 1200
+      },
+      {
+        "mask": 16,
+        "value": 1200
+      },
+      {
+        "mask": 3,
+        "value": 1200
+      },
+      {
+        "mask": 5,
+        "value": 1200
+      },
+      {
+        "mask": 6,
+        "value": 1200
+      },
+      {
+        "mask": 9,
+        "value": 1200
+      },
+      {
+        "mask": 10,
+        "value": 1200
+      },
+      {
+        "mask": 12,
+        "value": 1200
+      },
+      {
+        "mask": 17,
+        "value": 1200
+      },
+      {
+        "mask": 18,
+        "value": 1200
+      },
+      {
+        "mask": 20,
+        "value": 1200
+      },
+      {
+        "mask": 24,
+        "value": 1200
+      },
+      {
+        "mask": 7,
+        "value": 1200
+      },
+      {
+        "mask": 11,
+        "value": 1200
+      },
+      {
+        "mask": 13,
+        "value": 1200
+      },
+      {
+        "mask": 14,
+        "value": 1200
+      },
+      {
+        "mask": 19,
+        "value": 1200
+      },
+      {
+        "mask": 21,
+        "value": 1200
+      },
+      {
+        "mask": 22,
+        "value": 1200
+      },
+      {
+        "mask": 25,
+        "value": 1200
+      },
+      {
+        "mask": 26,
+        "value": 1200
+      },
+      {
+        "mask": 28,
+        "value": 1200
+      },
+      {
+        "mask": 15,
+        "value": 1200
+      },
+      {
+        "mask": 23,
+        "value": 1200
+      },
+      {
+        "mask": 27,
+        "value": 1200
+      },
+      {
+        "mask": 29,
+        "value": 1200
+      },
+      {
+        "mask": 30,
+        "value": 1200
+      },
+      {
+        "mask": 31,
+        "value": 1200
+      }
+    ]
+  },
+  {
+    "format": "contraprova/1",
+    "rule": "Uma geração deve debitar apenas o total final",
+    "unit": "tokens",
+    "expected": 1200,
+    "branches": [
+      "stream",
+      "router",
+      "ledger",
+      "batch",
+      "model"
+    ],
+    "commits": [
+      "c18ee244ebb6b20edd92e99e961268f9e22d6491",
+      "068eec409fc680f41e12814e5a904f6a0047dde7",
+      "51cd0ce48906ede0a4a283d6a38a3c2ddd3a6c39",
+      "988859a84681b3072b17a578125fb4fd862dd6d1",
+      "d331c8bc03b6896af82b85e0207f654b89be2e04",
+      "f8accb62dfc460022a18f643f649922d206b940e"
+    ],
+    "repeat": 1,
+    "rows": [
+      {
+        "mask": 0,
+        "value": 1200
+      },
+      {
+        "mask": 1,
+        "value": 1200
+      },
+      {
+        "mask": 2,
+        "value": 1200
+      },
+      {
+        "mask": 4,
+        "value": 1200
+      },
+      {
+        "mask": 8,
+        "value": 1200
+      },
+      {
+        "mask": 16,
+        "value": 1200
+      },
+      {
+        "mask": 3,
+        "value": 1200
+      },
+      {
+        "mask": 5,
+        "value": 1200
+      },
+      {
+        "mask": 6,
+        "value": 1200
+      },
+      {
+        "mask": 9,
+        "value": 1200
+      },
+      {
+        "mask": 10,
+        "value": 1200
+      },
+      {
+        "mask": 12,
+        "value": 1200
+      },
+      {
+        "mask": 17,
+        "value": 1200
+      },
+      {
+        "mask": 18,
+        "value": 1200
+      },
+      {
+        "mask": 20,
+        "value": 1200
+      },
+      {
+        "mask": 24,
+        "value": 1200
+      },
+      {
+        "mask": 7,
+        "value": 2500
+      },
+      {
+        "mask": 11,
+        "value": 1200
+      },
+      {
+        "mask": 13,
+        "value": 1200
+      },
+      {
+        "mask": 14,
+        "value": 1200
+      },
+      {
+        "mask": 19,
+        "value": 1200
+      },
+      {
+        "mask": 21,
+        "value": 1200
+      },
+      {
+        "mask": 22,
+        "value": 1200
+      },
+      {
+        "mask": 25,
+        "value": 1200
+      },
+      {
+        "mask": 26,
+        "value": 1200
+      },
+      {
+        "mask": 28,
+        "value": 1200
+      },
+      {
+        "mask": 15,
+        "value": 1200
+      },
+      {
+        "mask": 23,
+        "value": 2500
+      },
+      {
+        "mask": 27,
+        "value": 1200
+      },
+      {
+        "mask": 29,
+        "value": 1200
+      },
+      {
+        "mask": 30,
+        "value": 1200
+      },
+      {
+        "mask": 31,
+        "value": 1200
+      }
+    ]
+  },
+  {
+    "format": "contraprova/1",
+    "rule": "Uma geração deve debitar apenas o total final",
+    "unit": "tokens",
+    "expected": 1200,
+    "branches": [
+      "stream",
+      "router",
+      "ledger-fix",
+      "batch",
+      "model"
+    ],
+    "commits": [
+      "c18ee244ebb6b20edd92e99e961268f9e22d6491",
+      "068eec409fc680f41e12814e5a904f6a0047dde7",
+      "51cd0ce48906ede0a4a283d6a38a3c2ddd3a6c39",
+      "2afe54a4f1de5c9cb9e1fffda3e722fb6401ca1c",
+      "d331c8bc03b6896af82b85e0207f654b89be2e04",
+      "f8accb62dfc460022a18f643f649922d206b940e"
+    ],
+    "repeat": 1,
+    "rows": [
+      {
+        "mask": 0,
+        "value": 1200
+      },
+      {
+        "mask": 1,
+        "value": 1200
+      },
+      {
+        "mask": 2,
+        "value": 1200
+      },
+      {
+        "mask": 4,
+        "value": 1200
+      },
+      {
+        "mask": 8,
+        "value": 1200
+      },
+      {
+        "mask": 16,
+        "value": 1200
+      },
+      {
+        "mask": 3,
+        "value": 1200
+      },
+      {
+        "mask": 5,
+        "value": 1200
+      },
+      {
+        "mask": 6,
+        "value": 1200
+      },
+      {
+        "mask": 9,
+        "value": 1200
+      },
+      {
+        "mask": 10,
+        "value": 1200
+      },
+      {
+        "mask": 12,
+        "value": 1200
+      },
+      {
+        "mask": 17,
+        "value": 1200
+      },
+      {
+        "mask": 18,
+        "value": 1200
+      },
+      {
+        "mask": 20,
+        "value": 1200
+      },
+      {
+        "mask": 24,
+        "value": 1200
+      },
+      {
+        "mask": 7,
+        "value": 1200
+      },
+      {
+        "mask": 11,
+        "value": 1200
+      },
+      {
+        "mask": 13,
+        "value": 1200
+      },
+      {
+        "mask": 14,
+        "value": 1200
+      },
+      {
+        "mask": 19,
+        "value": 1200
+      },
+      {
+        "mask": 21,
+        "value": 1200
+      },
+      {
+        "mask": 22,
+        "value": 1200
+      },
+      {
+        "mask": 25,
+        "value": 1200
+      },
+      {
+        "mask": 26,
+        "value": 1200
+      },
+      {
+        "mask": 28,
+        "value": 1200
+      },
+      {
+        "mask": 15,
+        "value": 1200
+      },
+      {
+        "mask": 23,
+        "value": 1200
+      },
+      {
+        "mask": 27,
+        "value": 1200
+      },
+      {
+        "mask": 29,
+        "value": 1200
+      },
+      {
+        "mask": 30,
+        "value": 1200
+      },
+      {
+        "mask": 31,
+        "value": 1200
+      }
+    ]
+  }
+]

@@ -1,0 +1,6 @@
+.env*
+node_modules/
+demo-git/
+antes.json
+depois.json
+Contraprova.html

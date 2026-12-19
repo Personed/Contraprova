@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contraprova · Laboratório de integração</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header><div class="wrap nav">
+  <div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" fill="none" aria-hidden="true"><rect x="0" y="0" width="32" height="32" rx="9" fill="#224c42"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#C4FF84" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Contraprova</div>
+  <div class="actions">
+    <button class="btn flat" id="how"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Usar com IA</button>
+    <button class="btn outline" id="import"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Importar JSON</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </div>
+</div></header>
+<main class="wrap">
+  <section class="intro">
+    <div>
+      <div class="eyebrow" id="mode">EXPERIMENTO EM GIT &nbsp; / &nbsp; DADOS SINTÉTICOS</div>
+      <h1 id="title">Cobrança por geração</h1>
+      <p id="summary">Uma resposta gerou 1.200 tokens. Quantos o app descontou?</p>
+    </div>
+    <div class="tabs" id="variants" role="group" aria-label="Versão do cálculo"><button id="before" aria-pressed="true">Original</button><button id="after" aria-pressed="false">Com correção</button></div>
+    <button class="btn outline" id="reset" hidden>Voltar ao exemplo</button>
+  </section>
+  <div id="notice" hidden role="alert"></div>
+  <div class="layout">
+    <section class="card branches">
+      <div class="row"><h2>Branches</h2><button id="all" class="link">Ativar todas</button></div>
+      <p>Selecione as mudanças que quer juntar.</p>
+      <div id="choices"></div>
+      <button class="link" id="alt">Trocar D por rastreamento</button>
+    </section>
+    <section class="card observation">
+      <div class="row"><div class="line"><h2 id="measuredLabel">Débito observado</h2><span class="mono tag" id="group"></span></div><span id="status" class="pill"></span></div>
+      <div class="value" aria-live="polite"><strong id="value">—</strong><span id="unit"></span><b id="delta"></b></div>
+      <div id="graph"></div>
+      <div id="note"></div>
+    </section>
+  </div>
+  <section class="card orders">
+    <div class="row"><h2>Ordem de ativação</h2><span id="counts"></span></div>
+    <p id="rolloutText"></p>
+    <div id="routes"></div>
+    <div id="caveat">Simulação com os resultados acima. Cada etapa depende apenas das branches ativas. O Git usou a mesma ordem de merge em todos os testes.</div>
+  </section>
+  <section class="card matrix">
+    <div class="row"><h2 id="matrix-title">Todas as combinações</h2><div class="legend" id="legend"></div></div>
+    <div id="grid"></div>
+    <div class="conclusion">
+      <div class="icon" id="icon"></div>
+      <div class="copy"><h3 id="finding"></h3><p id="detail"></p></div>
+      <button class="btn dark" id="next">Ver correção</button>
+    </div>
+  </section>
+  <footer><span id="scope">O painel processa o arquivo no navegador.</span><button id="export" class="link">Baixar relatório ↓</button></footer>
+</main>
+<dialog id="guidance" aria-labelledby="guide-title">
+  <div class="row"><h2 id="guide-title">Teste com seu agente de IA</h2><button id="close" aria-label="Fechar">×</button></div>
+  <p>Use o prompt abaixo com seu agente de programação e o pacote da Contraprova. A CLI executa código no computador que tem o Git. Use só branches e testes confiáveis, em um ambiente descartável sem segredos.</p>
+  <textarea id="instructions" rows="9" readonly aria-label="Instrução para o agente"></textarea>
+  <button class="btn dark" id="copy">Copiar prompt</button>
+  <h3>Ver o resultado</h3>
+  <p>Importe o relatório da CLI neste painel. O arquivo é processado no seu navegador. A conexão MCP é opcional e recebe só os números gerados por <code>node resumo.mjs</code>.</p>
+  <p>Para habilitar <code>/mcp</code> no seu servidor, configure <code>MCP_TOKEN</code> com um segredo aleatório de pelo menos 32 caracteres. Consulte as instruções no pacote para conectar o cliente.</p>
+</dialog>
+<script type="module" src="/app.mjs"></script>
+</body>
+</html>
