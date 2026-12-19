@@ -1,3 +1,4 @@
+import { changePolicy, policyOf, same } from './checks.mjs'
 import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf } from './evidence.mjs'
 import {
   id,
@@ -103,6 +104,7 @@ export async function createProject(db, ctx, b) {
 }
 export async function configure(db, ctx, p, b, env) {
   may(ctx, 'owner')
+  const previous = policyOf(p)
   if (b.name) p.name = line(b.name, 65)
   if (b.base) {
     p.base = line(b.base, 70)
@@ -119,7 +121,8 @@ export async function configure(db, ctx, p, b, env) {
   for (const k of ['inputRate', 'outputRate']) if (b[k] !== undefined) p[k] = integer(b[k], 0, 100000000)
   for (const k of ['blockAudit', 'requireRuns', 'parallel', 'autoAI'])
     if (b[k] !== undefined) p[k] = choice(b[k], [true, false])
-  await db.put('project', ctx.ws.id, p.id, p)
+  if (!same(previous, policyOf(p))) await changePolicy(db, p)
+  else await db.put('project', ctx.ws.id, p.id, p)
   await log(db, ctx.ws.id, ctx.actor, 'Atualizou políticas e integração', p.name)
   return cleanProject(p)
 }
@@ -132,7 +135,7 @@ export async function workerKey(db, ctx, p, revoke) {
     p.workerHash = hash(raw)
     await db.put('runner', '', p.workerHash, { w: p.w, p: p.id })
   }
-  await db.put('project', p.w, p.id, p)
+  await changePolicy(db, p)
   await log(db, p.w, ctx.actor, revoke ? 'Revogou chave do executor' : 'Gerou chave do executor', p.name)
   return { key: revoke ? null : raw }
 }
@@ -164,6 +167,7 @@ export async function changeRule(db, ctx, p, b) {
     }
     check((await approved(db, p)).length < 25, 'Limite de 25 regras aprovadas simultâneas.', 409)
   }
+  if (value === 'approved' || r.status === 'approved') await changePolicy(db, p)
   r.status = value
   r.reviewer = ctx.actor
   r.reviewed = now()

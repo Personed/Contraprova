@@ -1,4 +1,5 @@
 import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
+import { currentJob } from './checks.mjs'
 import { nextSequence } from './evidence.mjs'
 import { record, reportOf, approved } from './projects.mjs'
 import { analyze } from '../lib/matrix.mjs'
@@ -110,6 +111,7 @@ export async function runner(db, key, action, b) {
     'Execução expirada ou desconhecida.',
     409,
   )
+  if (j.checks) check(await currentJob(db, p, j), 'Geração do Check expirada.', 409)
   if (action === 'extend') {
     j.until = Date.now() + leaseMs
     await db.put('job', p.id, j.id, j)

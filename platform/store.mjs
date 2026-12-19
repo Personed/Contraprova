@@ -12,6 +12,13 @@ const schema = [
 function repo(query) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
+    async dueTask(at) {
+      const [task] = await rows(
+        "SELECT body FROM cp_items WHERE kind='task' AND scope='' AND stamp<=$1 ORDER BY stamp,id LIMIT 1",
+        [at],
+      )
+      return task ? JSON.parse(task.body) : null
+    },
     async *scan(kind, scope = null) {
       let cursor = null
       for (;;) {

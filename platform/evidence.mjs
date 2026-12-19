@@ -206,7 +206,12 @@ async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
     return 'coverage_missing'
   if (proof.source === 'worker') {
     const job = await db.get('job', p.id, proof.job)
-    if (!job?.receipt || !job.runs?.includes(proof.id) || !['passed', 'failed'].includes(job.status))
+    if (
+      !job?.receipt ||
+      job.invalidated ||
+      !job.runs?.includes(proof.id) ||
+      !['passed', 'failed'].includes(job.status)
+    )
       return 'source_insufficient'
   }
   return null
