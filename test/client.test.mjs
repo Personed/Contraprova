@@ -12,8 +12,9 @@ async function until(cb) {
   }
   assert.fail('Estado esperado ausente · ' + String(cb))
 }
-test('Painel com sessão real renderiza telas e grava versão de regra sem interpretar HTML do usuário', async (t) => {
-  const { root, owner, action } = await site(t)
+async function panel(t) {
+  const fixture = await site(t)
+  const { root, owner } = fixture
   const data = await fetch(root).then((r) => r.text())
   const dom = new JSDOM(data, { url: root, runScripts: 'outside-only' })
   const w = dom.window,
@@ -36,6 +37,11 @@ test('Painel com sessão real renderiza telas e grava versão de regra sem inter
   )
   w.eval(code)
   await until(() => q('#view'))
+  return { ...fixture, w, q }
+}
+
+test('Painel com sessão real renderiza telas e grava versão de regra sem interpretar HTML do usuário', async (t) => {
+  const { action, w, q } = await panel(t)
   q('[data-act="rule"]').click()
   q('[name="name"]').value = 'Saldo <em>do cliente</em>'
   q('[name="description"]').value = 'Créditos não podem duplicar'
@@ -72,4 +78,35 @@ test('Painel com sessão real renderiza telas e grava versão de regra sem inter
   await until(() => q('#dialog').open)
   assert.match(q('dialog').textContent, /A\+B\+C/)
   assert.equal(q('dialog table tbody').children.length, 8)
+})
+
+test('#1 · titular revisa a correspondência no painel antes de vincular a prova', async (t) => {
+  const { action, w, q, state } = await panel(t)
+  const { id: ruleId } = await action('rule', rule)
+  await action('decide', { ruleId, status: 'approved' })
+  const commits = ['a', 'b', 'c', 'd'].map((c) => c.repeat(40))
+  await action('import', { ruleId, report: { ...sample(), commits } })
+  const issueId = (await state()).analysis[0].id
+  await action('regression', { issueId, action: 'protect' })
+  const after = [...commits.slice(0, 3), 'e'.repeat(40)]
+  const proof = await action('import', { ruleId, report: { ...sample(false), commits: after } })
+  w.location.hash = 'execucoes'
+  await until(() => q('[data-act="refresh"]'))
+  q('[data-act="refresh"]').click()
+  await until(() => q('[data-act="resolve"]'))
+  q('[data-act="resolve"]').click()
+  await until(() => q('dialog [name="runId"]'))
+  assert.ok(!q('dialog').textContent.includes(proof.id))
+  q('dialog [name="runId"]').value = proof.id
+  assert.ok(q('[data-act="reviewMapping"]'))
+  q('[data-act="reviewMapping"]').click()
+  await until(() => q('[data-action="map"]'))
+  assert.ok(q('dialog').textContent.includes(commits[3]))
+  assert.ok(q('dialog').textContent.includes(after[3]))
+  q('dialog [name="reason"]').value = 'Conferi os três commits após o rebase'
+  q('dialog form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => !q('dialog').open)
+  q('[data-act="resolve"]').click()
+  await until(() => q('dialog').textContent.includes(proof.id))
+  assert.equal((await state()).analysis[0].status, 'open')
 })

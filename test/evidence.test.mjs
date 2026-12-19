@@ -331,3 +331,13 @@ test('#2 · a maior origem é invariante a permutações e duplicatas', async ()
         assert.equal(requiredSource(a, requiredSource(b, c)), requiredSource(requiredSource(a, b), c))
     }
 })
+
+test('#1 · a nova matriz não pode reduzir as repetições que comprovaram a falha', async (t) => {
+  const { upload, state, resolve, protect } = await setup(t)
+  await upload({ ...sample(), repeat: 2 })
+  const id = (await state()).analysis[0].id
+  await protect(id)
+  await upload({ ...sample(), repeat: 1 })
+  await resolve(id, (await upload({ ...sample(false), repeat: 1 })).id)
+  await resolve(id, (await upload({ ...sample(false), repeat: 2 })).id, 200)
+})
