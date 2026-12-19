@@ -1,0 +1,208 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { site, rule, sample } from './helpers.mjs'
+
+const sha = (n) => n.toString(16).padStart(40, '0')
+const base = sha(0)
+const original = [sha(1), sha(2), sha(3)]
+
+async function setup(t, opts) {
+  const s = await site(t, opts)
+  const { action, owner, state } = s
+  const { id: ruleId } = await action('rule', rule)
+  await action('decide', { ruleId, status: 'approved' })
+  const { key } = await action('key')
+  const run = (name, body) => owner.request('runner/' + name, body, 200, { authorization: 'Bearer ' + key })
+  async function claim(heads = original, from = base) {
+    await action('job', { base: from, heads: heads.map((sha) => ({ sha })) })
+    return run('claim', {})
+  }
+  async function complete(job, bad) {
+    const { id, lease } = job
+    const report = { ...sample(bad), commits: [job.base, ...job.heads.map((h) => h.sha)] }
+    await run('complete', { id, lease, reports: [report] })
+    return (await state()).runs.find((x) => x.job === id)
+  }
+  const upload = (report, extra = {}) => action('import', { ruleId, report, ...extra })
+  const resolve = (issueId, runId, status = 409) =>
+    action('regression', { action: 'resolve', issueId, runId }, status)
+  const protect = (issueId) => action('regression', { action: 'protect', issueId })
+  return { ...s, claim, complete, upload, resolve, protect, ruleId }
+}
+
+test('#1 · falhas diferentes da mesma regra preservam ocorrências e resoluções independentes', async (t) => {
+  const { upload, state, protect, resolve, owner, p } = await setup(t)
+  const a = await upload(sample())
+  const id = (await state()).analysis[0].id
+  await protect(id)
+  const b = sample()
+  b.rows[1].value = 2500
+  await upload(b)
+  const { analysis } = await state()
+  assert.equal(analysis.length, 2)
+  const other = analysis.find((x) => x.id !== id)
+  assert.deepEqual(other.minimal, ['A'])
+  const pass = await upload(sample(false))
+  const candidates = await owner.request('proofs?p=' + p.id + '&issueId=' + id)
+  assert.deepEqual(
+    candidates.map((x) => x.id),
+    [pass.id],
+  )
+  await resolve(id, pass.id, 200)
+  await resolve(id, pass.id)
+  const after = (await state()).analysis
+  assert.equal(after.find((x) => x.id === other.id).status, 'open')
+  assert.equal(after.find((x) => x.id === id).firstRun, a.id)
+})
+
+test('#1 · recusa uma troca de participantes, ordem, base ou contrato e uma prova iniciada antes da falha', async (t) => {
+  const { claim, complete, state, protect, resolve, action, owner, p } = await setup(t)
+  const old = await claim()
+  await complete(await claim(), true)
+  const id = (await state()).analysis[0].id
+  await protect(id)
+  const invalid = [await complete(old, false)]
+  for (const job of [
+    await claim([sha(4), sha(2), sha(3)]),
+    await claim([...original].reverse()),
+    await claim(original, sha(9)),
+  ])
+    invalid.push(await complete(job, false))
+  await action('settings', { spec: 'Outro contrato' })
+  invalid.push(await complete(await claim(), false))
+  for (const proof of invalid) await resolve(id, proof.id)
+  assert.deepEqual(await owner.request('proofs?p=' + p.id + '&issueId=' + id), [])
+  assert.equal((await state()).analysis[0].status, 'open')
+})
+
+test('#1 · exigir matriz completa e identidade para cada uma das 62 posições', async () => {
+  const { eligibility } = await import('../platform/evidence.mjs')
+  let total = 0
+  for (let n = 1; n <= 5; n++) {
+    const branches = Array.from({ length: n }, (_, i) => 'parte-' + i)
+    // Oráculo independente por enumeração dos subconjuntos, sem usar o analisador.
+    const subsets = branches.reduce((list, b) => [...list, ...list.map((s) => [...s, b])], [[]])
+    const rows = subsets.map((s) => ({
+      mask: s.reduce((v, b) => v + 2 ** branches.indexOf(b), 0),
+      value: 1200,
+    }))
+    const report = { ...sample(false), branches, rows }
+    const scope = {
+      project: 'p',
+      contract: 'c',
+      base: null,
+      repo: null,
+      participants: branches.map((label) => ({ label })),
+    }
+    const issue = { status: 'open', ruleId: 'r', scope, sequence: 1 }
+    const proof = { ruleId: 'r', scope, source: 'upload', started: 2, report }
+    const approved = { ...rule, id: 'r', status: 'approved' }
+    assert.equal(eligibility(issue, proof, approved), null)
+    for (const { mask } of rows) {
+      total++
+      const rejected = (rows) =>
+        assert.ok(eligibility(issue, { ...proof, report: { ...report, rows } }, approved))
+      rejected(rows.filter((r) => r.mask !== mask))
+      rejected([...rows, rows[mask]])
+      rejected(rows.map((r) => (r.mask === mask ? { mask, value: null, error: 'unstable' } : r)))
+      rejected(rows.map((r) => (r.mask === mask ? { mask, value: 1201 } : r)))
+      const swap = structuredClone(proof)
+      swap.scope.participants[mask % n].label = 'alheia'
+      assert.ok(eligibility(issue, swap, approved))
+    }
+  }
+  assert.equal(total, 62)
+})
+
+import { pgOnly, isolatedPostgres } from './postgres.mjs'
+import { regression } from '../platform/projects.mjs'
+test('#1 · PostgreSQL real, duas resoluções concorrentes têm um vencedor', pgOnly, async (t) => {
+  const { connect } = await isolatedPostgres(t)
+  const first = await connect(),
+    second = await connect()
+  const { upload, state, protect, p } = await setup(t, { store: { tx: first.tx, close: async () => {} } })
+  await upload(sample())
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const { id: runId } = await upload(sample(false))
+  const close = (store) =>
+    store.tx((db) =>
+      regression(db, { role: 'owner', actor: 'titular' }, p, { action: 'resolve', issueId, runId }),
+    )
+  const results = await Promise.allSettled([close(first), close(second)])
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1)
+  assert.equal(results.find((x) => x.status === 'rejected').reason.status, 409)
+  assert.equal(await second.tx((db) => db.count('occurrence', p.id)), 1)
+  assert.equal(await second.tx((db) => db.count('open', p.id)), 0)
+})
+
+test(
+  '#1 · PostgreSQL real, restauração e migração repetida preservam IDs e separam casos legados',
+  pgOnly,
+  async (t) => {
+    const { admin, connect } = await isolatedPostgres(t)
+    const first = await connect()
+    const legacy = {
+      id: 'a'.repeat(24),
+      key: 'r',
+      ruleId: 'r',
+      firstRun: 'first',
+      lastRun: 'last',
+      status: 'open',
+      protectedBy: 'r',
+      opened: '2026-01-01',
+      last: '2026-01-03',
+      title: rule.name,
+    }
+    await first.tx(async (db) => {
+      await db.put('rule', 'p', 'r', { ...rule, id: 'r', status: 'approved' })
+      await db.put('open', 'p', 'r', legacy)
+      await db.put('finding', 'p', legacy.id, legacy)
+      await db.put('finding', 'p', 'closed', { ...legacy, id: 'closed', status: 'resolved' })
+      for (const [id, at] of [
+        ['first', '2026-01-01'],
+        ['last', '2026-01-03'],
+      ]) {
+        const report = sample()
+        if (id === 'last') report.rows[1].value = 3900
+        await db.put('run', 'p', id, { id, at, source: 'upload', ruleId: 'r', title: rule.name, report })
+      }
+    })
+    await admin.query('UPDATE cp_version SET version=1')
+    await admin.query('CREATE TABLE snapshot AS SELECT * FROM cp_items')
+    await admin.query("ALTER TABLE cp_items ADD CONSTRAINT stop_migration CHECK (kind <> 'occurrence')")
+    await assert.rejects(connect(), /stop_migration/)
+    assert.equal((await admin.query('SELECT version FROM cp_version')).rows[0].version, 1)
+    assert.equal((await admin.query('SELECT * FROM cp_items EXCEPT SELECT * FROM snapshot')).rowCount, 0)
+    await admin.query('ALTER TABLE cp_items DROP CONSTRAINT stop_migration')
+    for (let i = 0; i < 2; i++) {
+      const s = await connect()
+      await s.tx(async (db) => {
+        assert.equal(await db.count('open', 'p'), 2)
+        assert.equal(await db.count('occurrence', 'p'), 2)
+        const old = await db.get('finding', 'p', legacy.id)
+        assert.equal(old.protectedBy, 'r')
+        assert.equal(old.firstRun, 'first')
+        assert.equal(old.reviewRequired, true)
+        assert.equal((await db.get('finding', 'p', 'closed')).status, 'resolved')
+      })
+    }
+    const restored = await isolatedPostgres(t)
+    const backup = (await admin.query('SELECT * FROM cp_items')).rows
+    await restored.connect()
+    for (const row of backup)
+      await restored.admin.query('INSERT INTO cp_items(kind,scope,id,stamp,body) VALUES ($1,$2,$3,$4,$5)', [
+        row.kind,
+        row.scope,
+        row.id,
+        row.stamp,
+        row.body,
+      ])
+    const reopened = await restored.connect()
+    assert.equal(await reopened.tx((db) => db.count('open', 'p')), 2)
+    assert.deepEqual(
+      (await restored.admin.query('SELECT * FROM cp_items ORDER BY kind,scope,id')).rows,
+      (await admin.query('SELECT * FROM cp_items ORDER BY kind,scope,id')).rows,
+    )
+  },
+)
