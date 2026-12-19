@@ -53,6 +53,14 @@ function identity(row, failed, byCommit = false) {
   )
 }
 
+// A origem mínima é o máximo no conjunto upload < worker. A operação é
+// associativa, comutativa e idempotente, inclusive em reentregas.
+export function requiredSource(current, incoming) {
+  if (![undefined, 'worker', 'upload'].includes(current) || !['worker', 'upload'].includes(incoming))
+    return 'unknown'
+  return current === 'worker' || incoming === 'worker' ? 'worker' : 'upload'
+}
+
 export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
   const scope = row.scope
   const key = (legacy ? 'legacy:' : '') + identity(row, analysis.failed)
@@ -60,9 +68,16 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
   const alias = await db.get('caseByCommit', pid, exact)
   // Um relatório importado pode citar os mesmos commits. Nunca inventar números de PR.
   let previous = await db.get('open', pid, key)
-  if (!previous && alias && !scope.participants.some((x) => x.pr)) {
+  if (!legacy && !previous && alias) {
     const match = await db.get('open', pid, alias.key)
-    if (match?.id === alias.id) previous = match
+    if (match?.id === alias.id) {
+      if (!scope.participants.some((x) => x.pr)) previous = match
+      else if (!match.scope.participants.some((x) => x.pr)) {
+        // A primeira medição autenticada associa os PRs à importação dos mesmos SHAs.
+        await db.remove('open', pid, match.key)
+        previous = { ...match, key }
+      }
+    }
   }
   const issue = previous || {
     id: legacy?.id || id(),
@@ -92,13 +107,15 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
     lastRun: row.id,
     last: row.at,
     sequence: seq,
-    lastSource: row.source,
+    requiredSource: requiredSource(issue.requiredSource, row.source),
     minimal: analysis.minimal.map(code),
     failed: analysis.failed,
   })
   if (previous && scope.adapter && previous.scope.adapter && scope.adapter !== previous.scope.adapter)
     issue.reviewRequired = true
-  if (!previous || row.source === 'worker') issue.scope = scope
+  if (issue.requiredSource === 'unknown') issue.reviewRequired = true
+  if (!previous || (row.source === 'worker' && !previous.scope.participants.some((x) => x.pr)))
+    issue.scope = scope
   if (!legacy && scope.base) await db.put('caseByCommit', pid, exact, { key: issue.key, id: issue.id })
   await db.put('open', pid, issue.key, issue)
   await db.put('finding', pid, issue.id, issue)
@@ -149,7 +166,13 @@ export function eligibility(issue, proof, rule, mapping) {
   )
     return 'rule_mismatch'
   if (!Number.isSafeInteger(proof.started) || !(proof.started > issue.sequence)) return 'stale_proof'
-  if (issue.lastSource === 'worker' && proof.source !== 'worker') return 'source_insufficient'
+  if (
+    !['worker', 'upload'].includes(issue.requiredSource) ||
+    !['worker', 'upload'].includes(proof.source) ||
+    (issue.requiredSource === 'worker' && proof.source !== 'worker') ||
+    (proof.source === 'worker' && !proof.job)
+  )
+    return 'source_insufficient'
   const r = proof.report
   if (
     !r ||
@@ -176,18 +199,34 @@ async function caseAndRule(db, p, issueId) {
   return { issue, rule }
 }
 
+async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
+  const reason = eligibility(issue, proof, rule, mapping)
+  if (reason) return reason
+  if (proof.scope.spec !== hash(p.spec || '') || proof.scope.repo !== (p.github?.repoId ?? null))
+    return 'coverage_missing'
+  if (proof.source === 'worker') {
+    const job = await db.get('job', p.id, proof.job)
+    if (!job?.receipt || !job.runs?.includes(proof.id) || !['passed', 'failed'].includes(job.status))
+      return 'source_insufficient'
+  }
+  return null
+}
+
 export async function candidates(db, p, issueId) {
   const { issue, rule } = await caseAndRule(db, p, issueId)
-  return (await db.list('run', p.id, 60))
-    .filter((run) => !eligibility(issue, run, rule, issue.mapping))
-    .slice(0, 5)
-    .map(({ id, at, source }) => ({ id, at, source }))
+  const eligible = []
+  for (const run of await db.list('run', p.id, 60)) {
+    if (!(await verify(db, p, issue, run, rule)))
+      eligible.push({ id: run.id, at: run.at, source: run.source })
+    if (eligible.length === 5) break
+  }
+  return eligible
 }
 
 export async function resolveCase(db, ctx, p, b) {
   const { issue, rule } = await caseAndRule(db, p, b.issueId)
   const proof = await db.get('run', p.id, line(b.runId, 24))
-  const reason = eligibility(issue, proof, rule, issue.mapping)
+  const reason = await verify(db, p, issue, proof, rule)
   if (b.action === 'map') {
     may(ctx, 'owner')
     check(reason === 'mapping_required' && issue.lastRun === b.lastRun, 'Mapeamento não aplicável.', 409)
@@ -211,7 +250,7 @@ export async function resolveCase(db, ctx, p, b) {
         409,
       )
     }
-    check(!eligibility(issue, proof, rule, mapping), 'Cobertura insuficiente.', 409)
+    check(!(await verify(db, p, issue, proof, rule, mapping)), 'Cobertura insuficiente.', 409)
     issue.mapping = mapping
     await db.put('mapping', issue.id, proof.id, mapping)
     await db.put('open', p.id, issue.key, issue)
@@ -221,8 +260,17 @@ export async function resolveCase(db, ctx, p, b) {
     issue.status = 'resolved'
     issue.closed = now()
     issue.resolvedBy = proof.id
+    issue.resolution = {
+      actor: ctx.actor,
+      at: issue.closed,
+      runId: proof.id,
+      source: proof.source,
+      requiredSource: issue.requiredSource,
+      sequence: issue.sequence,
+    }
+    await db.put('resolution', p.id, issue.id, issue.resolution)
     await db.remove('open', p.id, issue.key)
-    await log(db, p.w, ctx.actor, 'Registrou correção', issue.title)
+    await log(db, p.w, ctx.actor, 'Registrou correção', issue.id + ' · ' + proof.id + ' · ' + proof.source)
   }
   return db.put('finding', p.id, issue.id, issue)
 }
@@ -259,7 +307,12 @@ export async function migrateCases(db) {
       !matches.some((m) => m.row.id === legacy.firstRun) ||
       !matches.some((m) => m.row.id === legacy.lastRun)
     ) {
-      const held = { ...legacy, reviewRequired: true, sequence: await nextSequence(db, pid) }
+      const held = {
+        ...legacy,
+        requiredSource: 'unknown',
+        reviewRequired: true,
+        sequence: await nextSequence(db, pid),
+      }
       await db.put('open', pid, legacy.key, held)
       if (!original || original.status === 'open') await db.put('finding', pid, legacy.id, held)
       continue

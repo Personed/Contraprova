@@ -256,7 +256,7 @@ export async function record(db, p, actor, b, job = null) {
       finalPassed: s.finalPassed,
     },
     pr: b.pr ?? null,
-    job: b.job || null,
+    job: job?.id || null,
     totalCents: integer(b.totalCents ?? 0, 0, 1e9),
     repairCents: integer(b.repairCents ?? 0, 0, 1e9),
   }

@@ -96,7 +96,7 @@ test('#1 · exigir matriz completa e identidade para cada uma das 62 posições'
       repo: null,
       participants: branches.map((label) => ({ label })),
     }
-    const issue = { status: 'open', ruleId: 'r', scope, sequence: 1 }
+    const issue = { status: 'open', requiredSource: 'upload', ruleId: 'r', scope, sequence: 1 }
     const proof = { ruleId: 'r', scope, source: 'upload', started: 2, report }
     const approved = { ...rule, id: 'r', status: 'approved' }
     assert.equal(eligibility(issue, proof, approved), null)
@@ -161,11 +161,19 @@ test(
       await db.put('finding', 'p', 'closed', { ...legacy, id: 'closed', status: 'resolved' })
       for (const [id, at] of [
         ['first', '2026-01-01'],
+        ['again', '2026-01-02'],
         ['last', '2026-01-03'],
       ]) {
         const report = sample()
         if (id === 'last') report.rows[1].value = 3900
-        await db.put('run', 'p', id, { id, at, source: 'upload', ruleId: 'r', title: rule.name, report })
+        await db.put('run', 'p', id, {
+          id,
+          at,
+          source: id === 'first' ? 'worker' : 'upload',
+          ruleId: 'r',
+          title: rule.name,
+          report,
+        })
       }
     })
     await admin.query('UPDATE cp_version SET version=1')
@@ -179,10 +187,12 @@ test(
       const s = await connect()
       await s.tx(async (db) => {
         assert.equal(await db.count('open', 'p'), 2)
-        assert.equal(await db.count('occurrence', 'p'), 2)
+        assert.equal(await db.count('occurrence', 'p'), 3)
         const old = await db.get('finding', 'p', legacy.id)
         assert.equal(old.protectedBy, 'r')
         assert.equal(old.firstRun, 'first')
+        assert.equal(old.requiredSource, 'worker')
+        assert.equal(old.lastRun, 'again')
         assert.equal(old.reviewRequired, true)
         assert.equal((await db.get('finding', 'p', 'closed')).status, 'resolved')
       })
@@ -238,11 +248,12 @@ test('#1 · SHA de PR pode avançar, mas a identidade, a ordem e o repositório 
     contract: contractOf(rule),
     participants: original.map((sha, i) => ({ pr: i + 1, sha })),
   }
-  const issue = { status: 'open', sequence: 1, scope, ruleId: 'r' }
+  const issue = { status: 'open', requiredSource: 'worker', sequence: 1, scope, ruleId: 'r' }
   const proof = {
     started: 2,
     scope: structuredClone(scope),
     source: 'worker',
+    job: 'job',
     ruleId: 'r',
     report: sample(false),
   }
