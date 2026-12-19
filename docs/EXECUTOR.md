@@ -1,0 +1,46 @@
+# Executor de medições
+
+O servidor web mantém regras e trabalhos. Em uma máquina de confiança separada, `worker.mjs` consulta o servidor por HTTPS. O executor recebe os hashes e os dados dos cenários aprovados. Para cada combinação, cria uma cópia Git temporária e chama o adaptador com a entrada da regra. O servidor valida os commits, refaz a análise a partir das medições e guarda a evidência.
+
+## Testar o fluxo com o exemplo
+
+1. Na raiz do código do Contraprova, rode `npm ci --ignore-scripts` e `node example/create.mjs demo-git`. Escolha uma pasta nova. O exemplo cria um repositório Git sintético. Não execute o adaptador dentro do clone principal.
+2. No painel, crie um projeto e em **Regras** cadastre `Débito por geração`, entrada `{"total":1200}`, unidade `tokens`, referência `1200`. Aprove a regra.
+3. Em **Executor**, gere a chave exclusiva. Copie `.env.worker.example` para `.env.worker` na máquina de testes e configure os valores da tabela. A chave é exibida uma vez. Não a coloque em argumentos de comandos, logs ou no clone dos PRs.
+4. Na máquina do executor, instale Docker com suporte a containers Linux e baixe a imagem com `docker pull node:24-alpine`. Ela já inclui o utilitário `timeout`. Execute `npm run worker` na pasta do Contraprova. O processo continua consultando a fila. Para um único trabalho já agendado, use `npm run worker -- --once`.
+5. Obtenha os hashes no terminal e copie a primeira linha como base e as cinco seguintes como mudanças no agendamento manual. Use um hash completo por linha. Depois de cada hash, você pode escrever um espaço e o nome do agente.
+
+```sh
+git -C demo-git rev-parse main stream router ledger batch model
+```
+
+6. Em **Execuções**, confira a divergência A+B+C e clique em **Proteger caso**. Agora repita com `ledger-fix` no lugar de `ledger`. Abra a execução aprovada, copie seu ID e use **Validar correção** no caso anterior.
+
+```sh
+git -C demo-git rev-parse main stream router ledger-fix batch model
+```
+
+## Variáveis da máquina
+
+| Variável | Uso |
+| --- | --- |
+| `CP_URL` | Origem HTTPS do servidor. Em desenvolvimento pode ser `http://localhost:8080` |
+| `CP_KEY` | Chave iniciada por `cp_` emitida no projeto |
+| `CP_REPO` | Caminho absoluto do clone de teste. No exemplo é a pasta `demo-git` |
+| `CP_ADAPTER` | Caminho absoluto de um arquivo ESM de confiança fora do clone. No exemplo é `example/adapter.mjs` |
+| `CP_REPEAT` | 1 a 5 repetições por estado. Padrão 2 |
+| `CP_DOCKER_IMAGE` | Imagem local, padrão `node:24-alpine`. Para uso contínuo, fixe uma imagem revisada por digest |
+| `CP_GITHUB_REPO` | Para trabalhos de PR, nome exato do repositório autorizado no formato `proprietário/repositório` |
+| `CP_AUTHORS` | Para PRs, logins confiáveis separados por vírgula. Qualquer autor do lote fora da lista interrompe o trabalho |
+| `CP_FETCH` | `0` usa apenas commits já disponíveis. `1` permite buscar hashes no `origin` do GitHub conferido contra o repositório vinculado |
+| `CP_MODE` | Docker por padrão. `local-trusted` executa código diretamente na máquina. Reserve esse modo para dados e código sintéticos ou totalmente revisados |
+
+## Contrato do adaptador
+
+O processo de teste roda na raiz da cópia de trabalho em `/workspace`. O adaptador é montado em `/adapter.mjs` e lê o JSON pela entrada padrão. Ele carrega o código a partir de `process.cwd()`, mede o resultado e imprime apenas um inteiro em stdout. Use uma saída diferente de zero se não for possível medir. O resultado esperado fica fora da entrada. Consulte o [adaptador de exemplo](../example/adapter.mjs).
+
+A máquina requer Git e Node.js 24. Para PRs privados, configure o clone com acesso de leitura externo ao container e sem credenciais na URL. Mantenha a chave do executor separada. Use um adaptador autocontido e uma imagem com todas as dependências necessárias. A medição usa sistema de arquivos somente leitura, `/tmp` temporário, rede desativada, UID 1000, 384 MB, 1 CPU, até 64 processos e prazo de 18 segundos por invocação. O daemon Docker precisa enxergar os caminhos locais do clone temporário e do adaptador. Não use Docker remoto sem volumes correspondentes.
+
+A cópia de trabalho não instala pacotes, clona submódulos ou prepara bancos. Git, preparação das cópias e busca opcional de commits ocorrem no host. Use máquina descartável sem dados alheios, atualize o Git e revise autores e código. Um container isolado não torna seguro executar código desconhecido. Não hospede o executor junto dos segredos do app web.
+
+A reserva de trabalho tem prazo de 30 minutos com renovação ao iniciar cada regra. Depois de três reservas expiradas, a próxima consulta encerra o trabalho com erro. Revogar a chave impede novas entregas com ela. O cancelamento invalida o resultado pendente. Interrompa a máquina se precisar parar imediatamente uma medição já iniciada. Em produção, execute o processo sob supervisão com reinício após falha de rede.

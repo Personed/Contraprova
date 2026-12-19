@@ -1,0 +1,73 @@
+# Integrações e planos
+
+O núcleo funciona sem credenciais externas. As variáveis ficam no ambiente privado do processo web. Reinicie o processo após alterá-las. Para validar o formato antes de publicar, rode `npm run check` com a configuração correspondente.
+
+## GitHub App
+
+1. Crie um [GitHub App](https://github.com/settings/apps/new) com a página inicial igual a `APP_URL`. A URL do webhook é `https://seu-dominio/api/hooks/github`. Selecione envio em JSON e defina um segredo aleatório exclusivo.
+2. Autorize leitura de **Contents**, **Metadata** e **Pull requests** e leitura e escrita de **Checks**. Assine eventos de **Pull request**. O serviço também trata remoção de repositórios da instalação e desinstalação.
+3. Configure `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` com o PEM RSA completo e `GITHUB_WEBHOOK_SECRET`. Aceita quebras de linha ou `\n` literal no PEM. `GITHUB_APP_SLUG` é opcional e habilita o atalho de instalação no painel.
+4. Instale o app apenas nos repositórios escolhidos. Em **Integrações**, copie o código exclusivo do projeto para `.contraprova/connect.txt` na branch padrão do repositório escolhido. Faça commit por seu fluxo normal. Informe `proprietário/repositório` e confirme. O arquivo pode ser removido após a verificação.
+5. Cadastre uma regra, aprove-a e vincule o [executor](EXECUTOR.md). Abra um PR interno, em estado pronto para revisão, mirando a base configurada. Verifique **Auditoria**, **Executor** e o Check **Contraprova** no GitHub. Exigir o Check para merge é uma configuração à parte nas regras do repositório.
+
+### O que é verificado
+
+O webhook valida a assinatura HMAC sobre os bytes recebidos. O servidor consulta o PR com uma credencial temporária da instalação. Reentregas idênticas são deduplicadas. Quando a revisão paralela está ligada, o lote inclui o PR em questão e até quatro outros PRs internos abertos na mesma base entre os 100 primeiros consultados. O próprio PR aparece primeiro. O executor confere a autorização de todos os autores incluídos. PRs de forks e rascunhos ficam fora.
+
+A auditoria examina até 300 arquivos do PR que gerou o evento e sinaliza exclusão de testes, redução de asserções, desativação, mudança para verificações mais fracas, mocks e possíveis supressões de erros na CI. Ela é heurística e pode errar. Alertas fortes e arquivos sem diff bloqueiam o resultado por padrão. Revise os achados manualmente. A opção de auditoria manual aceita a saída de `git diff`.
+
+Com executor e regras, o Check aguarda a matriz. Uma medição inconclusiva, falha, alteração das regras no intervalo ou auditoria bloqueante impedem o sucesso. Sem executor ou regras e com exigência ligada, o Check solicita ação. Com a exigência desligada, a revisão estática sem bloqueios termina como neutra. Um novo commit ou alteração de etiqueta provoca nova análise. O fechamento de PR cancela trabalhos pendentes associados.
+
+## IA e memória de decisões
+
+Em **Integrações**, selecione OpenAI ou Anthropic, informe um modelo da sua conta com saída estruturada e descreva o JSON de entrada do adaptador. Para o exemplo, use `{"total":1200}` e explique que o valor observado corresponde aos tokens debitados uma vez por geração. Para estimar custos, informe tarifas em reais por milhão de tokens de entrada e de saída.
+
+- **Chave própria por projeto**. Defina `ENCRYPTION_KEY` no servidor e cadastre a chave em **Integrações**. O valor é cifrado com AES-256-GCM e vinculado ao projeto. Trocar de provedor remove a chave anterior. Mantenha uma cópia da chave de cifragem junto da estratégia de recuperação.
+- **Chave do servidor**. `OPENAI_API_KEY` ou `ANTHROPIC_API_KEY` atendem ao espaço inicial. Com `SHARE_AI_KEY=1` outros espaços também podem consumir seu saldo. Uma chave de projeto tem preferência.
+- **Dados enviados**. A geração manual inclui o pedido, o contrato de entrada e um resumo de até 15 regras aprovadas. A geração automática é desativada por padrão. Se habilitada, envia também o título do PR e até 1.500 caracteres do patch de cada um dos 12 primeiros arquivos. A filtragem de segredos é parcial. Revise as regras de privacidade antes de ativar esta opção.
+- **Decisões**. A IA propõe entrada sintética, resultado esperado, justificativa e possível correção. O titular revisa e aprova o rascunho. Aprovar uma nova versão arquiva a anterior. Cada projeto admite 500 versões no total, com 25 simultaneamente aprovadas. Nenhuma sugestão edita o código automaticamente.
+
+O servidor usa [Responses](https://platform.openai.com/docs/api-reference/responses) e [Messages](https://platform.claude.com/docs/en/api/messages). As tarifas reais dependem dos contratos de cada provedor. O registro usa tokens informados pela API e tarifas configuradas, arredondadas em centavos por geração. Custos externos, descontos e cache podem gerar diferenças.
+
+## MCP
+
+Configure no cliente MCP a URL `https://seu-dominio/mcp` em Streamable HTTP com `Authorization: Bearer SEU_TOKEN`. As chamadas usam POST e JSON. Se houver cabeçalho Origin, defina `MCP_ORIGIN` com a origem exata permitida. Clientes que exigem OAuth ou CORS de terceiros precisam de integração adicional. Mantenha o token na área privada de segredos do cliente.
+
+| Credencial | Recursos |
+| --- | --- |
+| `MCP_TOKEN` global, opcional | Prompt `provar_interacao` e ferramentas `analisar_matriz` e `exemplo_cobranca` |
+| Chave MCP do projeto em **Integrações** | Recursos anteriores e `consultar_projeto` com regras aprovadas, entradas sintéticas e as 30 regressões abertas mais recentes desse projeto |
+
+A chave de projeto é somente de leitura. Gere outra ou revogue a atual pelo painel. Ela é independente da credencial do executor. As entradas e descrições retornadas podem ser compartilhadas com o assistente conforme as configurações do cliente. Use somente dados apropriados.
+
+`analisar_matriz` aceita o resumo de `node resumo.mjs antes.json`. Com `{"expected":1,"values":[1,1,1,2]}` a base, A e B passam e A+B diverge. A máscara soma A=1, B=2, C=4, D=8 e E=16. Use `null` quando não houver medição confiável.
+
+## Contas, uso e cobrança
+
+A primeira conta cria o espaço inicial, controlado por `OWNER_PLAN` no cadastro e independente do Stripe. Outras contas ganham um espaço Free. O titular pode convidar colaboradores em **Equipe**. Convites são de uso único e valem por 24 horas. As sessões expiram em sete dias. Alterar a senha revoga as outras sessões. Guarde credenciais em um gerenciador. Esta versão não envia e-mails de recuperação.
+
+| Perfil | Permissão |
+| --- | --- |
+| Leitor | Consulta o painel e os relatórios do espaço |
+| Editor | Também propõe regras, solicita geração, importa medições, audita diffs e acompanha regressões |
+| Titular | Também aprova regras, cria projetos, gerencia credenciais, agenda trabalhos, gerencia membros e assinatura |
+
+As ofertas abaixo são configurações iniciais editáveis em `platform/common.mjs`. O período de uso é o mês civil UTC. Cada importação válida, auditoria manual, solicitação manual de geração, agendamento manual ou revisão automática de PR consome uma unidade. O lote automático conta uma vez. Uma solicitação de geração já enviada pode consumir cota mesmo se o provedor devolver erro.
+
+| Plano | Preço mensal proposto | Projetos | Análises | Pessoas |
+| --- | ---: | ---: | ---: | ---: |
+| Free | R$ 0 | 1 | 30 | 1 |
+| Developer | R$ 29,90 | 5 | 500 | 1 |
+| Pro | R$ 79,90 | 20 | 2.000 | 1 |
+| Team | R$ 199,90 | 50 | 5.000 | 10 |
+
+Em downgrade, o histórico é preservado. O limite de projetos vale na criação e o plano individual suspende acessos de membros adicionais. Para separar métricas por agente, use a etiqueta `agent:nome` no PR ou preencha a lista na importação. Sem etiqueta, o GitHub fornece o nome do autor. Custos declarados são divididos entre os agentes distintos. Participação em uma combinação problemática é uma associação estatística.
+
+### Stripe
+
+1. Em modo de teste, crie os preços recorrentes mensais em BRL com os valores publicados. Configure `STRIPE_SECRET_KEY` e os IDs em `STRIPE_PRICE_DEVELOPER`, `STRIPE_PRICE_PRO` e `STRIPE_PRICE_TEAM` para os planos oferecidos. Habilite o portal de clientes e restrinja as trocas aos preços suportados.
+2. Cadastre `https://seu-dominio/api/hooks/stripe` e salve `STRIPE_WEBHOOK_SECRET`. Assine `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `invoice.paid` e `invoice.payment_failed`.
+3. Use uma conta secundária e confirme aquisição, troca de plano, falha de pagamento e cancelamento. O servidor exige assinatura válida do webhook e consulta as assinaturas ativas do cliente antes de liberar o plano. Apenas assinaturas `active` e `trialing` de preços reconhecidos liberam acesso. O retorno do checkout isoladamente não concede um plano.
+4. Para operar comercialmente, use chaves, preços e webhook do mesmo ambiente de produção. Avalie suas obrigações de faturamento, suporte e privacidade. A instalação funciona com a cobrança desativada.
+
+Referências de [GitHub Apps](https://docs.github.com/en/apps/creating-github-apps), [GitHub Checks](https://docs.github.com/en/rest/checks/runs), [Stripe Checkout](https://docs.stripe.com/billing/subscriptions/checkout) e [webhooks Stripe](https://docs.stripe.com/webhooks).

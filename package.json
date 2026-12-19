@@ -1,13 +1,29 @@
 {
   "name": "contraprova",
   "description": "Ensaios de integração entre branches, com um teste externo ao código sob avaliação",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=24"},
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "node server.js",
-    "test": "node --test test/*.test.mjs",
-    "demo": "node demo.mjs"
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "demo": "node demo.mjs",
+    "dev": "node --env-file-if-exists=.env server.js",
+    "worker": "node --env-file-if-exists=.env.worker worker.mjs",
+    "check": "node --env-file-if-exists=.env scripts/preflight.mjs",
+    "setup": "node scripts/setup.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "pg": "8.23.1",
+    "stripe": "23.4.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "jsdom": "31.3.0",
+    "prettier": "3.10.3"
   }
 }

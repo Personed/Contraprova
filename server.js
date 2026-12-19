@@ -1,60 +1,124 @@
-import {createServer} from 'node:http'
-import {readFileSync} from 'node:fs'
-import {pathToFileURL} from 'node:url'
-import {timingSafeEqual} from 'node:crypto'
-import {dispatch,versions} from './lib/agent.mjs'
-const load=path=>readFileSync(new URL(path,import.meta.url))
-const examples=JSON.parse(load('./web/demo.json'))
-const pages=new Map([
-  ['/', ['text/html',load('./web/index.html')]],
-  ['/app.mjs',['text/javascript',load('./web/app.mjs')]],
-  ['/lib/matrix.mjs',['text/javascript',load('./lib/matrix.mjs')]],
-  ['/lib/agent.mjs',['text/javascript',load('./lib/agent.mjs')]],
-  ['/style.css',['text/css',load('./web/style.css')]],
-  ['/demo.json',['application/json',load('./web/demo.json')]]
+import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { timingSafeEqual } from 'node:crypto'
+import { validateConfig } from './platform/config.mjs'
+import { createApi } from './platform/api.mjs'
+import { Problem } from './platform/common.mjs'
+import { dispatch, versions } from './lib/agent.mjs'
+const load = (path) => readFileSync(new URL(path, import.meta.url))
+const examples = JSON.parse(load('./web/demo.json'))
+const pages = new Map([
+  ['/', ['text/html', load('./client/index.html')]],
+  ['/console.css', ['text/css', load('./client/console.css')]],
+  ['/console.mjs', ['text/javascript', load('./client/console.mjs')]],
+  ['/lab', ['text/html', load('./web/index.html')]],
+  ['/app.mjs', ['text/javascript', load('./web/app.mjs')]],
+  ['/lib/matrix.mjs', ['text/javascript', load('./lib/matrix.mjs')]],
+  ['/lib/agent.mjs', ['text/javascript', load('./lib/agent.mjs')]],
+  ['/style.css', ['text/css', load('./web/style.css')]],
+  ['/demo.json', ['application/json', load('./web/demo.json')]],
 ])
-export function makeServer({token=process.env.MCP_TOKEN,origin=process.env.MCP_ORIGIN}={}){
-  const active=Boolean(token && token.length>=32)
-  return createServer({requestTimeout:15000,headersTimeout:10000},async(req,res)=>{
-    res.setHeader('X-Content-Type-Options','nosniff')
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-    res.setHeader('Cache-Control','no-store')
-    res.setHeader('Referrer-Policy','no-referrer')
-    const send=(status,obj='')=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'}); res.end(obj===''?'':JSON.stringify(obj))}
-    const path=req.url.split('?')[0]
-    if(['GET','HEAD'].includes(req.method)){
-      if(pages.has(path)){
-        const [type,body]=pages.get(path)
-        res.writeHead(200,{'Content-Type':type+'; charset=utf-8','Content-Length':body.length})
-        return res.end(req.method==='HEAD'?undefined:body)
-      }
-      if(path==='/healthz')return send(200,{ok:true,mcp:active})
+export function makeServer({ api, token = process.env.MCP_TOKEN, origin = process.env.MCP_ORIGIN } = {}) {
+  const active = Boolean(token && token.length >= 32)
+  return createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    )
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    const send = (status, obj = '') => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+      res.end(obj === '' ? '' : JSON.stringify(obj))
     }
-    if(!active||path!=='/mcp')return send(404,{error:'Indisponível'})
-    if(req.headers.origin!==undefined&&(!origin||req.headers.origin!==origin))return send(403)
-    const auth=Buffer.from(req.headers.authorization||''), want=Buffer.from('Bearer '+token)
-    if(auth.length!==want.length||!timingSafeEqual(auth,want)){
-      res.setHeader('WWW-Authenticate','Bearer')
+    const path = req.url.split('?')[0]
+    if (api && path.startsWith('/api/')) {
+      try {
+        return send(200, await api.handle(req, res, new URL(req.url, 'http://localhost')))
+      } catch (e) {
+        if (e instanceof Problem) return send(e.status, { error: e.message })
+        console.error('Falha na API', path.slice(0, 65), e.name, e.code || '')
+        return send(500, {
+          error: 'A operação não foi concluída. Confira a configuração e os logs do servidor.',
+        })
+      }
+    }
+    if (['GET', 'HEAD'].includes(req.method)) {
+      if (pages.has(path)) {
+        const [type, body] = pages.get(path)
+        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length })
+        return res.end(req.method === 'HEAD' ? undefined : body)
+      }
+      if (path === '/healthz') {
+        try {
+          if (api) await api.store.tx((db) => db.count('user', ''))
+          return send(200, { ok: true, mcp: active })
+        } catch {
+          return send(503, { ok: false })
+        }
+      }
+    }
+    const projectKey = req.headers.authorization?.match(/^Bearer (cpr_[A-Za-z0-9_-]{43})$/)?.[1]
+    if (path !== '/mcp' || (!active && !(projectKey && api))) return send(404, { error: 'Indisponível' })
+    if (req.headers.origin !== undefined && (!origin || req.headers.origin !== origin)) return send(403)
+    const auth = Buffer.from(req.headers.authorization || ''),
+      want = Buffer.from('Bearer ' + token)
+    let view
+    if (api && projectKey) {
+      try {
+        view = await api.reader(projectKey)
+      } catch {
+        return send(503)
+      }
+    }
+    if (!view && (!active || auth.length !== want.length || !timingSafeEqual(auth, want))) {
+      res.setHeader('WWW-Authenticate', 'Bearer')
       return send(401)
     }
-    if(req.method!=='POST'){res.setHeader('Allow','POST');return send(405)}
-    if(req.headers['mcp-protocol-version']&&!versions.includes(req.headers['mcp-protocol-version']))return send(400)
-    if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))return send(415)
-    if(Number(req.headers['content-length'])>16384)return send(413)
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST')
+      return send(405)
+    }
+    if (req.headers['mcp-protocol-version'] && !versions.includes(req.headers['mcp-protocol-version']))
+      return send(400)
+    if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(415)
+    if (Number(req.headers['content-length']) > 16384) return send(413)
     let msg
     try {
-      const chunks=[];let bytes=0
-      for await(const chunk of req){bytes+=chunk.length;if(bytes>16384)return send(413);chunks.push(chunk)}
-      msg=JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    } catch {return send(400,{jsonrpc:'2.0',id:null,error:{code:-32700,message:'JSON inválido'}})}
-    if(msg?.jsonrpc!=='2.0'||Array.isArray(msg))return send(400)
-    if(typeof msg.method!=='string')return send(Object.hasOwn(msg,'result')||Object.hasOwn(msg,'error')?202:400)
-    if(!Object.hasOwn(msg,'id'))return send(202)
-    if(!['string','number'].includes(typeof msg.id))return send(400)
-    return send(200,dispatch(msg,examples))
+      const chunks = []
+      let bytes = 0
+      for await (const chunk of req) {
+        bytes += chunk.length
+        if (bytes > 16384) return send(413)
+        chunks.push(chunk)
+      }
+      msg = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    } catch {
+      return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON inválido' } })
+    }
+    if (msg?.jsonrpc !== '2.0' || Array.isArray(msg)) return send(400)
+    if (typeof msg.method !== 'string')
+      return send(Object.hasOwn(msg, 'result') || Object.hasOwn(msg, 'error') ? 202 : 400)
+    if (!Object.hasOwn(msg, 'id')) return send(202)
+    if (!['string', 'number'].includes(typeof msg.id)) return send(400)
+    return send(200, dispatch(msg, examples, view))
   })
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
-  const port=Number(process.env.PORT||80)
-  makeServer().listen(port,'0.0.0.0',()=>console.log('Contraprova na porta '+port))
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const errors = validateConfig(process.env)
+  if (errors.length) throw Error(errors.join(' '))
+  const port = Number(process.env.PORT || 80)
+  const api = await createApi(process.env)
+  const server = makeServer({ api }).listen(port, '0.0.0.0', () =>
+    console.log('Contraprova na porta ' + port + ' · ' + api.store.driver),
+  )
+  for (const sig of ['SIGTERM', 'SIGINT'])
+    process.once(sig, () =>
+      server.close(async () => {
+        await api.close()
+        process.exit(0)
+      }),
+    )
 }

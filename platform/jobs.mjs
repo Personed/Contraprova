@@ -1,0 +1,159 @@
+import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
+import { record, reportOf, approved } from './projects.mjs'
+import { analyze } from '../lib/matrix.mjs'
+const leaseMs = 30 * 60 * 1000
+export function ref(v) {
+  const s = line(v, 64)
+  check(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s), 'Use o SHA completo do commit.')
+  return s
+}
+export async function enqueue(db, p, actor, details, ruleIds = null) {
+  const { heads, base } = details
+  ref(base)
+  check(Array.isArray(heads) && heads.length >= 1 && heads.length <= 5, 'Use de uma a cinco mudanças.')
+  check(
+    new Set([base, ...heads.map((h) => ref(h.sha))]).size === heads.length + 1,
+    'Os commits devem ser distintos.',
+  )
+  const rules = (await approved(db, p)).filter((r) => !ruleIds || ruleIds.includes(r.id))
+  check(rules.length, 'Aprove pelo menos uma regra para rodar.', 409)
+  const job = {
+    id: id(),
+    p: p.id,
+    w: p.w,
+    actor,
+    at: now(),
+    status: 'waiting',
+    attempts: 0,
+    base,
+    heads,
+    checks: details.checks || null,
+    rules: rules.map((r) => r.id),
+    request: rules.map(({ id, name, unit, input, expected }) => ({ id, name, unit, input, expected })),
+  }
+  await db.put('job', p.id, job.id, job)
+  await db.put('queue', p.id, job.id, { id: job.id })
+  await log(db, p.w, actor, 'Enfileirou testes', job.id)
+  return job
+}
+export async function schedule(db, p, ctx, b) {
+  may(ctx, 'owner')
+  check(p.workerHash, 'Gere uma chave de executor primeiro.', 409)
+  check(Array.isArray(b.heads) && b.heads.length <= 5, 'Informe os commits.')
+  const heads = b.heads.map((h) => ({ sha: ref(h.sha), agent: line(h.agent || 'Manual', 85) }))
+  await charge(db, ctx.ws)
+  const j = await enqueue(db, p, ctx.actor, { base: b.base, heads }, b.ruleId ? [b.ruleId] : null)
+  return { id: j.id }
+}
+export async function outcome(db, job, status, note) {
+  job.status = status
+  job.note = note
+  job.finished = now()
+  delete job.lease
+  delete job.until
+  await db.remove('queue', job.p, job.id)
+  await db.put('job', job.p, job.id, job)
+  if (job.checks)
+    await db.put('task', '', job.id, {
+      id: job.id,
+      w: job.w,
+      p: job.p,
+      type: 'publish',
+      checks: job.checks,
+      status,
+      note,
+      attempts: 0,
+    })
+}
+export async function cancel(db, p, ctx, b) {
+  may(ctx, 'owner')
+  const j = await db.get('job', p.id, line(b.jobId, 24))
+  check(j && ['waiting', 'running'].includes(j.status), 'Trabalho não está pendente.', 409)
+  await outcome(db, j, 'canceled', 'Cancelado no painel.')
+  await log(db, p.w, ctx.actor, 'Cancelou trabalho', j.id)
+  return { ok: true }
+}
+export async function runner(db, key, action, b) {
+  const handle = await db.get('runner', '', hash(key || ''))
+  check(handle, 'Chave de executor inválida.', 401)
+  const p = await db.get('project', handle.w, handle.p)
+  check(p?.workerHash === hash(key), 'Credencial expirada.', 403)
+  if (action === 'claim') {
+    const items = (await db.list('queue', p.id, 1000)).reverse()
+    for (const item of items) {
+      const j = await db.get('job', p.id, item.id)
+      if (!j || j.until > Date.now()) continue
+      if (j.attempts >= 3) {
+        await outcome(db, j, 'error', 'Execução expirou três vezes.')
+        continue
+      }
+      j.status = 'running'
+      j.attempts++
+      j.until = Date.now() + leaseMs
+      const lease = token()
+      j.lease = hash(lease)
+      await db.put('job', p.id, j.id, j)
+      return { id: j.id, base: j.base, heads: j.heads, rules: j.request, lease, repo: p.github?.repo }
+    }
+    return { idle: true }
+  }
+  const j = await db.get('job', p.id, line(b.id, 24))
+  check(
+    j && j.status === 'running' && j.until > Date.now() && hash(line(b.lease, 64)) === j.lease,
+    'Execução expirada ou desconhecida.',
+    409,
+  )
+  if (action === 'extend') {
+    j.until = Date.now() + leaseMs
+    await db.put('job', p.id, j.id, j)
+    return { ok: true }
+  }
+  if (b.error) {
+    await outcome(db, j, 'error', 'O executor não pôde medir. Verifique os registros locais.')
+    return { ok: true }
+  }
+  check(Array.isArray(b.reports) && b.reports.length === j.rules.length, 'Faltam resultados.')
+  const refs = [j.base, ...j.heads.map((h) => h.sha)]
+  const errors = []
+  j.runs = []
+  for (const [i, rule] of j.request.entries()) {
+    const report = reportOf(b.reports[i])
+    check(
+      JSON.stringify(report.commits) === JSON.stringify(refs) &&
+        report.rule === rule.name &&
+        report.expected === rule.expected &&
+        report.unit === rule.unit,
+      'Resultado de outra execução.',
+      409,
+    )
+    const row = await record(
+      db,
+      p,
+      'Executor',
+      { report, agents: j.heads.map((h) => h.agent), job: j.id, pr: j.heads[0].pr, ruleId: rule.id },
+      'worker',
+    )
+    j.runs.push(row.id)
+    const s = analyze(report)
+    if (s.status !== 'passed')
+      errors.push(
+        rule.name +
+          ' · ' +
+          s.status +
+          ' · ' +
+          s.rollout.failed +
+          '/' +
+          s.rollout.total +
+          ' ordens com divergência',
+      )
+  }
+  const current = (await approved(db, p)).map((r) => r.id).sort()
+  if (j.checks && JSON.stringify(current) !== JSON.stringify([...j.rules].sort()))
+    errors.push('Regras mudaram. Solicite nova análise.')
+  if (j.checks?.blocking) errors.push('Auditoria sinalizou remoção ou enfraquecimento de testes.')
+  const note =
+    errors.join('\n').slice(0, 6000) ||
+    j.rules.length + ' regra(s) passaram em ' + (1 << j.heads.length) + ' combinações.'
+  await outcome(db, j, errors.length ? 'failed' : 'passed', note)
+  return { ok: true, status: j.status, note }
+}

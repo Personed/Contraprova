@@ -1,0 +1,378 @@
+import {
+  id,
+  token,
+  now,
+  hash,
+  encrypt,
+  may,
+  charge,
+  plans,
+  cleanProject,
+  log,
+  line,
+  str,
+  choice,
+  project,
+  integer,
+  object,
+  requireThat as check,
+} from './common.mjs'
+import { analyze, code, indices } from '../lib/matrix.mjs'
+import { audit, parseDiff } from '../lib/audit.mjs'
+import { validateRule, generate, modelName } from './ai.mjs'
+
+export function aiEnv(env, ws) {
+  if (ws.selfHosted || env.SHARE_AI_KEY === '1') return env
+  return { ...env, OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined }
+}
+export async function state(db, ctx, pid, env) {
+  const { ws, role, user, actor } = ctx,
+    w = ws.id
+  env = aiEnv(env, ws)
+  const projects = await db.list('project', w)
+  const p = pid ? await project(db, ctx, pid) : projects[0]
+  const month = now().slice(0, 7)
+  const out = {
+    workspace: {
+      name: ws.name,
+      id: w,
+      plan: ws.plan,
+      selfHosted: ws.selfHosted,
+      billing: !!ws.customer,
+      subscription: ws.subscriptionStatus,
+    },
+    role,
+    username: actor,
+    plans,
+    config: {
+      stripe: !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
+      prices: Object.keys(plans).filter((x) => env['STRIPE_PRICE_' + x.toUpperCase()]),
+      github: !!(env.GITHUB_APP_ID && env.GITHUB_PRIVATE_KEY && env.GITHUB_WEBHOOK_SECRET),
+      app: env.GITHUB_APP_SLUG || '',
+      byok: !!env.ENCRYPTION_KEY,
+      openai: !!env.OPENAI_API_KEY,
+      anthropic: !!env.ANTHROPIC_API_KEY,
+    },
+    usage: (await db.get('usage', w, month))?.count || 0,
+    month,
+    spaces: await db.list('access', user),
+    members: await db.list('member', w),
+    activity: await db.list('activity', w, 50),
+    projects: projects.map(cleanProject),
+  }
+  if (!p) return out
+  const runs = await db.list('run', p.id, 60)
+  return {
+    ...out,
+    current: cleanProject(p),
+    proof: role === 'owner' && !p.github ? p.proof : undefined,
+    rules: await db.list('rule', p.id, 500),
+    runs: runs.map(({ report, ...rest }) => rest),
+    historyTotal: await db.count('run', p.id),
+    reviews: await db.list('review', p.id, 50),
+    metrics: await db.list('metric', p.id),
+    analysis: await db.list('finding', p.id, 30),
+    jobs: (await db.list('job', p.id, 50)).map(({ lease, request, ...j }) => j),
+  }
+}
+export async function createProject(db, ctx, b) {
+  may(ctx, 'owner')
+  const w = ctx.ws.id
+  check((await db.count('project', w)) < plans[ctx.ws.plan].projects, 'Limite de projetos atingido.', 409)
+  const p = {
+    id: id(),
+    w,
+    name: line(b.name, 65),
+    base: 'main',
+    created: now(),
+    proof: token(),
+    provider: 'openai',
+    model: 'gpt-4.1-mini',
+    spec: '',
+    inputRate: 0,
+    outputRate: 0,
+    autoAI: false,
+    blockAudit: true,
+    requireRuns: true,
+    parallel: true,
+  }
+  await db.put('project', w, p.id, p)
+  await log(db, w, ctx.actor, 'Criou projeto', p.name)
+  return cleanProject(p)
+}
+export async function configure(db, ctx, p, b, env) {
+  may(ctx, 'owner')
+  if (b.name) p.name = line(b.name, 65)
+  if (b.base) {
+    p.base = line(b.base, 70)
+    check(/^[\w][\w.-]*(?:\/[\w.-]+)*$/.test(p.base) && !p.base.includes('..'), 'Branch base inválida.')
+  }
+  if (b.spec !== undefined) p.spec = str(b.spec, 3500, 0)
+  if (b.provider && p.provider !== b.provider) {
+    p.provider = choice(b.provider, ['anthropic', 'openai'])
+    delete p.aiSecret
+  }
+  if (b.model) p.model = modelName(b.model)
+  if (b.removeKey) delete p.aiSecret
+  if (b.apiKey) p.aiSecret = encrypt(env.ENCRYPTION_KEY, p.id, line(b.apiKey, 500, 10))
+  for (const k of ['inputRate', 'outputRate']) if (b[k] !== undefined) p[k] = integer(b[k], 0, 100000000)
+  for (const k of ['blockAudit', 'requireRuns', 'parallel', 'autoAI'])
+    if (b[k] !== undefined) p[k] = choice(b[k], [true, false])
+  await db.put('project', ctx.ws.id, p.id, p)
+  await log(db, ctx.ws.id, ctx.actor, 'Atualizou políticas e integração', p.name)
+  return cleanProject(p)
+}
+export async function workerKey(db, ctx, p, revoke) {
+  may(ctx, 'owner')
+  const raw = 'cp_' + token()
+  if (p.workerHash) await db.remove('runner', '', p.workerHash)
+  if (revoke) delete p.workerHash
+  else {
+    p.workerHash = hash(raw)
+    await db.put('runner', '', p.workerHash, { w: p.w, p: p.id })
+  }
+  await db.put('project', p.w, p.id, p)
+  await log(db, p.w, ctx.actor, revoke ? 'Revogou chave do executor' : 'Gerou chave do executor', p.name)
+  return { key: revoke ? null : raw }
+}
+export async function createRule(db, p, actor, b, extra = {}) {
+  check((await db.count('rule', p.id)) < 500, 'Limite de 500 regras por projeto.', 409)
+  const row = { ...validateRule(b), id: id(), status: 'draft', author: actor, created: now(), ...extra }
+  await db.put('rule', p.id, row.id, row)
+  await log(db, p.w, actor, 'Propôs regra', row.name)
+  return row
+}
+export async function changeRule(db, ctx, p, b) {
+  may(ctx, 'owner')
+  const r = await db.get('rule', p.id, line(b.ruleId, 24))
+  check(r, 'Regra não encontrada.', 404)
+  const value = choice(b.status, ['archived', 'approved'])
+  check(
+    r.status !== value && r.status !== 'archived',
+    'Crie nova versão para alterar uma regra arquivada.',
+    409,
+  )
+  if (value === 'approved') {
+    if (r.supersedes) {
+      const old = await db.get('rule', p.id, r.supersedes)
+      if (old && old.status === 'approved') {
+        old.status = 'archived'
+        old.replacedBy = r.id
+        await db.put('rule', p.id, old.id, old)
+      }
+    }
+    check((await approved(db, p)).length < 25, 'Limite de 25 regras aprovadas simultâneas.', 409)
+  }
+  r.status = value
+  r.reviewer = ctx.actor
+  r.reviewed = now()
+  await log(db, p.w, ctx.actor, value === 'approved' ? 'Aprovou regra' : 'Arquivou regra', r.name)
+  return db.put('rule', p.id, r.id, r)
+}
+export async function approved(db, p) {
+  return (await db.list('rule', p.id)).filter((r) => r.status === 'approved')
+}
+export function reportOf(value) {
+  try {
+    object(value, 50000)
+    const { format, rule, unit, expected, branches, rows, commits, repeat } = value
+    const r = {
+      format,
+      rule,
+      unit,
+      expected,
+      branches,
+      rows: rows.map(({ mask, value, error }) => (value === null ? { mask, value, error } : { mask, value })),
+    }
+    analyze(r)
+    if (commits) {
+      check(
+        Array.isArray(commits) &&
+          commits.length === branches.length + 1 &&
+          commits.every((v) => typeof v === 'string' && /^[a-f0-9]{40,64}$/.test(v)),
+        'Hashes inválidos.',
+      )
+      r.commits = commits
+    }
+    if (repeat) r.repeat = integer(repeat, 1, 5)
+    return r
+  } catch {
+    check(false, 'Relatório contraprova/1 inválido. Confira a regra e os subconjuntos.', 422)
+  }
+}
+async function metric(db, p, name, delta) {
+  const key = hash(name)
+  const stats = (await db.get('metric', p.id, key)) || {
+    name,
+    runs: 0,
+    failures: 0,
+    repair: 0,
+    spend: 0,
+    generations: 0,
+    input: 0,
+    output: 0,
+    unknown: 0,
+  }
+  for (const [k, v] of Object.entries(delta)) stats[k] += v
+  return db.put('metric', p.id, key, stats)
+}
+export async function record(db, p, actor, b, source = 'upload') {
+  const report = reportOf(b.report),
+    s = analyze(report)
+  const rule = b.ruleId ? await db.get('rule', p.id, line(b.ruleId, 24)) : null
+  if (b.ruleId)
+    check(
+      rule &&
+        (source === 'worker' || rule.status === 'approved') &&
+        rule.expected === report.expected &&
+        rule.unit === report.unit &&
+        rule.name === report.rule,
+      'Relatório incompatível com a regra.',
+      409,
+    )
+  const agents = report.branches.map((v, i) => line(b.agents?.[i] || 'Sem identificação', 85))
+  const row = {
+    id: id(),
+    at: now(),
+    actor,
+    ruleId: rule?.id || null,
+    title: report.rule,
+    report,
+    agents,
+    source,
+    summary: {
+      status: s.status,
+      minimal: s.minimal.map(code),
+      passed: s.passed,
+      count: s.count,
+      rollout: s.rollout,
+      unknown: s.unknown.length,
+      finalPassed: s.finalPassed,
+    },
+    pr: b.pr ?? null,
+    job: b.job || null,
+    totalCents: integer(b.totalCents ?? 0, 0, 1e9),
+    repairCents: integer(b.repairCents ?? 0, 0, 1e9),
+  }
+  const names = [...new Set(agents)],
+    involved = new Set(s.minimal.flatMap((m) => indices(m).map((i) => agents[i])))
+  for (const [i, name] of names.entries()) {
+    const split = (amount) => Math.floor(amount / names.length) + Number(i < amount % names.length)
+    await metric(db, p, name, {
+      runs: 1,
+      failures: Number(involved.has(name)),
+      spend: split(row.totalCents),
+      repair: split(row.repairCents),
+    })
+  }
+  if (s.status === 'failed' || s.status === 'failed-base') {
+    const key = rule?.id || hash(report.rule + JSON.stringify(report.branches))
+    const prev = await db.get('open', p.id, key)
+    const issue = prev || {
+      id: id(),
+      key,
+      title: report.rule,
+      firstRun: row.id,
+      opened: now(),
+      ruleId: row.ruleId,
+    }
+    Object.assign(issue, { lastRun: row.id, last: now(), status: 'open', minimal: row.summary.minimal })
+    await db.put('open', p.id, key, issue)
+    await db.put('finding', p.id, issue.id, issue)
+  }
+  await log(db, p.w, actor, 'Mediu ' + s.status, report.rule)
+  return db.put('run', p.id, row.id, row)
+}
+export async function regression(db, ctx, p, b) {
+  may(ctx)
+  const issue = await db.get('finding', p.id, line(b.issueId, 24))
+  check(issue?.status === 'open', 'Regressão não está aberta.', 409)
+  const run = await db.get('run', p.id, issue.lastRun)
+  choice(b.action, ['protect', 'resolve'])
+  if (b.action === 'protect') {
+    check(!issue.protectedBy, 'Já existe uma proteção para este caso.', 409)
+    const rule = issue.ruleId ? await db.get('rule', p.id, issue.ruleId) : null
+    if (rule && rule.status === 'approved') issue.protectedBy = rule.id
+    else {
+      const draft = await createRule(
+        db,
+        p,
+        ctx.actor,
+        {
+          name: run.title,
+          expected: run.report.expected,
+          unit: run.report.unit,
+          input: rule?.input || object(b.input),
+          description: 'Reprodução da divergência ' + run.id + '. ' + (rule?.description || ''),
+        },
+        { from: run.id },
+      )
+      issue.protectedBy = draft.id
+    }
+  } else {
+    const proof = await db.get('run', p.id, line(b.runId, 24))
+    const expectedRule = issue.protectedBy || issue.ruleId
+    check(
+      expectedRule &&
+        proof &&
+        proof.ruleId === expectedRule &&
+        (run.source !== 'worker' || proof.source === 'worker') &&
+        proof.summary.status === 'passed' &&
+        proof.at >= issue.last,
+      'Proteja o caso e selecione uma execução posterior aprovada da mesma regra.',
+      409,
+    )
+    const protectedRule = await db.get('rule', p.id, expectedRule)
+    check(protectedRule?.status === 'approved', 'Aprove a regra primeiro.', 409)
+    issue.status = 'resolved'
+    issue.closed = now()
+    issue.resolvedBy = proof.id
+    await db.remove('open', p.id, issue.key)
+  }
+  await log(
+    db,
+    p.w,
+    ctx.actor,
+    b.action === 'protect' ? 'Vinculou regressão à regra' : 'Registrou correção',
+    issue.title,
+  )
+  return db.put('finding', p.id, issue.id, issue)
+}
+export async function manualAudit(db, ctx, p, b) {
+  may(ctx)
+  const diff = str(b.diff, 140000)
+  const review = {
+    id: id(),
+    title: line(b.title || 'Revisão manual', 160),
+    at: now(),
+    ...audit(parseDiff(diff)),
+  }
+  await charge(db, ctx.ws)
+  await log(db, p.w, ctx.actor, 'Auditou mudanças de testes', review.title)
+  return db.put('review', p.id, review.id, review)
+}
+export async function propose(store, env, p, actor, prompt, fetcher, source) {
+  env = aiEnv(env, await store.tx((db) => db.get('space', '', p.w)))
+  const knowledge = await store.tx(async (db) =>
+    (await approved(db, p))
+      .slice(0, 15)
+      .map(({ name, expected, unit, description }) => ({
+        name,
+        expected,
+        unit,
+        description: description.slice(0, 180),
+      })),
+  )
+  const a = await generate(env, p, { adapter: p.spec, knowledge, request: prompt }, fetcher)
+  return store.tx(async (db) => {
+    const row = await createRule(db, p, actor, a.rule, { suggestion: a.fix, usage: a.usage, source })
+    await metric(db, p, a.usage.model, {
+      generations: 1,
+      spend: a.usage.cents || 0,
+      unknown: Number(a.usage.cents === null),
+      input: a.usage.inputTokens,
+      output: a.usage.outputTokens,
+    })
+    return row
+  })
+}

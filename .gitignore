@@ -4,3 +4,16 @@ demo-git/
 antes.json
 depois.json
 Contraprova.html
+
+.data/
+*.sqlite*
+coverage/
+*.log
+*.pem
+
+!.env.example
+!.env.worker.example
+*.crt
+*.key
+*.p12
+*.zip

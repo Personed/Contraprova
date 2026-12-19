@@ -1,0 +1,258 @@
+import { openStore } from './store.mjs'
+import { authenticate, accountAction } from './accounts.mjs'
+import { github } from './github.mjs'
+import { billing } from './billing.mjs'
+import { runner, schedule, cancel } from './jobs.mjs'
+import {
+  aiEnv,
+  state,
+  createProject,
+  configure,
+  workerKey,
+  createRule,
+  changeRule,
+  record,
+  regression,
+  manualAudit,
+  propose,
+} from './projects.mjs'
+import {
+  log,
+  context,
+  project,
+  charge,
+  may,
+  str,
+  integer,
+  Problem,
+  line,
+  requireThat as check,
+  hash,
+} from './common.mjs'
+import { readerKey, readerView } from './reader.mjs'
+export async function body(req, limit) {
+  check(Number(req.headers['content-length'] || 0) <= limit, 'Corpo grande demais.', 413)
+  const pieces = []
+  let n = 0
+  for await (const part of req) {
+    n += part.length
+    check(n <= limit, 'Corpo grande demais.', 413)
+    pieces.push(part)
+  }
+  return Buffer.concat(pieces)
+}
+export async function createApi(env, options = {}) {
+  const store = options.store || (await openStore(env))
+  const gh = github(env, store, options.fetcher),
+    stripe = billing(env, store, options.stripe)
+  const origin = env.APP_URL ? new URL(env.APP_URL).origin : null,
+    secure = origin?.startsWith('https:')
+  const cookie = secure ? '__Host-contraprova' : 'contraprova'
+  const limits = new Map()
+  const rate = (key, max) => {
+    const t = Date.now(),
+      entry = limits.get(key)
+    if (!entry || entry.until < t) limits.set(key, { count: 1, until: t + 60000 })
+    else check(++entry.count <= max, 'Muitas tentativas. Tente em um minuto.', 429)
+    if (limits.size > 10000)
+      for (const [k, v] of limits) if (v.until <= t || limits.size > 15000) limits.delete(k)
+  }
+  const getContext = async (auth, w, pid, level = 'editor') =>
+    store.tx(async (db) => {
+      const ctx = await context(db, auth, w)
+      may(ctx, level)
+      return { ctx, p: await project(db, ctx, pid) }
+    })
+  async function handle(req, res, url) {
+    const action = url.pathname.slice(5)
+    const post = req.method === 'POST'
+    check(post || req.method === 'GET', 'Método inválido.', 405)
+    const auth =
+      (req.headers.cookie || '')
+        .split(/;\s*/)
+        .find((s) => s.startsWith(cookie + '='))
+        ?.slice(cookie.length + 1) || ''
+    const w = req.headers['x-workspace']
+    if (w) line(w, 24, 24)
+    if (post && action === 'hooks/github') return gh.hook(await body(req, 2500000), req.headers)
+    if (post && action === 'hooks/stripe')
+      return stripe.hook(await body(req, 1000000), req.headers['stripe-signature'])
+    const worker = action.startsWith('runner/')
+    if (post) {
+      check(/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''), 'Envie JSON.', 415)
+      if (!worker) {
+        check(req.headers['x-contraprova'] === '1', 'Cabeçalho de confirmação ausente.', 403)
+        check(
+          !req.headers.origin || req.headers.origin === (origin || 'http://' + req.headers.host),
+          'Origem não permitida.',
+          403,
+        )
+      }
+    }
+    let b = {}
+    if (post) {
+      try {
+        b = JSON.parse(await body(req, worker ? 1700000 : 350000))
+      } catch (err) {
+        if (err instanceof Problem) throw err
+        throw new Problem(400, 'JSON inválido.')
+      }
+      check(b && typeof b === 'object' && !Array.isArray(b), 'Objeto inválido.')
+    }
+    if (worker) {
+      check(
+        post && ['runner/claim', 'runner/complete', 'runner/extend'].includes(action),
+        'Rota inválida.',
+        404,
+      )
+      const key = req.headers.authorization?.match(/^Bearer (cp_[a-zA-Z0-9_-]{43})$/)?.[1]
+      check(key, 'Executor não autorizado.', 401)
+      return store.tx((db) => runner(db, key, action.split('/')[1], b))
+    }
+    if (!post && action === 'session') {
+      return store.tx(async (db) => {
+        const setup = !(await db.count('user', ''))
+        let c = null
+        if (auth)
+          try {
+            c = await context(db, auth, w)
+          } catch (e) {
+            if (!(e instanceof Problem)) throw e
+          }
+        return {
+          setup,
+          configured: !!(env.SETUP_CODE?.length >= 16),
+          open: env.OPEN_SIGNUP === '1',
+          name: c?.actor,
+          workspace: c?.ws.id,
+        }
+      })
+    }
+    if (post && ['login', 'signup', 'logout', 'password'].includes(action)) {
+      if (action !== 'logout') {
+        rate('auth', 90)
+        rate('account:' + hash(String(b.name).toLowerCase()), 10)
+      }
+      const result = await authenticate(store, env, action, b, auth)
+      res.setHeader(
+        'Set-Cookie',
+        cookie +
+          '=' +
+          result.cookie +
+          '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
+          (result.cookie ? 604800 : 0) +
+          (secure ? '; Secure' : ''),
+      )
+      return result.body
+    }
+    rate(hash(auth), 180)
+    const pid = url.searchParams.get('p') || b.project
+    if (pid) line(pid, 24, 24)
+    if (!post) {
+      return store.tx(async (db) => {
+        const ctx = await context(db, auth, w)
+        if (action === 'state') return state(db, ctx, pid, env)
+        const p = await project(db, ctx, pid)
+        if (action === 'history') {
+          const offset = integer(Number(url.searchParams.get('offset') || 0), 0, 10000000)
+          return (await db.list('run', p.id, 60, offset)).map(({ report, ...rest }) => rest)
+        }
+        if (action === 'run') {
+          const row = await db.get('run', p.id, line(url.searchParams.get('id'), 24))
+          check(row, 'Execução inexistente.', 404)
+          return row
+        }
+        throw new Problem(404, 'Rota desconhecida.')
+      })
+    }
+    if (action === 'connect') return gh.connect(auth, w, pid, b)
+    if (action === 'billing') return stripe.start(auth, w, b)
+    if (action === 'generate') {
+      const { ctx, p } = await getContext(auth, w, pid)
+      rate('ai:' + ctx.user, 6)
+      const prompt = str(b.prompt, 16000)
+      check(
+        p.aiSecret || aiEnv(env, ctx.ws)[p.provider === 'openai' ? 'OPENAI_API_KEY' : 'ANTHROPIC_API_KEY'],
+        'Configure uma chave de IA no projeto.',
+        409,
+      )
+      await store.tx((db) => charge(db, ctx.ws))
+      return propose(store, env, p, ctx.actor, prompt, options.fetcher, 'Painel')
+    }
+    return store.tx(async (db) => {
+      const ctx = await context(db, auth, w)
+      if (['invite', 'join', 'remove', 'role'].includes(action)) return accountAction(db, ctx, action, b)
+      if (action === 'project') return createProject(db, ctx, b)
+      may(ctx)
+      const p = await project(db, ctx, pid)
+      switch (action) {
+        case 'settings':
+          return configure(db, ctx, p, b, env)
+        case 'mcpkey':
+          return readerKey(db, ctx, p, b.revoke === true)
+        case 'key':
+          return workerKey(db, ctx, p, b.revoke === true)
+        case 'disconnect':
+          may(ctx, 'owner')
+          return gh.disconnect(db, p, ctx.actor)
+        case 'rule': {
+          let extra = {}
+          if (b.supersedes) {
+            const prev = await db.get('rule', p.id, line(b.supersedes, 24))
+            check(prev, 'Versão original inexistente.', 404)
+            extra = { supersedes: prev.id }
+          }
+          return createRule(db, p, ctx.actor, b, extra)
+        }
+        case 'decide':
+          return changeRule(db, ctx, p, b)
+        case 'audit':
+          return manualAudit(db, ctx, p, b)
+        case 'job':
+          return schedule(db, p, ctx, b)
+        case 'cancel':
+          return cancel(db, p, ctx, b)
+        case 'regression':
+          return regression(db, ctx, p, b)
+        case 'import': {
+          await charge(db, ctx.ws)
+          return record(db, p, ctx.actor, {
+            report: b.report,
+            ruleId: b.ruleId,
+            agents: b.agents,
+            totalCents: b.totalCents,
+            repairCents: b.repairCents,
+          })
+        }
+        default:
+          throw new Problem(404, 'Rota desconhecida.')
+      }
+    })
+  }
+  let timer,
+    busy = false
+  if (env.GITHUB_APP_ID && !options.noTimer) {
+    timer = setInterval(async () => {
+      if (busy) return
+      busy = true
+      try {
+        for (let i = 0; i < 5; i++) if (!(await gh.tick())) break
+      } catch {
+        console.error('Falha temporária na fila GitHub.')
+      } finally {
+        busy = false
+      }
+    }, 5000)
+    timer.unref()
+  }
+  return {
+    store,
+    handle,
+    github: gh,
+    reader: (key) => store.tx((db) => readerView(db, key)),
+    async close() {
+      clearInterval(timer)
+      await store.close()
+    },
+  }
+}

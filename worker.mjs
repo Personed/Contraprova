@@ -1,0 +1,149 @@
+import { execFileSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { setTimeout as wait } from 'node:timers/promises'
+import { scan, git } from './lib/runner.mjs'
+import { ref } from './platform/jobs.mjs'
+export function measureJob(job, env) {
+  const repo = realpathSync(env.CP_REPO),
+    adapter = realpathSync(env.CP_ADAPTER)
+  const refs = [ref(job.base), ...job.heads.map((h) => ref(h.sha))]
+  const authors = (env.CP_AUTHORS || '')
+    .toLowerCase()
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+  if (job.repo && job.repo.toLowerCase() !== env.CP_GITHUB_REPO?.toLowerCase())
+    throw Error('Repositório não autorizado neste executor.')
+  if (job.heads.some((h) => h.pr && (!authors.includes(h.author?.toLowerCase()) || !job.repo)))
+    throw Error('Autor do PR fora de CP_AUTHORS.')
+  if (env.CP_FETCH === '1' && job.repo) {
+    const remote = git(repo, 'remote', 'get-url', 'origin').toLowerCase()
+    if (
+      !['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].some((x) =>
+        [x + job.repo, x + job.repo + '.git'].includes(remote),
+      )
+    )
+      throw Error('O origin deve apontar para o repositório aprovado.')
+    git(repo, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', ...refs)
+  }
+  for (const sha of refs)
+    if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha)
+      throw Error('Commit ausente no clone local.')
+  const local = env.CP_MODE === 'local-trusted'
+  const image = env.CP_DOCKER_IMAGE || 'node:24-alpine'
+  const reports = job.rules.map((rule) => {
+    const measure = (cwd) => {
+      const flags = local
+        ? [adapter]
+        : [
+            'run',
+            '--rm',
+            '--pull=never',
+            '--network',
+            'none',
+            '--read-only',
+            '--cap-drop=ALL',
+            '--security-opt=no-new-privileges',
+            '--pids-limit',
+            '64',
+            '--memory',
+            '384m',
+            '--cpus',
+            '1',
+            '--user',
+            '1000:1000',
+            '--tmpfs',
+            '/tmp:rw,noexec,nosuid,size=32m',
+            '--mount',
+            'type=bind,src=' + cwd + ',dst=/workspace,readonly',
+            '--mount',
+            'type=bind,src=' + adapter + ',dst=/adapter.mjs,readonly',
+            '-w',
+            '/workspace',
+            '-i',
+            image,
+            'timeout',
+            '18',
+            'node',
+            '/adapter.mjs',
+          ]
+      const options = {
+        cwd,
+        encoding: 'utf8',
+        timeout: 25000,
+        maxBuffer: 65536,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        input: JSON.stringify(rule.input),
+        windowsHide: true,
+      }
+      if (local)
+        options.env = Object.fromEntries(
+          ['PATH', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'WINDIR']
+            .filter((k) => process.env[k])
+            .map((k) => [k, process.env[k]]),
+        )
+      return execFileSync(local ? process.execPath : 'docker', flags, options).trim()
+    }
+    const report = scan({
+      repo,
+      base: job.base,
+      branches: refs.slice(1),
+      measure,
+      expected: rule.expected,
+      rule: rule.name,
+      unit: rule.unit,
+      repeat: Number(env.CP_REPEAT || 2),
+      onError: (m, s) => console.error('Medição inconclusiva', m, s),
+    })
+    report.branches = job.heads.map(
+      (h, i) => String.fromCharCode(65 + i) + ' ' + (h.pr ? 'PR #' + h.pr : h.sha.slice(0, 12)),
+    )
+    return report
+  })
+  return reports
+}
+export async function work(env, once = false) {
+  const base = new URL(env.CP_URL)
+  if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname))
+    throw Error('Use HTTPS.')
+  if (!env.CP_KEY || !env.CP_ADAPTER || !env.CP_REPO) throw Error('Defina CP_KEY, CP_ADAPTER e CP_REPO.')
+  const api = async (method, payload) => {
+    const response = await fetch(new URL('/api/runner/' + method, base), {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(20000),
+      headers: { authorization: 'Bearer ' + env.CP_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (!response.ok) throw Error('Resposta do servidor ' + response.status)
+    return response.json()
+  }
+  do {
+    const job = await api('claim', {})
+    if (job.idle) {
+      if (once) return
+      await wait(8000)
+      continue
+    }
+    const proof = { id: job.id, lease: job.lease }
+    let reports
+    try {
+      reports = []
+      for (const rule of job.rules) {
+        await api('extend', proof)
+        reports.push(...measureJob({ ...job, rules: [rule] }, env))
+      }
+    } catch (error) {
+      await api('complete', { ...proof, error: true })
+      console.error('Trabalho rejeitado ou não executado.', error.message.split('\n')[0].slice(0, 150))
+      if (once) process.exitCode = 2
+      continue
+    }
+    const result = await api('complete', { ...proof, reports })
+    console.log(job.id, result.status)
+    if (once && result.status !== 'passed') process.exitCode = 1
+  } while (!once)
+}
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+  await work(process.env, process.argv.includes('--once'))

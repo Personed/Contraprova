@@ -9,8 +9,8 @@ try {
     out:{type:'string'},repeat:{type:'string',default:'1'},timeout:{type:'string',default:'15000'},
     help:{type:'boolean'}
   }})
-  if(v.help||!v.probe||!v.expected||branches.length<2||branches.length>5){
-    console.log('node cli.mjs --repo ./repo --base main --probe ./regra.mjs --expected 1200 --unit tokens --rule "Total por geração" --out relatorio.json branch-a branch-b [branch-c ...]\nUse só com código e teste confiáveis. Executa Node no computador local. --repeat 1 a 5. --timeout em ms.')
+  if(v.help||!v.probe||!v.expected||branches.length<1||branches.length>5){
+    console.log('node cli.mjs --repo ./repo --base main --probe ./regra.mjs --expected 1200 --unit tokens --rule "Total por geração" --out relatorio.json branch-a [branch-b branch-c ...]\nUse só com código e teste confiáveis. Executa Node no computador local. --repeat 1 a 5. --timeout em ms.')
     process.exitCode=v.help?0:2
   } else {
     const report=scan({...v,expected:Number(v.expected),repeat:Number(v.repeat),timeout:Number(v.timeout),branches,

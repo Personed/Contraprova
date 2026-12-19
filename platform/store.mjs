@@ -1,0 +1,144 @@
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { Pool } from 'pg'
+const schema = [
+  'CREATE TABLE IF NOT EXISTS cp_version (id integer PRIMARY KEY, version integer NOT NULL)',
+  'INSERT INTO cp_version VALUES (1,1) ON CONFLICT(id) DO NOTHING',
+  'CREATE TABLE IF NOT EXISTS cp_items (kind text NOT NULL, scope text NOT NULL, id text NOT NULL, stamp bigint NOT NULL, body text NOT NULL, PRIMARY KEY (kind,scope,id))',
+  'CREATE INDEX IF NOT EXISTS cp_list ON cp_items (kind,scope,stamp DESC)',
+  'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
+]
+function repo(query) {
+  const rows = async (q, a = []) => (await query(q, a)).rows
+  return {
+    async get(k, s, id) {
+      const [r] = await rows('SELECT body FROM cp_items WHERE kind=$1 AND scope=$2 AND id=$3', [k, s, id])
+      return r ? JSON.parse(r.body) : null
+    },
+    async put(k, s, id, data, at = Date.now()) {
+      await query(
+        'INSERT INTO cp_items(kind,scope,id,stamp,body) VALUES($1,$2,$3,$4,$5) ON CONFLICT(kind,scope,id) DO UPDATE SET body=excluded.body,stamp=excluded.stamp',
+        [k, s, id, at, JSON.stringify(data)],
+      )
+      return data
+    },
+    async list(k, s, limit = 1000, offset = 0) {
+      const values = s === null ? [k] : [k, s]
+      const fields = s === null ? '' : 'AND scope=$2'
+      return (
+        await rows(
+          'SELECT body FROM cp_items WHERE kind=$1 ' +
+            fields +
+            ' ORDER BY stamp DESC,id DESC LIMIT $' +
+            (values.length + 1) +
+            ' OFFSET $' +
+            (values.length + 2),
+          [...values, limit, offset],
+        )
+      ).map((x) => JSON.parse(x.body))
+    },
+    async count(k, s) {
+      return Number(
+        (await rows('SELECT count(*) AS total FROM cp_items WHERE kind=$1 AND scope=$2', [k, s]))[0].total,
+      )
+    },
+    async remove(k, s, id) {
+      await query('DELETE FROM cp_items WHERE kind=$1 AND scope=$2 AND id=$3', [k, s, id])
+    },
+    async clean(k, before) {
+      await query('DELETE FROM cp_items WHERE kind=$1 AND stamp < $2', [k, before])
+    },
+  }
+}
+export function pgOptions(env) {
+  const url = new URL(env.DATABASE_URL)
+  if (!['postgres:', 'postgresql:'].includes(url.protocol))
+    throw Error('DATABASE_URL deve apontar para PostgreSQL.')
+  const ssl =
+    env.PG_LOCAL === '1' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      ? false
+      : { rejectUnauthorized: true }
+  if (ssl && env.PG_CA) ssl.ca = env.PG_CA.replaceAll('\\n', '\n')
+  if (ssl && env.PG_CLIENT_CERT && env.PG_CLIENT_KEY) {
+    ssl.cert = env.PG_CLIENT_CERT.replaceAll('\\n', '\n')
+    ssl.key = env.PG_CLIENT_KEY.replaceAll('\\n', '\n')
+  }
+  for (const k of [...url.searchParams.keys()]) if (k.startsWith('ssl')) url.searchParams.delete(k)
+  return {
+    connectionString: url.href,
+    ssl,
+    max: 5,
+    connectionTimeoutMillis: 8000,
+    statement_timeout: 15000,
+    idle_in_transaction_session_timeout: 20000,
+  }
+}
+export async function openStore(env = {}, emulator = null) {
+  const pg = Boolean(env.DATABASE_URL || emulator)
+  let getClient, close
+  if (pg) {
+    const pool = emulator || new Pool(pgOptions(env))
+    if (!emulator) pool.on('error', () => console.error('PostgreSQL perdeu uma conexão ociosa.'))
+    getClient = () => (emulator ? pool : pool.connect())
+    close = () => (emulator ? pool.close() : pool.end())
+  } else {
+    if (env.NODE_ENV === 'production' && env.ALLOW_SQLITE !== '1')
+      throw Error('Configure DATABASE_URL para produção.')
+    const { DatabaseSync } = await import('node:sqlite')
+    const path = env.DB_FILE || '.data/contraprova.sqlite'
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    const db = new DatabaseSync(path)
+    db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')
+    const adapter = {
+      query(text, args = []) {
+        const order = []
+        const stmt = db.prepare(
+          text.replace(/\$(\d+)/g, (_, n) => {
+            order.push(args[Number(n) - 1])
+            return '?'
+          }),
+        )
+        return { rows: stmt.all(...order) }
+      },
+    }
+    getClient = () => adapter
+    close = () => db.close()
+  }
+  const c = await getClient()
+  try {
+    for (const q of schema) await c.query(q)
+  } finally {
+    c.release?.()
+  }
+  // Nenhum acesso externo durante estas transações. Serialização também entre réplicas PostgreSQL.
+  let tail = Promise.resolve()
+  function tx(fn) {
+    const job = tail.then(async () => {
+      const client = await getClient()
+      try {
+        await client.query(pg ? 'BEGIN' : 'BEGIN IMMEDIATE')
+        if (pg) await client.query('SELECT version FROM cp_version WHERE id=1 FOR UPDATE')
+        const val = await fn(repo((q, a) => client.query(q, a)))
+        await client.query('COMMIT')
+        return val
+      } catch (e) {
+        try {
+          await client.query('ROLLBACK')
+        } catch {}
+        throw e
+      } finally {
+        client.release?.()
+      }
+    })
+    tail = job.catch(() => {})
+    return job
+  }
+  return {
+    tx,
+    driver: pg ? 'postgres' : 'sqlite',
+    async close() {
+      await tail
+      await close()
+    },
+  }
+}
