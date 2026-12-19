@@ -38,6 +38,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 
 | Guia | Conteúdo |
 | --- | --- |
+| [Planejamento do produto unificado](docs/unificacao/TASKS.md) | [SDD](docs/unificacao/SDD.md), [correções P0](docs/unificacao/P0.md), milestones e [validação](docs/unificacao/VALIDACAO.md) da integração com o shared-agent-brain e o Krygo |
 | [Publicação na Vertra Cloud](docs/VERTRACLOUD.md) | Variáveis, banco, rede, primeiro acesso, atualização e recuperação |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |
 | [Executor](docs/EXECUTOR.md) | Docker, autorização de commits e ensaio reproduzível |
