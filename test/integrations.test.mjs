@@ -109,6 +109,7 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   assert.ok((await owner.request('runner/claim', {}, 200, bearer)).idle)
   const report = sample()
   report.commits = [job.base, ...job.heads.map((h) => h.sha)]
+  report.adapter = 'd'.repeat(64)
   const submission = { id: job.id, lease: job.lease, reports: [report] }
   await owner.request('runner/complete', { ...submission, lease: 'invalid' }, 409, bearer)
   await owner.request('runner/complete', submission, 200, bearer)

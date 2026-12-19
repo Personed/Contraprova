@@ -14,15 +14,21 @@ async function setup(t, opts) {
   const { id: ruleId } = await action('rule', rule)
   await action('decide', { ruleId, status: 'approved' })
   const { key } = await action('key')
-  const run = (name, body) => owner.request('runner/' + name, body, 200, { authorization: 'Bearer ' + key })
+  const run = (name, body, status = 200) =>
+    owner.request('runner/' + name, body, status, { authorization: 'Bearer ' + key })
   async function claim(heads = original, from = base) {
     await action('job', { base: from, heads: heads.map((sha) => ({ sha })) })
     return run('claim', {})
   }
-  async function complete(job, bad) {
+  async function complete(job, bad, overrides = {}, status = 200) {
     const { id, lease } = job
-    const report = { ...sample(bad), commits: [job.base, ...job.heads.map((h) => h.sha)] }
-    await run('complete', { id, lease, reports: [report] })
+    const report = {
+      ...sample(bad),
+      commits: [job.base, ...job.heads.map((h) => h.sha)],
+      adapter: 'd'.repeat(64),
+      ...overrides,
+    }
+    await run('complete', { id, lease, reports: [report] }, status)
     return (await state()).runs.find((x) => x.job === id)
   }
   const upload = (report, extra = {}) => action('import', { ruleId, report, ...extra })
@@ -340,4 +346,29 @@ test('#1 · a nova matriz não pode reduzir as repetições que comprovaram a fa
   await upload({ ...sample(), repeat: 1 })
   await resolve(id, (await upload({ ...sample(false), repeat: 1 })).id)
   await resolve(id, (await upload({ ...sample(false), repeat: 2 })).id, 200)
+})
+
+test('#1 · executor sem identificação do adaptador não grava prova nem consome a reserva', async (t) => {
+  const { claim, complete, protect, resolve, state } = await setup(t)
+  const job = await claim()
+  await complete(job, true, { adapter: undefined }, 422)
+  await complete(job, true, { adapter: sha(45) }, 422)
+  assert.equal((await state()).runs.length, 0)
+  await complete(job, true)
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const other = await complete(await claim(), false, { adapter: 'c'.repeat(64) })
+  await resolve(issueId, other.id)
+  await resolve(issueId, (await complete(await claim(), false)).id, 200)
+})
+
+test('#1 · um valor acompanhado de erro não conta como medição estável', async (t) => {
+  const { action, claim, complete, state, ruleId } = await setup(t)
+  const report = sample(false)
+  report.rows[4].error = 'unstable'
+  await action('import', { ruleId, report }, 422)
+  const job = await claim()
+  await complete(job, false, { rows: report.rows }, 422)
+  assert.equal((await state()).runs.length, 0)
+  assert.ok((await complete(job, false)).id)
 })

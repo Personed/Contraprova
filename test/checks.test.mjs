@@ -103,6 +103,7 @@ async function fixture(t, store) {
   const complete = (job, code = 200) => {
     const report = {
       format: 'contraprova/1',
+      adapter: 'd'.repeat(64),
       rule: rule.name,
       unit: rule.unit,
       expected: 1200,
