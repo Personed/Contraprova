@@ -258,3 +258,65 @@ test('#1 · SHA de PR pode avançar, mas a identidade, a ordem e o repositório 
   proof.scope.participants[2].pr = 9
   assert.ok(reason())
 })
+
+const imported = (bad) => ({ ...sample(bad), commits: [base, ...original] })
+test('#2 · uma reincidência importada não libera prova manual para o caso do executor', async (t) => {
+  const { claim, complete, upload, state, protect, resolve, owner, p, api } = await setup(t)
+  await complete(await claim(), true)
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  await resolve(issueId, (await upload(imported(false))).id)
+  const last = await upload(imported(true))
+  const fake = await upload(imported(false), { source: 'worker', job: 'forjado', requiredSource: 'upload' })
+  assert.equal(fake.source, 'upload')
+  assert.equal((await state()).analysis[0].lastRun, last.id)
+  assert.match((await resolve(issueId, fake.id)).error, /source_insufficient/)
+  const issue = (await state()).analysis[0]
+  assert.equal(issue.requiredSource, 'worker')
+  assert.equal(issue.id, issueId)
+  assert.deepEqual(await owner.request('proofs?p=' + p.id + '&issueId=' + issueId), [])
+  const proof = await complete(await claim(), false)
+  const closed = await resolve(issueId, proof.id, 200)
+  assert.equal(closed.resolution.source, 'worker')
+  assert.equal(closed.resolution.actor, 'titular')
+  assert.equal(closed.resolution.runId, proof.id)
+  assert.equal(await api.store.tx((db) => db.count('occurrence', p.id)), 2)
+})
+test(
+  '#2 · PostgreSQL, ordens de chegada, concorrência, reenvio e reinício preservam a origem',
+  pgOnly,
+  async (t) => {
+    const { connect } = await isolatedPostgres(t)
+    const s = await connect(),
+      other = await connect()
+    const { p, upload, complete, claim, state, ruleId, resolve } = await setup(t, {
+      store: { tx: s.tx, close: async () => {} },
+    })
+    const { record } = await import('../platform/projects.mjs')
+    await upload(imported(true))
+    const issueId = (await state()).analysis[0].id
+    const job = await claim()
+    const manual = () => other.tx((db) => record(db, p, 'titular', { ruleId, report: imported(true) }))
+    await Promise.all([complete(job, true), manual(), manual()])
+    await complete(job, true)
+    await manual()
+    const reopened = await connect()
+    const issue = await reopened.tx((db) => db.get('finding', p.id, issueId))
+    assert.equal(await reopened.tx((db) => db.count('open', p.id)), 1)
+    assert.equal(await reopened.tx((db) => db.count('occurrence', p.id)), 5)
+    assert.equal(issue.requiredSource, 'worker')
+    assert.match((await resolve(issueId, (await upload(imported(false))).id)).error, /source_insufficient/)
+  },
+)
+test('#2 · a maior origem é invariante a permutações e duplicatas', async () => {
+  const { requiredSource } = await import('../platform/evidence.mjs')
+  for (const a of ['worker', 'upload'])
+    for (const b of ['worker', 'upload']) {
+      const expected = [a, b].includes('worker') ? 'worker' : 'upload'
+      assert.equal(requiredSource(a, b), expected)
+      assert.equal(requiredSource(b, a), expected)
+      assert.equal(requiredSource(a, a), a)
+      for (const c of ['worker', 'upload'])
+        assert.equal(requiredSource(a, requiredSource(b, c)), requiredSource(requiredSource(a, b), c))
+    }
+})
