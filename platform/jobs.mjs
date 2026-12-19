@@ -130,6 +130,11 @@ export async function runner(db, key, action, b) {
     const report = reportOf(b.reports[i])
     const { parents, adapter } = b.reports[i]
     check(
+      typeof adapter === 'string' && /^[0-9a-f]{64}$/.test(adapter),
+      'Identificação do adaptador ausente ou inválida. Atualize o executor.',
+      422,
+    )
+    check(
       parents === undefined || (Array.isArray(parents) && parents.length === j.heads.length),
       'Vínculos Git inválidos.',
       422,
@@ -152,7 +157,7 @@ export async function runner(db, key, action, b) {
         job: j.id,
         pr: j.heads[0].pr,
         ruleId: rule.id,
-        adapter: adapter ? ref(adapter) : null,
+        adapter,
         parents: parents?.map((v) => (v === null ? null : ref(v))),
       },
       j,

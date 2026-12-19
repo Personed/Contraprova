@@ -187,7 +187,10 @@ export function reportOf(value) {
       unit,
       expected,
       branches,
-      rows: rows.map(({ mask, value, error }) => (value === null ? { mask, value, error } : { mask, value })),
+      rows: rows.map(({ mask, value, error }) => {
+        check(value === null || error == null, 'Medição com valor e erro simultâneos.', 422)
+        return value === null ? { mask, value, error } : { mask, value }
+      }),
     }
     analyze(r)
     if (commits) {

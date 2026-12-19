@@ -4,7 +4,7 @@ O servidor web mantém regras e trabalhos. Em uma máquina de confiança separad
 
 ## Provar a correção do mesmo caso
 
-Atualize o servidor e o executor juntos. O executor envia a impressão digital do adaptador e do modo de execução, além do pai direto de cada commit quando ele é único. Use a mesma imagem, o mesmo adaptador e ao menos o número de repetições da falha original. Para tornar a imagem reproduzível, fixe seu digest em `CP_DOCKER_IMAGE`.
+Atualize o servidor e o executor juntos. O executor envia a impressão digital do adaptador e do modo de execução, além do pai direto de cada commit quando ele é único. Cada relatório do executor exige `adapter` com o SHA-256 em 64 caracteres hexadecimais minúsculos. Um relatório sem essa identificação ou com valor e erro simultâneos recebe HTTP 422 e pode ser reenviado enquanto a reserva estiver válida. Use a mesma imagem, o mesmo adaptador e ao menos o número de repetições da falha original. Para tornar a imagem reproduzível, fixe seu digest em `CP_DOCKER_IMAGE`.
 
 O servidor exige a mesma base, a ordem dos participantes e uma medição posterior à última falha. Um PR pode avançar dentro do mesmo repositório. Em agendamentos por SHA, commits iguais e filhos diretos são reconhecidos. Para um rebase ou squash com correspondência um a um, o titular informa a execução aprovada em **Validar correção**, abre **Revisar commits após rebase ou squash**, confere as duas listas e registra a justificativa. A revisão não encerra o caso. Volte ao caso e vincule a prova.
 
