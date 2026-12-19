@@ -365,3 +365,60 @@ test('#3 · invalidar sucesso já publicado e reunir pushes em uma única atuali
   assert.equal(usage, 2)
   assert.ok(jobs[0].checks.generation > jobs[1].checks.generation)
 })
+
+test('#3 · push atrasado já incorporado por uma releitura não gera nova cobrança', async (t) => {
+  const f = await fixture(t)
+  await f.complete(await f.start())
+  f.move()
+  await f.drain()
+  const next = await f.claim()
+  assert.equal(next.base, newBase)
+  await f.push()
+  await f.drain()
+  assert.equal((await f.state()).usage, 2)
+  assert.ok((await f.claim()).idle)
+  await f.complete(next)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+})
+
+test(
+  '#3 · no upgrade, cancelar o trabalho sem geração e solicitar uma única reanálise',
+  pgOnly,
+  async (t) => {
+    const { connect, admin } = await isolatedPostgres(t)
+    const first = await connect()
+    const f = await fixture(t, first)
+    const job = await f.start()
+    await first.tx(async (db) => {
+      const legacy = await db.get('job', f.p.id, job.id)
+      legacy.checks = { repoId: 3, checkId: 100, blocking: false }
+      await db.put('job', f.p.id, job.id, legacy)
+      await db.remove('checkBatch', f.p.id, '1')
+    })
+    await admin.query('UPDATE cp_version SET version=1')
+    await connect()
+    await connect()
+    await f.drain()
+    const jobs = (await f.state()).jobs
+    assert.equal(jobs.find((j) => j.id === job.id).status, 'canceled')
+    assert.equal(jobs.filter((j) => j.status === 'waiting').length, 1)
+    assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+    await f.complete(job, 409)
+  },
+)
+
+test('#3 · uma leitura incompleta da base nunca autoriza aprovação', async (t) => {
+  const f = await fixture(t)
+  await f.complete(await f.start())
+  f.remote.base = newBase
+  await f.drain()
+  assert.equal(
+    f.checks.some((c) => c.conclusion === 'success'),
+    false,
+  )
+  f.move()
+  await f.api.github.tick(Date.now() + 90000)
+  await f.drain()
+  assert.equal((await f.claim()).base, newBase)
+})
