@@ -73,6 +73,10 @@ const status = (s) =>
           ? 'warn'
           : '',
   )
+const runStatus = (s) =>
+  s.status === 'failed-base' && s.finalPassed
+    ? tag('Base divergente · final passou', 'warn')
+    : status(s.status)
 const btn = (k, t, cls = '', id = '', ic = '') =>
   `<button type="button" class="btn ${cls}" data-act="${k}" data-id="${h(id)}">${ic ? icon(ic, 16) : ''}${h(t)}</button>`
 const link = (k, t, id = '') =>
@@ -197,7 +201,7 @@ function access(create) {
                 : ''),
           first ? 'Configurar meu espaço' : create ? 'Criar conta' : 'Entrar',
         )
-  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>Contraprova · 1.0</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
+  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>Contraprova · 1.1</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
 }
 async function boot() {
   session = await api('session')
@@ -263,7 +267,7 @@ const recent = (list) =>
         ['Regra', 'Resultado', 'Estados válidos', 'Data', ''],
         list.map((x) => [
           h(x.title) + (x.pr ? ' · #' + x.pr : ''),
-          status(x.summary.status),
+          runStatus(x.summary),
           x.summary.passed + ' / ' + x.summary.count,
           date(x.at),
           link('run', 'Detalhes', x.id),
@@ -289,7 +293,7 @@ function overview() {
   const chart = last
     ? card(
         'Última medição',
-        `<div class="stack"><div class="between"><h3>${h(last.title)}</h3>${status(last.summary.status)}</div>${plot(last.summary)}<div class="flex">${tag(last.summary.passed + ' passaram', 'good')}${tag(last.summary.count - last.summary.passed - last.summary.unknown + ' divergiram', 'bad')}${tag(last.summary.unknown + ' incertos', 'warn')}</div><p>${last.summary.rollout.failed} das ${last.summary.rollout.total} ordens simuladas passaram por uma divergência.</p>${last.summary.minimal.length ? note('Combinações mínimas · ' + last.summary.minimal.join(', '), 'bad') : ''}</div>`,
+        `<div class="stack"><div class="between"><h3>${h(last.title)}</h3>${runStatus(last.summary)}</div>${plot(last.summary)}<div class="flex">${tag(last.summary.passed + ' passaram', 'good')}${tag(last.summary.count - last.summary.passed - last.summary.unknown + ' divergiram', 'bad')}${tag(last.summary.unknown + ' incertos', 'warn')}</div><p>${last.summary.rollout.failed} das ${last.summary.rollout.total} ordens simuladas passaram por uma divergência.</p>${last.summary.minimal.length ? note('Combinações mínimas · ' + last.summary.minimal.join(', '), 'bad') : ''}</div>`,
         link('run', 'Abrir', last.id),
       )
     : card(
@@ -384,13 +388,15 @@ function rules() {
 function reviews() {
   return [
     'Sinais de testes enfraquecidos, desativados ou removidos.',
-    note('A auditoria usa heurísticas. Um alerta exige revisão e não prova que a mudança está incorreta.') +
+    note(
+      'Confira as evidências antes de decidir. Um recurso retirado com seus testes ou uma verificação transformada em tabela pode exigir revisão manual.',
+    ) +
       (data.reviews.length
         ? data.reviews
             .map((r) =>
               card(
                 h(r.title),
-                `<div class="stack"><div class="flex">${tag(r.files + ' arquivos')}${tag(r.tests + ' de teste')}${tag(r.high + ' fortes', r.high ? 'bad' : 'good')}${tag(r.omitted + ' sem diff', r.omitted ? 'warn' : '')}</div>${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}<div>${r.findings.map((f) => row(h(f.message), h(f.file) + (f.line ? ' · linha ' + f.line : ''), tag(f.level === 'high' ? 'Forte' : 'Revisar', f.level === 'high' ? 'bad' : 'warn'))).join('') || '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}</div>${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
+                `<div class="stack"><div class="flex">${tag(r.files + ' arquivos')}${tag(r.tests + ' de teste')}${tag(r.high + ' fortes', r.high ? 'bad' : 'good')}${tag((r.review ?? r.total - r.high) + ' para revisar')}${tag(r.omitted + ' sem diff', (r.blockingOmitted ?? r.omitted) ? 'warn' : '')}${r.blockingOmitted ? tag(r.blockingOmitted + ' pendentes', 'bad') : ''}</div>${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}<div>${r.findings.map((f) => row(h(f.message), h(f.file) + (f.line ? ' · linha ' + f.line : ''), tag(f.level === 'high' ? 'Forte' : 'Revisar', f.level === 'high' ? 'bad' : 'warn'))).join('') || '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}</div>${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
                 `<small>${date(r.at)}</small>`,
               ),
             )
@@ -511,7 +517,7 @@ function settings() {
             `<div class="cols">${field('inputRate', 'Entrada · R$', p.inputRate / 100, 'number', 'min="0" step=".01" required')}${field('outputRate', 'Saída · R$', p.outputRate / 100, 'number', 'min="0" step=".01" required')}</div>` +
             area('spec', 'Contrato de entrada do adaptador', p.spec, 4, false) +
             tick('parallel', 'Combinar até cinco PRs internos com a mesma base', p.parallel) +
-            tick('blockAudit', 'Bloquear por alertas fortes ou diff incompleto', p.blockAudit) +
+            tick('blockAudit', 'Bloquear por alertas fortes ou arquivos pendentes', p.blockAudit) +
             tick('requireRuns', 'Exigir regras aprovadas e um executor no GitHub', p.requireRuns) +
             tick(
               'autoAI',
@@ -591,9 +597,9 @@ function showRun(r) {
   const lines = [...report.rows].sort((a, b) => size(a.mask) - size(b.mask) || a.mask - b.mask)
   modal(
     r.title,
-    `<div class="flex">${status(s.status)}${tag(s.passed + ' / ' + s.count + ' estados válidos')}${tag(r.source === 'worker' ? 'Executor' : 'Importado')}</div>
+    `<div class="flex">${runStatus(s)}${tag(s.passed + ' / ' + s.count + ' estados válidos')}${tag(r.source === 'worker' ? 'Executor' : 'Importado')}</div>
   <code>● ${h(r.id)}</code><p>Referência de <strong>${report.expected} ${h(report.unit)}</strong>. ${h(date(r.at))}.</p>
-  ${note(s.minimal.length ? 'Combinações mínimas · ' + s.minimal.map(code).join(', ') : s.status === 'passed' ? 'As medições passaram para esta entrada.' : 'Revise a base e as medições inconclusivas.', s.minimal.length ? 'bad' : '')}
+  ${note(s.minimal.length ? 'Combinações mínimas · ' + s.minimal.map(code).join(', ') : s.status === 'failed-base' ? 'A base já violava a regra. Esta medição não abre uma nova regressão. Confira os estados intermediários.' : s.status === 'passed' ? 'As medições passaram para esta entrada.' : 'Revise a base e as medições inconclusivas.', s.minimal.length ? 'bad' : '')}
   <div>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents[i]))).join('')}</div>
   <h3>Sequências simuladas</h3><p>${s.rollout.failed} de ${s.rollout.total} com falha e ${s.rollout.unknown} inconclusivas. Cada etapa considera somente o conjunto ativo. O merge usa uma ordem fixa.</p>
   ${s.rollout.firstBad ? note(s.rollout.firstBad.sequence + ' · primeira divergência em ' + s.rollout.firstBad.group + ' com ' + s.rollout.firstBad.value, 'bad') : ''}

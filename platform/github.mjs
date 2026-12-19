@@ -17,7 +17,7 @@ import {
   context,
 } from './common.mjs'
 import { approved, propose } from './projects.mjs'
-import { audit } from '../lib/audit.mjs'
+import { audit, auditBlocks } from '../lib/audit.mjs'
 import { enqueue, ref, outcome } from './jobs.mjs'
 const encode = (v) => Buffer.from(JSON.stringify(v)).toString('base64url')
 function appJwt(e) {
@@ -246,8 +246,7 @@ export function github(env, store, fetcher = fetch) {
       files.push(...batch)
       if (batch.length < 100) break
     }
-    const analysis = audit(files)
-    analysis.omitted += Math.max(0, (pr.changed_files || 0) - files.length)
+    const analysis = audit(files, { unlisted: Math.max(0, (pr.changed_files || 0) - files.length) })
     const heads = [summarize(pr)]
     if (p.parallel) {
       const open = await api(
@@ -267,13 +266,17 @@ export function github(env, store, fetcher = fetch) {
     }
     if (await store.tx((db) => db.get('review', p.id, task.id))) return
     const hasRules = await store.tx(async (db) => (await approved(db, p)).length > 0)
-    const blocking = p.blockAudit && (analysis.high > 0 || analysis.omitted > 0)
+    const blocking = p.blockAudit && auditBlocks(analysis)
     const run = hasRules && p.workerHash
     const summary =
       analysis.high +
-      ' alerta(s) forte(s). ' +
+      ' alerta(s) forte(s), ' +
+      analysis.review +
+      ' para revisão. ' +
       analysis.omitted +
-      ' arquivo(s) sem diff. ' +
+      ' arquivo(s) sem diff, ' +
+      analysis.blockingOmitted +
+      ' pendente(s) de análise. ' +
       (run
         ? 'Aguardando o executor confiável.'
         : p.requireRuns
@@ -292,7 +295,10 @@ export function github(env, store, fetcher = fetch) {
         '\n' +
         analysis.findings
           .slice(0, 8)
-          .map((x) => safe(x.file) + ' · ' + x.message)
+          .map(
+            (x) =>
+              (x.level === 'high' ? 'Forte' : 'Revisar') + ' · ' + safe(x.file) + ' · ' + safe(x.message),
+          )
           .join('\n'),
     }
     const checkRun = await api(root + '/check-runs', access, 'POST', {

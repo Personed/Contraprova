@@ -122,7 +122,7 @@ function render(){
   const s=result, first=s.minimal[0], clear=s.status==='passed'
   $('icon').className='icon '+(clear?'':'bad')
   put('icon',clear?'✓':s.failed.length?'!':'?')
-  put('finding',clear?'Todas as combinações passaram':s.status==='failed-base'?'A base já diverge':s.status==='unknown-base'?'A base não pôde ser medida':first!==undefined?
+  put('finding',clear?'Todas as combinações passaram':s.status==='failed-base'?(s.finalPassed?'A base diverge e a combinação final passa':'A base já diverge'):s.status==='unknown-base'?'A base não pôde ser medida':first!==undefined?
      (s.minimal.length===1?'Conjunto mínimo · ':'Conjuntos mínimos · ')+s.minimal.map(code).join(', '):'Faltam medições confiáveis')
   put('detail',!imported?version?'O cálculo usa a diferença entre totais consecutivos da mesma geração. O teste original foi mantido.':
     batch?'A, B e C juntas descontaram 1.300 tokens a mais. D escondeu a falha no teste com as cinco branches ativas.':

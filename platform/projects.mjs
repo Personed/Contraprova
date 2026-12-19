@@ -242,6 +242,7 @@ export async function record(db, p, actor, b, source = 'upload') {
     source,
     summary: {
       status: s.status,
+      comparison: s.comparison,
       minimal: s.minimal.map(code),
       passed: s.passed,
       count: s.count,
@@ -265,7 +266,7 @@ export async function record(db, p, actor, b, source = 'upload') {
       repair: split(row.repairCents),
     })
   }
-  if (s.status === 'failed' || s.status === 'failed-base') {
+  if (s.comparison === 'regression') {
     const key = rule?.id || hash(report.rule + JSON.stringify(report.branches))
     const prev = await db.get('open', p.id, key)
     const issue = prev || {

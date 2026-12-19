@@ -143,7 +143,11 @@ export async function runner(db, key, action, b) {
       errors.push(
         rule.name +
           ' · ' +
-          s.status +
+          (s.comparison === 'base-failed-final-passed'
+            ? 'base divergente, combinação final aprovada'
+            : s.status === 'failed-base'
+              ? 'a base já diverge'
+              : s.status) +
           ' · ' +
           s.rollout.failed +
           '/' +
@@ -154,7 +158,8 @@ export async function runner(db, key, action, b) {
   const current = (await approved(db, p)).map((r) => r.id).sort()
   if (j.checks && JSON.stringify(current) !== JSON.stringify([...j.rules].sort()))
     errors.push('Regras mudaram. Solicite nova análise.')
-  if (j.checks?.blocking) errors.push('Auditoria sinalizou remoção ou enfraquecimento de testes.')
+  if (j.checks?.blocking)
+    errors.push('A auditoria encontrou alertas fortes ou arquivos pendentes de análise.')
   const note =
     errors.join('\n').slice(0, 6000) ||
     j.rules.length + ' regra(s) passaram em ' + (1 << j.heads.length) + ' combinações.'

@@ -19,7 +19,7 @@ try {
     if(v.out) writeFileSync(v.out,data,{flag:'wx'})
     else process.stdout.write(data)
     const s=analyze(report)
-    console.error(s.status, s.passed+'/'+s.count, 'Mínimos comprovados',s.minimal.map(code).join(', ')||'nenhum')
+    console.error(s.status, s.passed+'/'+s.count, ...(s.status==='failed-base'?[s.finalPassed?'base divergente, final passou':'base já divergente']:[]), 'Mínimos comprovados',s.minimal.map(code).join(', ')||'nenhum')
     process.exitCode= s.status==='passed'?0:s.unknown.length||s.status!=='failed'?2:1
   }
 } catch(e){ console.error(e.message); process.exitCode=2 }

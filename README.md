@@ -28,6 +28,12 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 5. Em **Execuções**, proteja o caso como regressão. Confirme a correção vinculando uma execução posterior inteiramente aprovada da mesma regra. Um caso aberto pelo executor exige nova evidência do executor.
 6. Acompanhe auditorias de testes, uso por modelo, despesas de geração e custos declarados de retrabalho. A participação de um agente em uma combinação divergente indica onde investigar. A atribuição de responsabilidade exige revisão humana.
 
+## Quando abrir uma regressão
+
+Desde a versão 1.1, o Contraprova abre uma regressão automaticamente quando a base passa e uma combinação medida falha. Isso inclui uma etapa intermediária que falha mesmo que a versão completa passe. Se a própria base divergir, o histórico registra o problema e mostra se a combinação final passou. A aprovação continua exigindo todos os estados válidos. A atualização preserva os registros existentes.
+
+A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os outros arquivos do mesmo pacote e os trechos alterados. O painel e o Check distinguem alertas fortes, itens para revisar e arquivos sem diff que ainda exigem análise.
+
 ## Documentação
 
 | Guia | Conteúdo |

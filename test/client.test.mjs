@@ -47,12 +47,15 @@ test('Painel com sessão real renderiza telas e grava versão de regra sem inter
   q('[data-act="approve"]').click()
   q('form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
   await until(() => q('#view')?.textContent.includes('Aprovada'))
+  const base = sample(false)
+  base.rows[0].value = 1201
+  await action('import', { report: base })
   await action('import', { report: sample() })
   await action('audit', { diff: 'diff --git a/test/app.js b/test/app.js\n+test.skip("incompleto")' })
   q('[data-act="refresh"]').click()
   await until(() => q('[data-act="refresh"]')?.disabled === false)
   const sections = [
-    ['execucoes', 'Histórico'],
+    ['execucoes', 'Base divergente · final passou'],
     ['auditoria', 'Forte'],
     ['fila', 'Conectar máquina'],
     ['agentes', 'Comparar agentes'],

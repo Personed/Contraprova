@@ -41,6 +41,7 @@ Use o botão **Usar com IA** para copiar o prompt. O agente com acesso autorizad
 ### Como interpretar o resultado
 
 - Código 0 indica que todos os estados passaram. Código 1 indica divergência mensurada com base válida e matriz completa. Código 2 indica erro, base inválida ou medição inconclusiva. Um conflito textual, falha do teste e instabilidade recebem marcadores distintos.
+- A decisão de abrir uma regressão usa a comparação com a base. `failed-base` preserva o problema no histórico e mantém o código 2 da CLI. Se o conjunto completo passar, o campo `comparison` do resumo indica `base-failed-final-passed`. Use a versão corrigida como nova base para testar as outras mudanças de forma independente.
 - Um conjunto mínimo é um grupo que divergiu e cujas partes próprias passaram, inclusive a base. Pode haver vários. A análise considera inclusive os casos em que uma mudança posterior esconde uma falha anterior.
 - Para cinco branches, há 32 subconjuntos contando a base. O Git combina cada subconjunto na ordem dos argumentos. As 120 sequências são simuladas consultando cada estado intermediário nessa tabela. A ferramenta não executa 120 sequências de deploy. O modelo exige que o resultado dependa apenas do conjunto ativo.
 - O painel não mede migrações de banco, efeitos persistentes, tempo entre etapas, concorrência nem diferenças entre ordens de merge. Para esses casos, teste sequências reais em infraestrutura descartável.

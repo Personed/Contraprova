@@ -65,7 +65,8 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
     if (path.endsWith('connect.txt'))
       return reply({ type: 'file', encoding: 'base64', content: Buffer.from(proof).toString('base64') })
     if (path.endsWith('/pulls/1')) return reply(prs[0])
-    if (path.endsWith('/files')) return reply([{ filename: 'api.js', patch: '+const x=1' }])
+    if (path.endsWith('/files'))
+      return reply([{ filename: '.github/workflows/build.yml', patch: '+run: npm ci --ignore-scripts' }])
     if (path.endsWith('/pulls')) return reply(prs)
     if (path.includes('/check-runs')) {
       checks.push(JSON.parse(options.body))
@@ -97,6 +98,8 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   assert.ok((await owner.request('hooks/github', payload, 200, headers)).duplicate)
   assert.ok(await api.github.tick())
   assert.equal(checks[0]?.status, 'in_progress')
+  assert.match(checks[0].output.summary, /^0 alerta/)
+  assert.equal((await state()).reviews[0].blockingOmitted, 0)
   const bearer = { authorization: 'Bearer ' + key }
   const job = await owner.request('runner/claim', {}, 200, bearer)
   assert.equal(job.heads.length, 3)

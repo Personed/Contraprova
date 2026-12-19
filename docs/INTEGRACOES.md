@@ -14,7 +14,17 @@ O núcleo funciona sem credenciais externas. As variáveis ficam no ambiente pri
 
 O webhook valida a assinatura HMAC sobre os bytes recebidos. O servidor consulta o PR com uma credencial temporária da instalação. Reentregas idênticas são deduplicadas. Quando a revisão paralela está ligada, o lote inclui o PR em questão e até quatro outros PRs internos abertos na mesma base entre os 100 primeiros consultados. O próprio PR aparece primeiro. O executor confere a autorização de todos os autores incluídos. PRs de forks e rascunhos ficam fora.
 
-A auditoria examina até 300 arquivos do PR que gerou o evento e sinaliza exclusão de testes, redução de asserções, desativação, mudança para verificações mais fracas, mocks e possíveis supressões de erros na CI. Ela é heurística e pode errar. Alertas fortes e arquivos sem diff bloqueiam o resultado por padrão. Revise os achados manualmente. A opção de auditoria manual aceita a saída de `git diff`.
+O painel aceita a saída de `git diff`. Para o GitHub, a auditoria examina até 300 arquivos do PR que gerou o evento. A mesma análise se aplica às duas entradas.
+
+| Situação observada | Tratamento padrão |
+| --- | --- |
+| Exclusão isolada de teste, perda de verificações em um trecho, teste desativado ou erro suprimido | Alerta forte. Uma exclusão integral conta uma única vez. |
+| Mocks novos, comparação relaxada, verificações reunidas em um laço que usa a variável de iteração | Revisão manual. Uma tabela pode conter menos casos do que a versão anterior. |
+| Testes retirados com pelo menos dois módulos relacionados no mesmo pacote | Revisão em grupo quando os nomes ou as pastas coincidem e os arquivos alterados indicam a retirada do recurso. |
+| Instalação com `npm ci --ignore-scripts` | A opção isolada não sinaliza falha. Supressões adicionais como `|| true` continuam fortes. |
+| Arquivo sem patch ou além da página limite | Fica pendente e bloqueia. Recursos estáticos removidos na pasta de uma retirada identificada continuam registrados como sem diff e acompanham a revisão do grupo. |
+
+O Check bloqueia por alertas fortes ou arquivos pendentes quando o bloqueio está ligado. A aplicação mostra até 40 achados e o GitHub recebe até oito no resumo inicial. Os totais incluem todos os achados. Revise as retiradas e os casos das tabelas antes de aprovar. A heurística vê somente o diff, pode confundir recursos com nomes parecidos e não mede cobertura. Um arquivo sem patch permanece sem inspeção textual.
 
 Com executor e regras, o Check aguarda a matriz. Uma medição inconclusiva, falha, alteração das regras no intervalo ou auditoria bloqueante impedem o sucesso. Sem executor ou regras e com exigência ligada, o Check solicita ação. Com a exigência desligada, a revisão estática sem bloqueios termina como neutra. Um novo commit ou alteração de etiqueta provoca nova análise. O fechamento de PR cancela trabalhos pendentes associados.
 
