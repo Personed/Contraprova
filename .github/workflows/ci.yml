@@ -1,0 +1,36 @@
+name: Contraprova
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Instalar dependências travadas
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Verificar regras, painel, banco e integrações
+        run: npm test
+      - name: Executar o exemplo sintético no Docker
+        run: |
+          docker pull node:24-alpine
+          CP_TEST_DOCKER=1 node --test --test-name-pattern="Execução local" test/platform.test.mjs
+      - name: Reproduzir as quatro matrizes com Git
+        run: |
+          npm run demo
+          node offline.mjs
+      - name: Conferir instalação de produção e primeiro acesso
+        run: |
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          npm run smoke

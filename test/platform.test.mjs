@@ -107,7 +107,7 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
   const env = {
     CP_URL: root,
     CP_KEY: key,
-    CP_MODE: 'local-trusted',
+    CP_MODE: process.env.CP_TEST_DOCKER === '1' ? 'docker' : 'local-trusted',
     CP_REPO: repo,
     CP_ADAPTER: fileURLToPath(new URL('../example/adapter.mjs', import.meta.url)),
     CP_REPEAT: '1',
