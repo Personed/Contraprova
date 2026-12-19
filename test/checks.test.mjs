@@ -50,7 +50,7 @@ async function fixture(t, store) {
       return reply({ ref: 'refs/heads/main', object: { type: 'commit', sha: remote.base } })
     if (path.endsWith('/files')) return reply([{ filename: 'a.js', patch: '+const a=1' }])
     if (path.endsWith('/pulls'))
-      return reply(prs.filter((pr) => pr.state === 'open' && pr.base.ref === 'main'))
+      return reply(remote.list ?? prs.filter((pr) => pr.state === 'open' && pr.base.ref === 'main'))
     if (path.includes('/pulls/')) return reply(prs.find((p) => p.number === Number(path.split('/').pop())))
     if (path.includes('/check-runs')) {
       if (options.method === 'GET')
@@ -422,4 +422,42 @@ test('#3 · uma leitura incompleta da base nunca autoriza aprovação', async (t
   await f.api.github.tick(Date.now() + 90000)
   await f.drain()
   assert.equal((await f.claim()).base, newBase)
+})
+
+test('#3 · um push anterior a uma base já validada não invalida o Check atual nem cobra de novo', async (t) => {
+  const f = await fixture(t)
+  await f.complete(await f.start())
+  await f.drain()
+  const latest = 'c'.repeat(40)
+  f.move(latest)
+  await f.push(latest, newBase)
+  await f.drain()
+  const next = await f.claim()
+  assert.equal(next.base, latest)
+  await f.complete(next)
+  await f.drain()
+  const count = f.checks.length
+  await f.push(newBase, oldBase)
+  await f.drain()
+  assert.equal((await f.state()).usage, 2)
+  assert.equal(f.checks.length, count)
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  assert.ok((await f.claim()).idle)
+})
+
+test('#3 · leitura contraditória do alvo na lista de PRs suspende o sucesso até nova confirmação', async (t) => {
+  const f = await fixture(t)
+  await f.complete(await f.start())
+  f.remote.list = structuredClone(f.prs)
+  f.remote.list[0].head.sha = 'f'.repeat(40)
+  await f.drain()
+  assert.equal(
+    f.checks.some((c) => c.conclusion === 'success'),
+    false,
+  )
+  delete f.remote.list
+  await f.api.github.tick(Date.now() + 90000)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  assert.equal((await f.state()).usage, 1)
 })
