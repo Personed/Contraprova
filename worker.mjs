@@ -1,3 +1,4 @@
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { execFileSync } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -103,21 +104,78 @@ export function measureJob(job, env) {
   })
   return reports
 }
+// As medições de Git e Docker são síncronas. A thread principal continua renovando a reserva.
+if (!isMainThread && workerData?.measure) {
+  parentPort.postMessage(measureJob(workerData.job, workerData.settings))
+}
+async function measureWithLease(job, env, renew) {
+  // A thread recebe só as variáveis locais de execução. Não compartilhe CP_KEY com a medição.
+  const settings = Object.fromEntries(
+    [
+      'CP_REPO',
+      'CP_ADAPTER',
+      'CP_MODE',
+      'CP_DOCKER_IMAGE',
+      'CP_AUTHORS',
+      'CP_GITHUB_REPO',
+      'CP_FETCH',
+      'CP_REPEAT',
+    ].map((k) => [k, env[k]]),
+  )
+  const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CP_')))
+  const thread = new Worker(new URL(import.meta.url), {
+    env: childEnv,
+    workerData: { measure: true, job, settings },
+  })
+  let timer
+  try {
+    return await new Promise((resolve, reject) => {
+      timer = setInterval(
+        () => {
+          renew().catch(reject)
+        },
+        5 * 60 * 1000,
+      )
+      thread.once('error', reject)
+      thread.once('message', resolve)
+      thread.once('exit', () => reject(new Error('A medição terminou sem relatório.')))
+    })
+  } finally {
+    clearInterval(timer)
+    await thread.terminate()
+  }
+}
 export async function work(env, once = false) {
   const base = new URL(env.CP_URL)
   if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname))
     throw Error('Use HTTPS.')
   if (!env.CP_KEY || !env.CP_ADAPTER || !env.CP_REPO) throw Error('Defina CP_KEY, CP_ADAPTER e CP_REPO.')
   const api = async (method, payload) => {
-    const response = await fetch(new URL('/api/runner/' + method, base), {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(20000),
-      headers: { authorization: 'Bearer ' + env.CP_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    if (!response.ok) throw Error('Resposta do servidor ' + response.status)
-    return response.json()
+    // Depois de um ensaio demorado a conexão anterior pode ter expirado no proxy.
+    const retries = method === 'claim' ? 0 : 2
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetch(new URL('/api/runner/' + method, base), {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(20000),
+          headers: {
+            authorization: 'Bearer ' + env.CP_KEY,
+            'content-type': 'application/json',
+            connection: 'close',
+          },
+          body: JSON.stringify(payload),
+        })
+        if (!response.ok)
+          throw Object.assign(new Error('Resposta do servidor ' + response.status), {
+            status: response.status,
+          })
+        return await response.json()
+      } catch (e) {
+        if (attempt >= retries || e.status < 500) throw e
+        await wait(500 * 2 ** attempt)
+      }
+    }
   }
   do {
     const job = await api('claim', {})
@@ -126,13 +184,16 @@ export async function work(env, once = false) {
       await wait(8000)
       continue
     }
-    const proof = { id: job.id, lease: job.lease }
+    const { lease, ...request } = job
+    const proof = { id: job.id, lease }
     let reports
     try {
       reports = []
       for (const rule of job.rules) {
         await api('extend', proof)
-        reports.push(...measureJob({ ...job, rules: [rule] }, env))
+        reports.push(
+          ...(await measureWithLease({ ...request, rules: [rule] }, env, () => api('extend', proof))),
+        )
       }
     } catch (error) {
       await api('complete', { ...proof, error: true })
@@ -145,5 +206,11 @@ export async function work(env, once = false) {
     if (once && result.status !== 'passed') process.exitCode = 1
   } while (!once)
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
-  await work(process.env, process.argv.includes('--once'))
+if (isMainThread && process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  try {
+    await work(process.env, process.argv.includes('--once'))
+  } catch (e) {
+    console.error('Falha do executor.', e.message, e.cause?.code || '')
+    process.exitCode = 2
+  }
+}

@@ -117,13 +117,15 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
       base: sha('main'),
       heads: ['stream', 'router', ledger].map((x) => ({ sha: sha(x), agent: x })),
     })
-    const code = await promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
+    const result = await promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
       env: { ...process.env, ...env },
     }).then(
-      () => 0,
-      (e) => e.code,
+      (r) => ({ ...r, code: 0 }),
+      (e) => e,
     )
-    assert.equal(code, ledger === 'ledger' ? 1 : 0)
+    assert.equal(result.code, ledger === 'ledger' ? 1 : 0, result.stderr)
+    assert.match(result.stdout, ledger === 'ledger' ? / failed/ : / passed/)
+    assert.equal((await state()).runs.length, ledger === 'ledger' ? 1 : 2)
   }
   const s = await state()
   assert.equal(s.runs.length, 2)

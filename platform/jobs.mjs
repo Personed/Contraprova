@@ -98,6 +98,9 @@ export async function runner(db, key, action, b) {
     return { idle: true }
   }
   const j = await db.get('job', p.id, line(b.id, 24))
+  // Reenvio idêntico deve recuperar a resposta se a conexão cair depois do commit.
+  const receipt = action === 'complete' ? hash(JSON.stringify(b)) : null
+  if (receipt && j?.receipt === receipt) return { ok: true, status: j.status, note: j.note, duplicate: true }
   check(
     j && j.status === 'running' && j.until > Date.now() && hash(line(b.lease, 64)) === j.lease,
     'Execução expirada ou desconhecida.',
@@ -108,6 +111,7 @@ export async function runner(db, key, action, b) {
     await db.put('job', p.id, j.id, j)
     return { ok: true }
   }
+  j.receipt = receipt
   if (b.error) {
     await outcome(db, j, 'error', 'O executor não pôde medir. Verifique os registros locais.')
     return { ok: true }

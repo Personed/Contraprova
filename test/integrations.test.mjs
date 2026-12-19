@@ -106,7 +106,9 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   const submission = { id: job.id, lease: job.lease, reports: [report] }
   await owner.request('runner/complete', { ...submission, lease: 'invalid' }, 409, bearer)
   await owner.request('runner/complete', submission, 200, bearer)
-  await owner.request('runner/complete', submission, 409, bearer)
+  assert.ok((await owner.request('runner/complete', submission, 200, bearer)).duplicate)
+  await owner.request('runner/complete', { ...submission, error: true }, 409, bearer)
+  assert.equal((await state()).runs.length, 1)
   assert.ok(await api.github.tick())
   assert.equal(checks[1].conclusion, 'failure')
   assert.equal((await state()).runs[0].pr, 1)

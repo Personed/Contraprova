@@ -72,7 +72,7 @@ export async function state(db, ctx, pid, env) {
     reviews: await db.list('review', p.id, 50),
     metrics: await db.list('metric', p.id),
     analysis: await db.list('finding', p.id, 30),
-    jobs: (await db.list('job', p.id, 50)).map(({ lease, request, ...j }) => j),
+    jobs: (await db.list('job', p.id, 50)).map(({ lease, receipt, request, ...j }) => j),
   }
 }
 export async function createProject(db, ctx, b) {
