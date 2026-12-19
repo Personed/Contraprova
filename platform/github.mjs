@@ -212,6 +212,7 @@ export function github(env, store, fetcher = fetch) {
       await db.put('githubEvent', '', event, { at: now() })
       await db.clean('githubEvent', Date.now() - 86400000 * 30)
       const targets = new Set()
+      let reconciling = false
       const eligible =
         !push &&
         pr.base.ref === p.base &&
@@ -222,6 +223,24 @@ export function github(env, store, fetcher = fetch) {
       for await (const { value: batch } of db.scan('checkBatch', p.id)) {
         // Uma releitura antes da publicação pode já ter incorporado o push.
         if (push && e.after && e.after === batch.base) continue
+        // Se nenhum dos dois extremos coincide, pode ser uma entrega atrasada
+        // ou um avanço com eventos perdidos. Conferir antes de gastar outra cota.
+        if (push && batch.generation && batch.base && e.before && e.before !== batch.base) {
+          const id = hash(JSON.stringify([p.id, batch.pr, batch.generation, event]))
+          await db.put('task', '', id, {
+            id,
+            type: 'reconcile',
+            p: p.id,
+            w: p.w,
+            repoId: p.github.repoId,
+            install: p.github.install,
+            pr: batch.pr,
+            generation: batch.generation,
+            attempts: 0,
+          })
+          reconciling = true
+          continue
+        }
         if (
           push ||
           batch.pr === e.number ||
@@ -237,7 +256,7 @@ export function github(env, store, fetcher = fetch) {
           target,
           push ? 'A referência da base mudou.' : 'A composição dos PRs mudou.',
         )
-      return targets.size ? { ok: true } : { ignored: true }
+      return targets.size || reconciling ? { ok: true } : { ignored: true }
     })
   }
 
@@ -270,6 +289,13 @@ export function github(env, store, fetcher = fetch) {
       check(
         Array.isArray(list) && (list.length === 100 || list.some((x) => x.number === target)),
         'Lista incompleta de PRs.',
+        502,
+      )
+      const listed = list.find((x) => x.number === target)
+      check(
+        new Set(list.map((x) => x.number)).size === list.length &&
+          (!listed || (valid(listed) && listed.base.sha === base && same(summarize(listed), heads[0]))),
+        'Leituras divergentes do PR alvo.',
         502,
       )
       for (const x of list) {
@@ -378,6 +404,15 @@ export function github(env, store, fetcher = fetch) {
     }
   }
 
+  async function reconcile(db, p, task, view) {
+    const batch = await batchOf(db, p, task.pr)
+    if (batch?.generation !== task.generation) return
+    if (view && view.base === batch.base && same(view.heads, batch.heads)) return
+    // null indica um alvo inelegível. Sem confirmação após as tentativas,
+    // retirar o Check e solicitar nova análise.
+    await refreshBatch(db, p, task.pr, 'Base ou participantes sem confirmação.', view === null)
+  }
+
   async function processTask(task) {
     const p = await store.tx((db) => db.get('project', task.w, task.p))
     if (
@@ -393,6 +428,12 @@ export function github(env, store, fetcher = fetch) {
     const patch = (id, body) => api(root + '/check-runs/' + integer(id, 1), access, 'PATCH', body)
     if (task.type === 'retire') return patch(task.checkId, suspended)
     if (task.type === 'publish') return publish(task, p, get, patch)
+    if (task.type === 'reconcile') {
+      const view = await snapshot(p, task.pr, get)
+      return store.tx(async (db) => {
+        if (await owned(db, task)) await reconcile(db, p, task, view)
+      })
+    }
     const pending = async (db) =>
       (await owned(db, task)) && (await batchOf(db, p, task.pr))?.pending === task.id
     if (!task.generation) {
@@ -585,6 +626,7 @@ export function github(env, store, fetcher = fetch) {
         }
         await db.remove('task', '', task.id)
         const p = await db.get('project', task.w, task.p)
+        if (task.type === 'reconcile' && p?.github?.repoId === task.repoId) await reconcile(db, p, task)
         if (task.type === 'publish' && p?.github?.repoId === task.checks.repoId)
           await retireCheck(db, p, task.checks.checkId)
         await log(
