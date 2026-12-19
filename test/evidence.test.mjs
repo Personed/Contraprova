@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { site, rule, sample } from './helpers.mjs'
+import { pgOnly, isolatedPostgres } from './postgres.mjs'
+import { regression } from '../platform/projects.mjs'
 
 const sha = (n) => n.toString(16).padStart(40, '0')
 const base = sha(0)
@@ -76,7 +78,7 @@ test('#1 · recusa uma troca de participantes, ordem, base ou contrato e uma pro
 })
 
 test('#1 · exigir matriz completa e identidade para cada uma das 62 posições', async () => {
-  const { eligibility } = await import('../platform/evidence.mjs')
+  const { eligibility, contractOf } = await import('../platform/evidence.mjs')
   let total = 0
   for (let n = 1; n <= 5; n++) {
     const branches = Array.from({ length: n }, (_, i) => 'parte-' + i)
@@ -89,7 +91,7 @@ test('#1 · exigir matriz completa e identidade para cada uma das 62 posições'
     const report = { ...sample(false), branches, rows }
     const scope = {
       project: 'p',
-      contract: 'c',
+      contract: contractOf(rule),
       base: null,
       repo: null,
       participants: branches.map((label) => ({ label })),
@@ -114,8 +116,6 @@ test('#1 · exigir matriz completa e identidade para cada uma das 62 posições'
   assert.equal(total, 62)
 })
 
-import { pgOnly, isolatedPostgres } from './postgres.mjs'
-import { regression } from '../platform/projects.mjs'
 test('#1 · PostgreSQL real, duas resoluções concorrentes têm um vencedor', pgOnly, async (t) => {
   const { connect } = await isolatedPostgres(t)
   const first = await connect(),
@@ -206,3 +206,55 @@ test(
     )
   },
 )
+
+test('#1 · rebase exige revisão explícita do titular e a mesma base', async (t) => {
+  const { action, claim, complete, state, protect, resolve } = await setup(t)
+  const fail = await complete(await claim(), true)
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const to = [sha(11), sha(12), sha(13)]
+  const proof = await complete(await claim(to), false)
+  assert.match((await resolve(issueId, proof.id)).error, /mapping_required/)
+  const mapping = {
+    action: 'map',
+    issueId,
+    runId: proof.id,
+    lastRun: fail.id,
+    reason: 'Rebase conferido PR por PR',
+    from: original,
+    to,
+  }
+  await action('regression', { ...mapping, to: [...to].reverse() }, 409)
+  await action('regression', mapping)
+  await resolve(issueId, proof.id, 200)
+})
+
+test('#1 · SHA de PR pode avançar, mas a identidade, a ordem e o repositório são obrigatórios', async () => {
+  const { eligibility, contractOf } = await import('../platform/evidence.mjs')
+  const scope = {
+    project: 'p',
+    repo: 34,
+    base,
+    contract: contractOf(rule),
+    participants: original.map((sha, i) => ({ pr: i + 1, sha })),
+  }
+  const issue = { status: 'open', sequence: 1, scope, ruleId: 'r' }
+  const proof = {
+    started: 2,
+    scope: structuredClone(scope),
+    source: 'worker',
+    ruleId: 'r',
+    report: sample(false),
+  }
+  const reason = () => eligibility(issue, proof, { ...rule, id: 'r', status: 'approved' })
+  proof.scope.participants[2].sha = sha(4)
+  assert.equal(reason(), null)
+  proof.scope.repo = 35
+  assert.ok(reason())
+  proof.scope.repo = 34
+  proof.scope.participants.reverse()
+  assert.ok(reason())
+  proof.scope.participants.reverse()
+  proof.scope.participants[2].pr = 9
+  assert.ok(reason())
+})

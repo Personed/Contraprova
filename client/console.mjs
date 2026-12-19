@@ -341,11 +341,13 @@ function runs() {
         date(i.last) + ' · ' + h(i.minimal.join(', ') || 'Base'),
         status(i.status) +
           link('run', 'Evidência', i.lastRun) +
-          (write && i.status === 'open'
-            ? i.protectedBy
-              ? link('resolve', 'Validar correção', i.id)
-              : link('protect', 'Proteger caso', i.id)
-            : ''),
+          (i.reviewRequired
+            ? '<span>Revisar histórico legado</span>'
+            : write && i.status === 'open'
+              ? i.protectedBy
+                ? link('resolve', 'Validar correção', i.id)
+                : link('protect', 'Proteger caso', i.id)
+              : ''),
       ),
     )
     .join('')
@@ -768,25 +770,19 @@ async function change(action, id) {
         id,
       ),
     )
-  if (action === 'resolve')
+  if (action === 'resolve') {
+    const eligible = await api('proofs?p=' + pid + '&issueId=' + id)
     return modal(
       'Comprovar correção',
       form(
         'resolve',
         field('runId', 'ID da execução aprovada (24 caracteres)') +
-          data.runs
-            .filter(
-              (x) =>
-                x.summary.status === 'passed' &&
-                x.ruleId === data.analysis.find((i) => i.id === id)?.protectedBy,
-            )
-            .slice(0, 5)
-            .map((x) => '<code>' + x.id + ' · ' + date(x.at) + '</code>')
-            .join(''),
+          eligible.map((x) => '<code>' + x.id + ' · ' + date(x.at) + '</code>').join(''),
         'Vincular evidência',
         id,
       ),
     )
+  }
   const verbs = {
     mcpkey:
       'Permitir que um cliente MCP leia as regras aprovadas e regressões deste projeto? A chave anterior será invalidada.',

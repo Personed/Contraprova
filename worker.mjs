@@ -1,6 +1,7 @@
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { realpathSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scan, git } from './lib/runner.mjs'
@@ -33,6 +34,14 @@ export function measureJob(job, env) {
       throw Error('Commit ausente no clone local.')
   const local = env.CP_MODE === 'local-trusted'
   const image = env.CP_DOCKER_IMAGE || 'node:24-alpine'
+  const adapterId = createHash('sha256')
+    .update(readFileSync(adapter))
+    .update(local ? 'local-trusted' : image)
+    .digest('hex')
+  const parents = refs.slice(1).map((sha) => {
+    const [, parent, ...others] = git(repo, 'rev-list', '--parents', '-n', '1', sha).split(' ')
+    return others.length ? null : parent || null
+  })
   const reports = job.rules.map((rule) => {
     const measure = (cwd) => {
       const flags = local
@@ -100,7 +109,7 @@ export function measureJob(job, env) {
     report.branches = job.heads.map(
       (h, i) => String.fromCharCode(65 + i) + ' ' + (h.pr ? 'PR #' + h.pr : h.sha.slice(0, 12)),
     )
-    return report
+    return { ...report, adapter: adapterId, parents }
   })
   return reports
 }

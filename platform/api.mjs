@@ -1,3 +1,4 @@
+import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
 import { github } from './github.mjs'
@@ -153,6 +154,7 @@ export async function createApi(env, options = {}) {
         const ctx = await context(db, auth, w)
         if (action === 'state') return state(db, ctx, pid, env)
         const p = await project(db, ctx, pid)
+        if (action === 'proofs') return candidates(db, p, url.searchParams.get('issueId'))
         if (action === 'history') {
           const offset = integer(Number(url.searchParams.get('offset') || 0), 0, 10000000)
           return (await db.list('run', p.id, 60, offset)).map(({ report, ...rest }) => rest)
