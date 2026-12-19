@@ -199,7 +199,7 @@ export function reportOf(value) {
       )
       r.commits = commits
     }
-    if (repeat) r.repeat = integer(repeat, 1, 5)
+    if (repeat !== undefined) r.repeat = integer(repeat, 1, 5)
     return r
   } catch {
     check(false, 'Relatório contraprova/1 inválido. Confira a regra e os subconjuntos.', 422)

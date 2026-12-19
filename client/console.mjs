@@ -772,15 +772,66 @@ async function change(action, id) {
     )
   if (action === 'resolve') {
     const eligible = await api('proofs?p=' + pid + '&issueId=' + id)
+    const issue = data.analysis.find((i) => i.id === id)
+    const canReview = owner && issue?.scope?.participants.every((x) => x.sha && !x.pr)
     return modal(
       'Comprovar correção',
       form(
         'resolve',
-        field('runId', 'ID da execução aprovada (24 caracteres)') +
-          eligible.map((x) => '<code>' + x.id + ' · ' + date(x.at) + '</code>').join(''),
+        note(
+          issue.requiredSource === 'worker'
+            ? 'É necessária uma nova prova do executor.'
+            : 'A prova precisa cobrir os mesmos participantes na ordem original.',
+        ) +
+          field('runId', 'ID da execução aprovada (24 caracteres)') +
+          eligible.map((x) => '<code>' + h(x.id) + ' · ' + date(x.at) + '</code>').join('') +
+          (canReview ? link('reviewMapping', 'Revisar commits após rebase ou squash', id) : ''),
         'Vincular evidência',
         id,
       ),
+    )
+  }
+  if (action === 'reviewMapping') {
+    const runId = dlg.querySelector('[name="runId"]').value.trim()
+    if (!/^[a-f0-9]{24}$/.test(runId)) throw Error('Informe o ID da nova execução.')
+    const issue = data.analysis.find((i) => i.id === id)
+    const proof = await api('run?p=' + pid + '&id=' + runId)
+    const from = issue.scope.participants.map((x) => x.sha)
+    const to = proof.scope?.participants.map((x) => x.sha)
+    if (
+      proof.summary.status !== 'passed' ||
+      proof.scope?.base !== issue.scope.base ||
+      !to ||
+      to.length !== from.length ||
+      to.some((x) => !x) ||
+      proof.ruleId !== issue.protectedBy
+    )
+      throw Error('Escolha uma prova aprovada com a mesma regra, base e quantidade de mudanças.')
+    const hidden = (key, value) => '<input type="hidden" name="' + key + '" value="' + h(value) + '">'
+    return modal(
+      'Revisar correspondência',
+      form(
+        'map',
+        note('Confira a identidade e a ordem das mudanças no Git. Esta revisão não encerra o caso.') +
+          table(
+            ['Original', 'Correção'],
+            from.map((sha, i) => ['<code>' + h(sha) + '</code>', '<code>' + h(to[i]) + '</code>']),
+          ) +
+          hidden('from', from.join(',')) +
+          hidden('to', to.join(',')) +
+          hidden('lastRun', issue.lastRun) +
+          hidden('runId', runId) +
+          field(
+            'reason',
+            'Justificativa da equivalência (10 a 500 caracteres)',
+            '',
+            'text',
+            'required minlength="10" maxlength="500"',
+          ),
+        'Confirmar correspondência',
+        id,
+      ),
+      true,
     )
   }
   const verbs = {
@@ -820,7 +871,11 @@ async function submit(f) {
     b.ruleId = id
     b.status = a === 'approve' ? 'approved' : 'archived'
   }
-  if (['protect', 'resolve'].includes(a)) {
+  if (a === 'map') {
+    b.from = b.from.split(',')
+    b.to = b.to.split(',')
+  }
+  if (['protect', 'resolve', 'map'].includes(a)) {
     route = 'regression'
     b.issueId = id
     b.action = a

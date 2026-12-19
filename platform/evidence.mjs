@@ -20,6 +20,7 @@ export function scopeFor(p, rule, report, job, adapter, parents) {
     contract: rule ? contractOf(rule) : null,
     spec: job ? job.spec : hash(p.spec || ''),
     adapter: adapter || null,
+    repeat: report.repeat || 1,
     participants: report.branches.map((label, i) =>
       refs
         ? {
@@ -108,6 +109,7 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
     last: row.at,
     sequence: seq,
     requiredSource: requiredSource(issue.requiredSource, row.source),
+    minRepeat: Math.max(issue.minRepeat || 1, scope.repeat),
     minimal: analysis.minimal.map(code),
     failed: analysis.failed,
   })
@@ -115,7 +117,7 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
     issue.reviewRequired = true
   if (issue.requiredSource === 'unknown') issue.reviewRequired = true
   if (!previous || (row.source === 'worker' && !previous.scope.participants.some((x) => x.pr)))
-    issue.scope = scope
+    issue.scope = { ...scope, adapter: scope.adapter || previous?.scope.adapter || null }
   if (!legacy && scope.base) await db.put('caseByCommit', pid, exact, { key: issue.key, id: issue.id })
   await db.put('open', pid, issue.key, issue)
   await db.put('finding', pid, issue.id, issue)
@@ -183,7 +185,11 @@ export function eligibility(issue, proof, rule, mapping) {
   )
     return 'rule_mismatch'
   try {
-    if (analyze(r).status !== 'passed' || r.branches.length !== proof.scope.participants.length)
+    if (
+      analyze(r).status !== 'passed' ||
+      (r.repeat || 1) < (issue.minRepeat || 1) ||
+      r.branches.length !== proof.scope.participants.length
+    )
       return 'proof_inconclusive'
   } catch {
     return 'proof_inconclusive'
