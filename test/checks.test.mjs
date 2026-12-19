@@ -60,7 +60,7 @@ async function fixture(t, store) {
         options.method === 'POST'
           ? 100 + checks.filter((x) => x.head_sha).length
           : Number(path.split('/').pop())
-      checks.push({ ...body, id, app: { id: 111 } })
+      checks.push({ ...body, id, app: { id: 111 }, observedAt: performance.now() })
       if (body.conclusion === 'success') await remote.duringSuccess?.()
       if (remote.loseCreate && options.method === 'POST') {
         remote.loseCreate = false
@@ -189,12 +189,27 @@ test('#3 · um push alheio e a reentrega não duplicam Check, execução ou cons
   assert.equal((await f.state()).usage, 1)
 })
 
-for (const [label, change] of [
+for (const [label, change, notified = true] of [
+  [
+    'SHA do alvo',
+    async (f) => {
+      f.prs[0].head.sha = 'e'.repeat(40)
+    },
+    false,
+  ],
+  [
+    'repositório do participante',
+    async (f) => {
+      f.prs[1].head.repo.id = 34
+    },
+    false,
+  ],
   [
     'SHA participante',
     async (f) => {
       f.prs[1].head.sha = 'f'.repeat(40)
     },
+    false,
   ],
   [
     'rascunho',
@@ -241,22 +256,29 @@ for (const [label, change] of [
     async (f) => {
       f.prs[0].state = 'closed'
     },
+    false,
   ],
 ]) {
-  test('#3 · ' + label + ' invalida Check antes da publicação', async (t) => {
-    const f = await fixture(t)
-    await f.complete(await f.start())
-    await change(f)
-    await f.drain()
-    assert.equal(
-      f.checks.some((c) => c.conclusion === 'success'),
-      false,
-    )
-    assert.ok(f.checks.some((c) => c.id === 100 && c.conclusion === 'action_required'))
-    const state = await f.state()
-    assert.ok(state.jobs.filter((j) => j.status === 'waiting').length <= 1)
-    assert.ok(state.usage <= 2)
-  })
+  for (const phase of ['durante a medição', 'antes de publicar', 'durante o PATCH']) {
+    test('#3 · ' + label + ' ' + phase, async (t) => {
+      const f = await fixture(t)
+      const job = await f.start()
+      if (phase === 'durante a medição') await change(f)
+      await f.complete(job, phase === 'durante a medição' && notified ? 409 : 200)
+      if (phase === 'antes de publicar') await change(f)
+      if (phase === 'durante o PATCH') f.remote.duringSuccess = () => change(f)
+      await f.drain()
+      const old = f.checks.filter((c) => c.id === 100)
+      assert.equal(
+        old.some((c) => c.conclusion === 'success'),
+        phase === 'durante o PATCH',
+      )
+      assert.equal(old.at(-1).conclusion, 'action_required')
+      const state = await f.state()
+      assert.ok(state.jobs.filter((j) => j.status === 'waiting').length <= 1)
+      assert.ok(state.usage <= 2)
+    })
+  }
 }
 
 test('#3 · mudança durante PATCH exige invalidação corretiva e apenas uma nova análise', async (t) => {
@@ -271,6 +293,10 @@ test('#3 · mudança durante PATCH exige invalidação corretiva e apenas uma no
   assert.deepEqual(
     old.map((c) => c.conclusion),
     [undefined, 'success', 'action_required'],
+  )
+  const elapsed = old[2].observedAt - old[1].observedAt
+  t.diagnostic(
+    'Intervalo simulado entre sucesso e invalidação com fila contínua de ' + elapsed.toFixed(2) + ' ms',
   )
   assert.equal((await f.claim()).base, newBase)
   assert.ok((await f.claim()).idle)
