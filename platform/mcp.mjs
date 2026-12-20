@@ -2,8 +2,7 @@ import { dispatch } from '../lib/agent.mjs'
 import { id, Problem, requireThat as check } from './common.mjs'
 import { authorizeAgent } from './mcp-tokens.mjs'
 import { readerView } from './reader.mjs'
-
-const tools = []
+import { tools } from './mcp-tools.mjs'
 
 function rpc(id, result) {
   return { jsonrpc: '2.0', id, result }
@@ -74,8 +73,11 @@ export async function projectRequest(store, key, msg, examples) {
       }
       const args = params.arguments === undefined ? {} : params.arguments
       const schema = tool.definition.inputSchema
+      const payload = JSON.stringify(args)
       check(
         allowedFields(args, Object.keys(schema.properties)) &&
+          !payload.includes(key) &&
+          !payload.includes('\\u0000') &&
           schema.required.every((field) => Object.hasOwn(args, field)),
         'Parâmetros inválidos.',
       )

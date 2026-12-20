@@ -54,14 +54,15 @@ export async function mcpSite(t) {
   const f = await site(t, { env: pg.env })
   const create = (agent, access = 'coordinate', project = f.p.id) =>
     f.action('mcp-token', { action: 'create', agent, access, project })
-  async function listen(token = '') {
+  async function listen(token = '', { offline = false } = {}) {
     const api = await createApi(f.env, { noTimer: true })
+    if (offline) await api.close()
     const server = makeServer({ api, token }).listen(0, '127.0.0.1')
     await once(server, 'listening')
     t.after(async () => {
       server.close()
       server.closeAllConnections()
-      await api.close()
+      if (!offline) await api.close()
     })
     return 'http://127.0.0.1:' + server.address().port
   }
