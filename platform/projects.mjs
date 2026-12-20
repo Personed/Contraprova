@@ -1,3 +1,4 @@
+import { enabled, offers, paused } from './stripe-catalog.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
 import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf } from './evidence.mjs'
@@ -43,13 +44,15 @@ export async function state(db, ctx, pid, env) {
       selfHosted: ws.selfHosted,
       billing: !!ws.customer,
       subscription: ws.subscriptionStatus,
+      hasSubscription: !!ws.subscription,
     },
     role,
     username: actor,
     plans,
     config: {
-      stripe: !!(env.STRIPE_SECRET_KEY && env.STRIPE_WEBHOOK_SECRET),
-      prices: Object.keys(plans).filter((x) => env['STRIPE_PRICE_' + x.toUpperCase()]),
+      stripe: enabled(env),
+      checkoutPaused: paused(env),
+      prices: paused(env) ? [] : offers(env),
       github: !!(env.GITHUB_APP_ID && env.GITHUB_PRIVATE_KEY && env.GITHUB_WEBHOOK_SECRET),
       app: env.GITHUB_APP_SLUG || '',
       byok: !!env.ENCRYPTION_KEY,

@@ -15,7 +15,9 @@ async function until(cb) {
 }
 async function panel(t, options) {
   const fixture = await site(t, options)
-  const { root, owner } = fixture
+  const { root } = fixture
+  const owner = options?.secondary ? fixture.browser() : fixture.owner
+  if (options?.secondary) await owner.signup('assinante')
   const data = await fetch(root).then((r) => r.text())
   const dom = new JSDOM(data, { url: root, runScripts: 'outside-only' })
   const w = dom.window,
@@ -38,7 +40,7 @@ async function panel(t, options) {
   )
   w.eval(code)
   await until(() => q('#view'))
-  return { ...fixture, w, q }
+  return { ...fixture, owner, w, q }
 }
 
 test('Painel com sessão real renderiza telas e grava versão de regra sem interpretar HTML do usuário', async (t) => {
@@ -138,4 +140,48 @@ test('#10 · painel apresenta cada token uma vez e remove o segredo ao fechar', 
   click('revokeToken')
   submit()
   await until(() => !q('[data-act="revokeToken"]'))
+})
+
+test('#25 · painel preserva o portal na pausa e libera nova compra após o cancelamento', async (t) => {
+  const { env, owner, api, q, w } = await panel(t, {
+    secondary: true,
+    env: {
+      APP_URL: 'https://app.example',
+      STRIPE_SECRET_KEY: 'sk_test_local',
+      STRIPE_WEBHOOK_SECRET: 'whsec_local',
+      STRIPE_PRICE_PRO: 'price_pro',
+    },
+  })
+  const buy = () => q('[data-act="pay"]')
+  const portal = () => q('[data-act="portal"]')
+  const refresh = () => q('[data-act="refresh"]').click()
+  const subscription = async (status, id) => {
+    await api.store.tx(async (db) => {
+      const ws = await db.get('space', '', owner.workspace)
+      await db.put('space', '', ws.id, {
+        ...ws,
+        customer: 'cus_test',
+        subscriptionStatus: status,
+        subscription: id,
+      })
+    })
+    refresh()
+  }
+  w.location.hash = 'planos'
+  await until(buy)
+  assert.equal(buy().dataset.id, 'pro')
+  assert.equal(portal(), null)
+  await subscription('past_due', 'sub_test')
+  await until(() => q('#view').textContent.includes('Pagamento pendente'))
+  assert.ok(portal())
+  assert.equal(buy(), null)
+  env.STRIPE_CHECKOUT_PAUSED = '1'
+  await subscription('canceled', null)
+  await until(() => q('#view').textContent.includes('Novas compras estão suspensas'))
+  assert.ok(portal())
+  assert.equal(buy(), null)
+  env.STRIPE_CHECKOUT_PAUSED = '0'
+  refresh()
+  await until(buy)
+  assert.ok(portal())
 })
