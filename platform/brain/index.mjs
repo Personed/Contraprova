@@ -1,5 +1,6 @@
 import { choice, line, log, object, requireThat as check } from '../common.mjs'
 import { memory } from './memory.mjs'
+import { reservations } from './locks.mjs'
 
 // Identidade resolvida pelo servidor dentro de store.tx. Nunca vem da carga do comando.
 export async function brainFor(db, query, identity) {
@@ -57,5 +58,5 @@ export async function brainFor(db, query, identity) {
     return result
   }
   const ctx = { rows, one, agent, role, command }
-  return memory(ctx)
+  return { ...memory(ctx), ...reservations(ctx) }
 }

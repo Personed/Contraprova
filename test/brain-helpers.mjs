@@ -24,3 +24,22 @@ export async function fixture(t) {
   const run = (command, data, who) => call(store, command, data, who)
   return { ...sandbox, store, run }
 }
+
+export const lease = ({ taskId, version, generation }) => ({ taskId, version, generation })
+export const reviewer = { role: 'reviewer', agent: 'revisor' }
+
+export async function expire(admin, taskId) {
+  await admin.query(
+    "UPDATE brain_locks SET expires_at=clock_timestamp()-interval '1 second' WHERE workspace_id='space' AND project_id='a' AND task_id=$1",
+    [taskId],
+  )
+}
+
+export async function failAudit(admin, run) {
+  await admin.query("ALTER TABLE cp_items ADD CONSTRAINT stop_audit CHECK (kind <> 'activity') NOT VALID")
+  try {
+    await run()
+  } finally {
+    await admin.query('ALTER TABLE cp_items DROP CONSTRAINT stop_audit')
+  }
+}
