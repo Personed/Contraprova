@@ -22,6 +22,14 @@ Executar os [cenários completos](P0.md) antes de qualquer funcionalidade. Repet
 
 Usar o Contraprova em Node 24 ESM, um PostgreSQL real com pgvector e clientes independentes. Criar dois projetos com nomes de tarefas e conteúdos semelhantes. Não usar um emulador como única evidência de concorrência.
 
+Confira a busca em português no próprio banco de destino antes de importar os dados. No ensaio com PostgreSQL 17.12 em Linux, `C.UTF-8` encontrou o termo e `C` falhou mesmo com codificação UTF-8. A consulta abaixo deve devolver `true` na coluna `encontrou`. Se falhar, confira a localidade usada ao criar o banco e repita o [teste de busca](../../test/brain-memory.test.mjs).
+
+```sql
+SELECT datctype AS localidade,
+       to_tsvector('simple', 'Revisão semântica do cache') @@ plainto_tsquery('simple', 'SEMÂNTICA') AS encontrou
+FROM pg_database WHERE datname = current_database();
+```
+
 | Frente | Ensaio | Condição de aprovação |
 |---|---|---|
 | [#9](https://github.com/Personed/Contraprova/issues/9) · Instalação | Instalar e atualizar, repetir migração, reiniciar, restaurar backup. Simular ausência de `DATABASE_URL` e de extensão `vector` | Produção exige PostgreSQL mesmo com `ALLOW_SQLITE=1`. A extensão é conferida antes da liberação. Apenas um banco é usado |

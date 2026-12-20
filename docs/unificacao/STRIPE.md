@@ -91,6 +91,12 @@ npm test
 npm run smoke
 ```
 
+### Consulta incompleta ou ambígua
+
+O Checkout exige uma resposta completa antes de oferecer outra sessão a um cliente já vinculado cuja reserva expirou. O webhook confere o campo `has_more` das assinaturas e dos itens antes de aplicar uma oferta. Confira o [formato de paginação](https://docs.stripe.com/api/pagination).
+
+Se faltar o indicador de continuação, uma assinatura se repetir na leitura ou duas assinaturas do mesmo espaço estiverem simultaneamente `active` ou `trialing`, o servidor devolve 503. A cota anterior fica preservada e o evento permanece disponível para reentrega. Se a ambiguidade persistir, confira no Stripe o cliente, os vínculos do espaço e as assinaturas vigentes. Após resolver a divergência, reenvie o evento e confirme uma única atualização na auditoria.
+
 ## Operação comercial
 
 **Conferência pendente da #25.** Em ambiente comercial autorizado, execute `npm run check` e depois `npm run stripe:check -- --live` com as variáveis da implantação. O segundo comando só faz leituras. Ele confere a origem HTTPS, o modo da chave, cada oferta configurada, os produtos e as opções do portal e a existência de um destino HTTPS habilitado com os eventos necessários. Compare o conjunto de ofertas com o catálogo que será publicado. O comando recusa o listener local nesse modo.

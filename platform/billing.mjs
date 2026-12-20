@@ -23,22 +23,31 @@ async function subscription(stripe, env, ws) {
       limit: 100,
       ...(cursor && { starting_after: cursor }),
     })
-    check(Array.isArray(page.data), unavailable, 503)
+    // Tanto o Checkout quanto o webhook precisam distinguir uma lista
+    // comprovadamente vazia de uma resposta truncada.
+    check(Array.isArray(page?.data) && typeof page.has_more === 'boolean', unavailable, 503)
     for (const row of page.data) {
       check(
-        row.customer === ws.customer && row.livemode === mode(env) && row.id && row.status,
+        row?.customer === ws.customer &&
+          row.livemode === mode(env) &&
+          typeof row.id === 'string' &&
+          row.id &&
+          !visited.has(row.id) &&
+          row.status,
         unavailable,
         503,
       )
+      visited.add(row.id)
       if (row.metadata?.workspace === ws.id && !closed.includes(row.status)) candidates.push(row)
     }
     if (!page.has_more) break
-    const last = page.data.at(-1)?.id
-    check(last && !visited.has(last), unavailable, 503)
-    visited.add(last)
-    cursor = last
+    check(page.data.length > 0, unavailable, 503)
+    cursor = page.data.at(-1).id
   }
-  return candidates.find((row) => entitled.includes(row.status)) || candidates[0]
+  // Não decidir o plano pela ordem de duas assinaturas elegíveis.
+  const current = candidates.filter((row) => entitled.includes(row.status))
+  check(current.length <= 1, unavailable, 503)
+  return current[0] || candidates[0]
 }
 
 function planFor(env, sub) {
@@ -47,7 +56,7 @@ function planFor(env, sub) {
   check(typeof sub.currency === 'string' && /^[a-z]{3}$/.test(sub.currency), unavailable, 503)
   if (sub.currency !== 'brl') return 'free'
   const items = sub.items
-  check(Array.isArray(items?.data), unavailable, 503)
+  check(Array.isArray(items?.data) && typeof items.has_more === 'boolean', unavailable, 503)
   if (items.has_more || items.data.length !== 1 || items.data[0].quantity !== 1) return 'free'
   return matchPrice(env, items.data[0].price) || 'free'
 }
