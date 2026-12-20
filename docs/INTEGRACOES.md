@@ -54,9 +54,11 @@ Configure no cliente MCP a URL `https://seu-dominio/mcp` em Streamable HTTP com 
 | Credencial | Recursos |
 | --- | --- |
 | `MCP_TOKEN` global, opcional | Prompt `provar_interacao` e ferramentas `analisar_matriz` e `exemplo_cobranca` |
-| Chave MCP do projeto em **Integrações** | Recursos anteriores e `consultar_projeto` com regras aprovadas, entradas sintéticas e as 30 regressões abertas mais recentes desse projeto |
+| Chave clássica `cpr_` do projeto em **Integrações** | Recursos anteriores e `consultar_projeto` com regras aprovadas, entradas sintéticas e as 30 regressões abertas mais recentes desse projeto |
+| Token `cpm_` de leitura | `get_project_context` com regras aprovadas, casos, execuções e memória do projeto |
+| Token `cpm_` de coordenação | Consulta de contexto, registro de decisões e vínculos, tarefas, reservas e checkpoints |
 
-A chave de projeto é somente de leitura. Gere outra ou revogue a atual pelo painel. Ela é independente da credencial do executor. As entradas e descrições retornadas podem ser compartilhadas com o assistente conforme as configurações do cliente. Use somente dados apropriados.
+No painel, abra **Integrações → MCP · Agentes**. O titular pode emitir, trocar e revogar tokens. Cada token de agente exige PostgreSQL com pgvector e tem uma validade própria. Copie o segredo ao emitir. A chave clássica continua limitada à leitura anterior e a credencial do executor é independente do MCP. Consulte o [contrato HTTP e os exemplos de retomada](unificacao/M3.md). As entradas e descrições retornadas podem ser compartilhadas com o assistente conforme as configurações do cliente. Use somente dados apropriados.
 
 `analisar_matriz` aceita o resumo de `node resumo.mjs antes.json`. Com `{"expected":1,"values":[1,1,1,2]}` a base, A e B passam e A+B diverge. A máscara soma A=1, B=2, C=4, D=8 e E=16. Use `null` quando não houver medição confiável.
 
