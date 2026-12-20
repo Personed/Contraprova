@@ -10,7 +10,7 @@ Em uma cópia local de confiança com Node.js 24, rode `npm run setup`. Ele cria
 
 | Variável do app web | Valor |
 | --- | --- |
-| `NODE_ENV` | `production` |
+| `NODE_ENV` | A Vertra reserva e injeta a variável. Omita a linha na importação do painel. Fora da Vertra, use `production` para validar o ambiente de produção |
 | `APP_URL` | URL HTTPS pública exata, por exemplo `https://meu-contraprova.vertraweb.app`, sem barra final |
 | `SETUP_CODE` | Código privado aleatório para o cadastro inicial. O processo exige essa variável em toda inicialização |
 | `ENCRYPTION_KEY` | 64 caracteres hexadecimais para cifrar as chaves de IA dos projetos. Opcional se nenhuma chave por projeto for usada |
@@ -81,6 +81,8 @@ No painel da [Vertra Cloud](https://vertracloud.app/), crie uma aplicação e im
 
 O app escuta em `0.0.0.0` com `PORT` da plataforma ou 80. Deixe a porta sob controle da hospedagem. Cadastre as variáveis antes de iniciar. Se preferir validar os formatos previamente, execute `npm ci --omit=dev --ignore-scripts` e `npm run check` em uma cópia protegida com as variáveis de produção. O verificador não chama serviços externos.
 
+Em **Região**, escolha o datacenter próximo ao banco. A região inicial sugerida pode ser outra. Em **Rede e publicação**, ative a publicação web e escolha o subdomínio. A Vertra define a terminação regional ao criar o projeto. Compare o endereço exibido na visão geral com `APP_URL` e `MCP_ORIGIN`. Se houver diferença, corrija as origens e reinicie antes do primeiro acesso ou do cadastro do webhook. Confira nos logs a mensagem `Contraprova na porta 80 · postgres`.
+
 ## 4. Conferir o primeiro acesso
 
 - Acesse `/healthz` no domínio escolhido. HTTP 200 e `ok: true` confirmam resposta do serviço e do banco. O campo `mcp` indica a disponibilidade do token global.
@@ -92,8 +94,8 @@ O app escuta em `0.0.0.0` com `PORT` da plataforma ou 80. Deixe a porta sob cont
 
 1. Suba o app com `OPEN_SIGNUP=0` e `STRIPE_CHECKOUT_PAUSED=1`. Na primeira publicação, deixe as duas credenciais da Stripe ausentes. Confirme que a URL foi atribuída ao seu app pela Vertra, que o TLS é válido e que `/healthz`, `/` e `/console.mjs` correspondem ao serviço publicado, sem redirecionamento. Confirme o schema 4 no banco.
 2. Cadastre os três IDs de preço mensais em BRL e o ID do Portal exclusivo em `STRIPE_PRICE_DEVELOPER`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_TEAM` e `STRIPE_PORTAL_CONFIGURATION`. A ausência do último seleciona o Portal padrão da conta.
-3. No ambiente de produção da Stripe, procure o destino exato `APP_URL` seguido de `/api/hooks/stripe`. Evite duplicatas. Para o Contraprova, configure os dez [eventos da conta](../platform/stripe-catalog.mjs) com os objetos completos. Preserve o corpo original e o cabeçalho `Stripe-Signature`. Nunca use uma URL de exemplo ou de prévia.
-4. Guarde o segredo do destino em `STRIPE_WEBHOOK_SECRET` e a chave restrita do servidor em `STRIPE_SECRET_KEY` nas variáveis privadas da Vertra. Aplique as duas juntas e reinicie. A chave precisa ler preços, produtos, assinaturas, sessões de Checkout e configurações do Portal e permitir a criação de clientes e sessões de Checkout e Portal. O verificador também lê os destinos de webhook. Não conceda permissão de escrita nos destinos ao servidor.
+3. Prepare primeiro a [chave restrita da Stripe](https://docs.stripe.com/keys) e conclua a verificação de identidade. Para receber eventos, consultar assinaturas e rodar o verificador com as compras suspensas, selecione somente leitura de assinaturas, preços, produtos, Portal do cliente e destinos de webhook. A chave de conferência não abre sessões de Checkout ou Portal. Avalie separadamente as permissões de criação de clientes e sessões de Checkout e Portal para a operação comercial.
+4. No ambiente de produção da Stripe, procure o destino exato `APP_URL` seguido de `/api/hooks/stripe`. Evite duplicatas. Para o Contraprova, configure os dez [eventos da conta](../platform/stripe-catalog.mjs) com os objetos completos. Preserve o corpo original e o cabeçalho `Stripe-Signature`. Nunca use uma URL de exemplo ou de prévia. Salve `STRIPE_WEBHOOK_SECRET` e `STRIPE_SECRET_KEY` juntas nas variáveis privadas da Vertra e reinicie. Com apenas uma delas o processo falha na inicialização. Sem as duas o receptor responde 409. Confira as entregas do período de configuração.
 5. Execute `npm run check` e `npm run stripe:check -- --live` com as variáveis da implantação. Verifique o retorno a `/#planos`. Confira o recebimento de um evento assinado no destino correto, sem efetuar cobrança. Reenvie apenas um evento autorizado do próprio Contraprova. Se não houver um evento adequado, mantenha essa evidência pendente. A listagem do destino e o ensaio local não comprovam a entrega.
 6. Mantenha as compras suspensas até a decisão da [#26](https://github.com/Personed/Contraprova/issues/26). Veja o [procedimento de pausa e retomada](unificacao/STRIPE.md#operação-comercial).
 
