@@ -27,7 +27,23 @@ Não coloque segredos em `vertracloud.config`, commits, imagens ou no pacote. As
 1. Crie ou escolha um PostgreSQL. No banco gerenciado da Vertra Cloud, abra a aba de conexão e baixe os certificados. Use uma base exclusiva e um usuário com permissão de criação e acesso às tabelas e índices.
 2. Copie a URI. Codifique caracteres especiais do usuário e da senha na URL. Use o nome DNS do banco mostrado na plataforma para validar o certificado. Uma URI típica é `postgresql://usuario:senha@host:porta/base`.
 3. Cole o conteúdo dos três arquivos nas variáveis indicadas acima, incluindo cabeçalhos e rodapés. Você pode escrever as quebras como `\n` literal. A aplicação passa os certificados ao driver e valida a identidade do servidor. Os parâmetros `ssl*` da URI são removidos para preservar essa verificação.
-4. Com outro provedor PostgreSQL, use a CA correspondente ou a cadeia pública padrão. Se ele não exigir certificado de cliente, omita as duas variáveis de cliente. `PG_LOCAL=1` só desativa TLS para endereços de loopback. Não use `ALLOW_SQLITE=1` na Vertra Cloud. O disco da aplicação não é o armazenamento de produção.
+4. Com outro provedor PostgreSQL, use a CA correspondente ou a cadeia pública padrão. Se ele não exigir certificado de cliente, omita as duas variáveis de cliente. `PG_LOCAL=1` só desativa TLS para endereços de loopback. Em produção, o servidor exige `DATABASE_URL` mesmo com `ALLOW_SQLITE=1`. SQLite fica restrito ao laboratório local.
+
+### Conferir o pgvector antes de atualizar
+
+O Brain usa o mesmo PostgreSQL do Contraprova. Confirme com o provedor que a versão contratada oferece [pgvector](https://github.com/pgvector/pgvector) e que o administrador pode habilitá-lo **nesta base**. O ensaio usa PostgreSQL 17. A disponibilidade da extensão na Vertra Cloud precisa ser verificada em cada instalação.
+
+```sql
+SELECT name, default_version, installed_version FROM pg_available_extensions WHERE name = 'vector';
+-- Se estiver disponível e ainda não instalada, executar com o administrador da base.
+CREATE EXTENSION IF NOT EXISTS vector;
+-- Conferir com o usuário da aplicação e o mesmo search_path de produção.
+SELECT extversion, vector_dims('[1,2]'::vector) FROM pg_extension WHERE extname = 'vector';
+```
+
+A última consulta deve retornar a versão e a dimensão 2. Se a extensão estiver ausente ou inacessível, solicite o provisionamento e o acesso ao schema da extensão ou escolha um PostgreSQL compatível. A inicialização interrompe a entrega. A aplicação não instala extensões com a conta do serviço. A busca textual funciona sem credenciais de IA.
+
+Faça backup e teste a restauração em uma base descartável com a extensão habilitada. Suspenda escritores antigos, inicie uma instância e confira `SELECT version FROM cp_version WHERE id=1`. A migração para a versão **3** cria as tabelas `brain_*` na mesma transação da atualização da versão. Em caso de falha, corrija o pré-requisito e tente novamente. Em uma base da versão 1, cumpra também o [roteiro de atualização do M0](unificacao/P0.md#atualização-de-uma-instalação). Só retome as réplicas após verificar os dados e a saúde do serviço. Para voltar, interrompa as escritas e preserve uma cópia das alterações novas antes de usar o backup compatível em outro destino.
 
 ## 3. Criar o app
 

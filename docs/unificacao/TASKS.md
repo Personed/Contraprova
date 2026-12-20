@@ -2,7 +2,7 @@
 
 [SDD](SDD.md) · [Cenários P0](P0.md) · [Validação](VALIDACAO.md) · [Milestones](https://github.com/Personed/Contraprova/milestones) · [Decisão de lançamento](https://github.com/Personed/Contraprova/issues/26)
 
-**Começar pela [#1](https://github.com/Personed/Contraprova/issues/1).** A [#2](https://github.com/Personed/Contraprova/issues/2) usa o modelo de caso da primeira. A [#3](https://github.com/Personed/Contraprova/issues/3) é independente. Em um time solo, executar uma por vez e manter qualquer nova funcionalidade bloqueada até encerrar o M0. Se um P0 reabrir, interromper a entrega da versão.
+**M0 encerrado.** A [PR #27](https://github.com/Personed/Contraprova/pull/27) concluiu #1, #2 e #3 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50561117060). Seguir com o [M2](M2.md) na ordem #9, #7 e #8. Se um P0 reabrir, interromper a entrega da versão.
 
 O escopo comercial tem **12 issues e 55 itens de checklist**, incluindo os quatro itens da decisão final. O andamento é registrado nas próprias issues. O [marco comercial](https://github.com/Personed/Contraprova/milestone/7) reúne a validação do Stripe e o aceite da versão. Os três marcos técnicos mantêm as respectivas implementações. A porcentagem do marco comercial, isoladamente, não representa o avanço dos três.
 

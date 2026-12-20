@@ -1,3 +1,5 @@
+import { migrateBrain } from './brain/migrate.mjs'
+import { brainFor } from './brain/index.mjs'
 import { migrateChecks } from './checks.mjs'
 import { migrateCases } from './evidence.mjs'
 import { mkdirSync } from 'node:fs'
@@ -100,7 +102,10 @@ export function pgOptions(env) {
   }
 }
 export async function openStore(env = {}, emulator = null) {
+  if (env.NODE_ENV === 'production' && (!env.DATABASE_URL || emulator))
+    throw Error('Configure DATABASE_URL para produção.')
   const pg = Boolean(env.DATABASE_URL || emulator)
+  const brain = pg && !emulator
   let getClient, close
   if (pg) {
     const pool = emulator || new Pool(pgOptions(env))
@@ -108,8 +113,6 @@ export async function openStore(env = {}, emulator = null) {
     getClient = () => (emulator ? pool : pool.connect())
     close = () => (emulator ? pool.close() : pool.end())
   } else {
-    if (env.NODE_ENV === 'production' && env.ALLOW_SQLITE !== '1')
-      throw Error('Configure DATABASE_URL para produção.')
     const { DatabaseSync } = await import('node:sqlite')
     const path = env.DB_FILE || '.data/contraprova.sqlite'
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
@@ -133,15 +136,21 @@ export async function openStore(env = {}, emulator = null) {
   try {
     const c = await getClient()
     try {
-      for (const q of schema) await c.query(q)
       await c.query(pg ? 'BEGIN' : 'BEGIN IMMEDIATE')
+      // Na primeira abertura a linha de versão ainda não existe para serializar o DDL.
+      if (brain)
+        await c.query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('cp_version'))")
+      for (const q of schema) await c.query(q)
       const { rows } = await c.query('SELECT version FROM cp_version WHERE id=1' + (pg ? ' FOR UPDATE' : ''))
-      if (rows[0].version === 1) {
+      const version = rows[0].version
+      if (version < 1 || version > (brain ? 3 : 2)) throw Error('Versão de banco incompatível.')
+      if (version === 1) {
         const db = repo((q, a) => c.query(q, a))
         await migrateCases(db)
         await migrateChecks(db)
         await c.query('UPDATE cp_version SET version=2 WHERE id=1')
       }
+      if (brain) await migrateBrain(c, version)
       await c.query('COMMIT')
     } catch (err) {
       await c.query('ROLLBACK').catch(() => {})
@@ -158,13 +167,22 @@ export async function openStore(env = {}, emulator = null) {
   function tx(fn) {
     const job = tail.then(async () => {
       const client = await getClient()
+      let active = true
       try {
         await client.query(pg ? 'BEGIN' : 'BEGIN IMMEDIATE')
         if (pg) await client.query('SELECT version FROM cp_version WHERE id=1 FOR UPDATE')
-        const val = await fn(repo((q, a) => client.query(q, a)))
+        const query = (q, a) => {
+          if (!active) throw Error('Transação encerrada.')
+          return client.query(q, a)
+        }
+        const db = repo(query)
+        if (brain) db.brain = (identity) => brainFor(db, query, identity)
+        const val = await fn(db)
+        active = false
         await client.query('COMMIT')
         return val
       } catch (e) {
+        active = false
         try {
           await client.query('ROLLBACK')
         } catch {}
