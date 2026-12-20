@@ -1,5 +1,6 @@
 import { choice, line, log, object, requireThat as check } from '../common.mjs'
 import { tasks } from './tasks.mjs'
+import { linkProof } from './proofs.mjs'
 import { memory } from './memory.mjs'
 import { reservations } from './locks.mjs'
 
@@ -58,6 +59,6 @@ export async function brainFor(db, query, identity) {
     )
     return result
   }
-  const ctx = { rows, one, agent, role, command }
-  return { ...memory(ctx), ...reservations(ctx), ...tasks(ctx) }
+  const ctx = { db, projectId, rows, one, agent, role, command }
+  return { ...memory(ctx), linkProof: (input) => linkProof(ctx, input), ...reservations(ctx), ...tasks(ctx) }
 }

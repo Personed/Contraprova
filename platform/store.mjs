@@ -1,4 +1,4 @@
-import { migrateBrain } from './brain/migrate.mjs'
+import { currentVersion, migrateBrain } from './brain/migrate.mjs'
 import { brainFor } from './brain/index.mjs'
 import { migrateChecks } from './checks.mjs'
 import { migrateCases } from './evidence.mjs'
@@ -143,7 +143,7 @@ export async function openStore(env = {}, emulator = null) {
       for (const q of schema) await c.query(q)
       const { rows } = await c.query('SELECT version FROM cp_version WHERE id=1' + (pg ? ' FOR UPDATE' : ''))
       const version = rows[0].version
-      if (version < 1 || version > (brain ? 3 : 2)) throw Error('Versão de banco incompatível.')
+      if (version < 1 || version > (brain ? currentVersion : 2)) throw Error('Versão de banco incompatível.')
       if (version === 1) {
         const db = repo((q, a) => c.query(q, a))
         await migrateCases(db)

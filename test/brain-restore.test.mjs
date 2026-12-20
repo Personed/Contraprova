@@ -68,6 +68,7 @@ test(
         'cp_items',
         'brain_decisions',
         'brain_operations',
+        'brain_proofs',
         'brain_tasks',
         'brain_dependencies',
         'brain_locks',
