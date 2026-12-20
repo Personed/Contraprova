@@ -1,14 +1,16 @@
 # Publicar o Contraprova na Vertra Cloud
 
-O serviço web pode ser instalado a partir da branch `main` ou do pacote ZIP. A raiz deve conter `vertracloud.config`, `server.js`, `package.json` e `package-lock.json`. O banco é um serviço separado. O servidor inicializa as tabelas na primeira conexão.
+O serviço web pode ser instalado a partir da branch `main` ou do pacote ZIP. A raiz deve conter `vertracloud.config`, `server.js`, `package.json` e `package-lock.json`. A Vertra hospeda o app Node 24. O Contraprova e o Brain usam uma única base PostgreSQL no Neon. O servidor inicializa as tabelas na primeira conexão.
+
+A [Vertra exclui pgvector das extensões disponíveis](https://docs.vertracloud.app/databases). O [Neon oferece pgvector](https://neon.com/docs/extensions/pgvector). Para evitar custos novos, use apenas a capacidade já contratada na Vertra e uma organização com [plano Free no Neon](https://neon.com/pricing). Interrompa o provisionamento se faltar capacidade, se houver pedido de upgrade ou se o plano estiver sujeito a cobrança por uso. Não redimensione apps existentes para liberar espaço.
 
 ## 1. Preparar os segredos
 
-Em uma cópia local de confiança com Node.js 24, rode `npm run setup`. Ele cria um arquivo `.env` com chaves aleatórias e se recusa a sobrescrevê-lo. Use valores exclusivos para produção. Transfira apenas as três chaves geradas para as variáveis privadas da plataforma. Mantenha uma cópia segura fora do servidor. A URL e a porta locais ficam no computador de desenvolvimento.
+Em uma cópia local de confiança com Node.js 24, rode `npm run setup`. Ele cria um arquivo `.env` com chaves aleatórias e se recusa a sobrescrevê-lo. Use valores exclusivos para produção. Transfira o código de configuração e a chave de criptografia para as variáveis privadas da plataforma. Transfira o token global apenas se for usá-lo. Mantenha uma cópia segura fora do servidor. A URL e a porta locais ficam no computador de desenvolvimento.
 
 | Variável do app web | Valor |
 | --- | --- |
-| `NODE_ENV` | `production` |
+| `NODE_ENV` | A Vertra reserva e injeta a variável. Omita a linha na importação do painel. Fora da Vertra, use `production` para validar o ambiente de produção |
 | `APP_URL` | URL HTTPS pública exata, por exemplo `https://meu-contraprova.vertraweb.app`, sem barra final |
 | `SETUP_CODE` | Código privado aleatório para o cadastro inicial. O processo exige essa variável em toda inicialização |
 | `ENCRYPTION_KEY` | 64 caracteres hexadecimais para cifrar as chaves de IA dos projetos. Opcional se nenhuma chave por projeto for usada |
@@ -16,37 +18,54 @@ Em uma cópia local de confiança com Node.js 24, rode `npm run setup`. Ele cria
 | `MCP_ORIGIN` | Origem exata aceita quando o cliente MCP envia o cabeçalho `Origin` |
 | `OWNER_PLAN` | `team` por padrão. Aplicado na criação da primeira conta |
 | `OPEN_SIGNUP` | `0` para entrada por convite. `1` libera cadastro de outros espaços |
-| `DATABASE_URL` | URI completa do PostgreSQL. Use o host e a porta informados pelo provedor |
-| `PG_CA` | Conteúdo PEM da CA, arquivo `.ca.pem` |
-| `PG_CLIENT_CERT` | Conteúdo PEM do certificado de cliente, arquivo `.crt` |
-| `PG_CLIENT_KEY` | Conteúdo PEM da chave de cliente, arquivo `.key` |
+| `DATABASE_URL` | URI direta do Neon com o nome DNS completo, usuário e senha da aplicação |
+| `STRIPE_CHECKOUT_PAUSED` | `1` durante toda a preparação, inclusive após ativar o webhook |
 
 Não coloque segredos em `vertracloud.config`, commits, imagens ou no pacote. As variáveis de integrações estão em [Integrações](INTEGRACOES.md). Configure cada grupo somente quando for habilitá-lo.
 
 ## 2. Banco de produção
 
-1. Crie ou escolha um PostgreSQL. No banco gerenciado da Vertra Cloud, abra a aba de conexão e baixe os certificados. Use uma base exclusiva e um usuário com permissão de criação e acesso às tabelas e índices.
-2. Copie a URI. Codifique caracteres especiais do usuário e da senha na URL. Use o nome DNS do banco mostrado na plataforma para validar o certificado. Uma URI típica é `postgresql://usuario:senha@host:porta/base`.
-3. Cole o conteúdo dos três arquivos nas variáveis indicadas acima, incluindo cabeçalhos e rodapés. Você pode escrever as quebras como `\n` literal. A aplicação passa os certificados ao driver e valida a identidade do servidor. Os parâmetros `ssl*` da URI são removidos para preservar essa verificação.
-4. Com outro provedor PostgreSQL, use a CA correspondente ou a cadeia pública padrão. Se ele não exigir certificado de cliente, omita as duas variáveis de cliente. `PG_LOCAL=1` só desativa TLS para endereços de loopback. Em produção, o servidor exige `DATABASE_URL` mesmo com `ALLOW_SQLITE=1`. SQLite fica restrito ao laboratório local.
-
-### Conferir o pgvector antes de atualizar
-
-O Brain usa o mesmo PostgreSQL do Contraprova. Confirme com o provedor que a versão contratada oferece [pgvector](https://github.com/pgvector/pgvector) e que o administrador pode habilitá-lo **nesta base**. O ensaio usa PostgreSQL 17. A disponibilidade da extensão na Vertra Cloud precisa ser verificada em cada instalação.
+1. Crie um projeto exclusivo do Contraprova com PostgreSQL 17 em uma região próxima ao app. Prefira São Paulo quando disponível. Confira a organização, o plano e a base de destino antes de alterar o banco.
+2. Conecte o `psql` à branch e à base de produção usando TLS. Como proprietário, habilite a extensão uma vez. A aplicação não usa a conta administrativa para instalar extensões.
 
 ```sql
-SELECT name, default_version, installed_version FROM pg_available_extensions WHERE name = 'vector';
--- Se estiver disponível e ainda não instalada, executar com o administrador da base.
 CREATE EXTENSION IF NOT EXISTS vector;
--- Conferir com o usuário da aplicação e o mesmo search_path de produção.
-SELECT extversion, vector_dims('[1,2]'::vector) FROM pg_extension WHERE extname = 'vector';
 ```
 
-A última consulta deve retornar a versão e a dimensão 2. Se a extensão estiver ausente ou inacessível, solicite o provisionamento e o acesso ao schema da extensão ou escolha um PostgreSQL compatível. A inicialização interrompe a entrega. A aplicação não instala extensões com a conta do serviço. A busca textual funciona sem credenciais de IA.
+3. Em um projeto novo e exclusivo, crie o [papel de aplicação pelo SQL](https://neon.com/docs/manage/roles), sem associação a `neon_superuser`. Execute o bloco a seguir uma vez no `psql`. O comando `\password` pede a senha sem gravá-la no histórico de comandos. Guarde a senha no cofre. Em uma implantação existente, preserve o papel que é dono das tabelas e as credenciais em uso.
+
+```sql
+CREATE ROLE contraprova_app LOGIN;
+GRANT USAGE, CREATE ON SCHEMA public TO contraprova_app;
+\password contraprova_app
+```
+
+4. Na [tela de conexão do Neon](https://neon.com/docs/connect/choose-connection), selecione a mesma branch e base. Use a conexão direta, sem o pooler do provedor. Na URI, substitua o usuário e a senha pelos do papel da aplicação, com os caracteres especiais codificados para URL. O servidor mantém seu próprio pool de até cinco conexões. Cadastre a URI apenas em `DATABASE_URL`. Omita `PG_LOCAL`, `PG_CA`, `PG_CLIENT_CERT` e `PG_CLIENT_KEY`. A aplicação usa a cadeia pública de confiança e valida o certificado TLS e o host.
+5. Execute com a identidade da aplicação e o mesmo `search_path`. Confira a versão da extensão, dimensão 2, distância 1 e os dois indicadores verdadeiros. A busca por texto deve reconhecer acentos em maiúsculas.
+
+```sql
+SELECT extversion, vector_dims('[1,2]'::vector) AS dimensao,
+       '[1]'::vector <-> '[0]'::vector AS distancia,
+       to_tsvector('simple', 'INTEGRAÇÃO') @@ plainto_tsquery('simple', 'integração') AS busca,
+       has_schema_privilege(current_user, current_schema(), 'USAGE')
+         AND has_schema_privilege(current_user, current_schema(), 'CREATE') AS acesso
+FROM pg_extension WHERE extname = 'vector';
+```
 
 Faça backup e teste a restauração em uma base descartável com a extensão habilitada. Suspenda escritores antigos, inicie uma instância e confira `SELECT version FROM cp_version WHERE id=1`. A versão esperada é **4**. A etapa 3 cria o Brain e a etapa 4 acrescenta os vínculos de prova. As duas rodam conforme necessário na transação de atualização. As chaves clássicas conservam o escopo original. Em caso de falha, corrija o pré-requisito e tente novamente. Em uma base da versão 1, cumpra também o [roteiro de atualização do M0](unificacao/P0.md#atualização-de-uma-instalação). Só retome as réplicas após verificar os dados e a saúde do serviço. Para voltar, interrompa as escritas e preserve uma cópia das alterações novas antes de usar o backup compatível em outro destino.
 
 ## 3. Criar o app
+
+Para publicar uma revisão específica por ZIP, rode o comando abaixo na raiz do repositório com o commit revisado em `HEAD`. O pacote inclui os arquivos rastreados necessários ao serviço web e às verificações. O executor Docker permanece no host isolado.
+
+```sh
+git rev-parse HEAD
+git archive --format=zip -9 -o ../contraprova.zip HEAD -- \
+  vertracloud.config package.json package-lock.json server.js client/ web/ \
+  lib/agent.mjs lib/audit.mjs lib/audit-context.mjs lib/matrix.mjs platform/ \
+  scripts/preflight.mjs scripts/check-stripe.mjs scripts/setup.mjs
+```
+
 
 No painel da [Vertra Cloud](https://vertracloud.app/), crie uma aplicação e importe o repositório privado `Personed/Contraprova` na `main` com acesso restrito a ele, ou envie o ZIP. Confira os valores sugeridos.
 
@@ -62,16 +81,27 @@ No painel da [Vertra Cloud](https://vertracloud.app/), crie uma aplicação e im
 
 O app escuta em `0.0.0.0` com `PORT` da plataforma ou 80. Deixe a porta sob controle da hospedagem. Cadastre as variáveis antes de iniciar. Se preferir validar os formatos previamente, execute `npm ci --omit=dev --ignore-scripts` e `npm run check` em uma cópia protegida com as variáveis de produção. O verificador não chama serviços externos.
 
+Em **Região**, escolha o datacenter próximo ao banco. A região inicial sugerida pode ser outra. Em **Rede e publicação**, ative a publicação web e escolha o subdomínio. A Vertra define a terminação regional ao criar o projeto. Compare o endereço exibido na visão geral com `APP_URL` e `MCP_ORIGIN`. Se houver diferença, corrija as origens e reinicie antes do primeiro acesso ou do cadastro do webhook. Confira nos logs a mensagem `Contraprova na porta 80 · postgres`.
+
 ## 4. Conferir o primeiro acesso
 
 - Acesse `/healthz` no domínio escolhido. HTTP 200 e `ok: true` confirmam resposta do serviço e do banco. O campo `mcp` indica a disponibilidade do token global.
 - Acesse `/` em HTTPS, informe um nome, uma senha de ao menos 12 caracteres e o código privado. Depois da primeira conta o código deixa de autorizar cadastros. Crie o primeiro projeto.
-- Abra `/lab` para testar o exemplo. Faça uma [medição real](EXECUTOR.md), confira o histórico e reinicie o app para verificar a persistência.
-- Se o navegador perder a sessão ou acusar origem inválida, confira `APP_URL`. Em caso de erro de conexão, verifique a porta própria do banco, os PEM, a senha e o nome DNS. Não desligue a validação TLS.
+- Abra `/lab` para testar o exemplo. Confira o histórico após reiniciar o app. A [medição real](EXECUTOR.md) usa um executor Docker separado.
+- Se o navegador perder a sessão ou acusar origem inválida, confira `APP_URL`. Em caso de erro de conexão, verifique se a URI usa o host direto do banco, a porta, o papel e a senha corretos. Não desligue a validação TLS.
+
+## 5. Vincular a Stripe com as compras suspensas
+
+1. Suba o app com `OPEN_SIGNUP=0` e `STRIPE_CHECKOUT_PAUSED=1`. Na primeira publicação, deixe as duas credenciais da Stripe ausentes. Confirme que a URL foi atribuída ao seu app pela Vertra, que o TLS é válido e que `/healthz`, `/` e `/console.mjs` correspondem ao serviço publicado, sem redirecionamento. Confirme o schema 4 no banco.
+2. Cadastre os três IDs de preço mensais em BRL e o ID do Portal exclusivo em `STRIPE_PRICE_DEVELOPER`, `STRIPE_PRICE_PRO`, `STRIPE_PRICE_TEAM` e `STRIPE_PORTAL_CONFIGURATION`. A ausência do último seleciona o Portal padrão da conta.
+3. Prepare primeiro a [chave restrita da Stripe](https://docs.stripe.com/keys) e conclua a verificação de identidade. Para receber eventos, consultar assinaturas e rodar o verificador com as compras suspensas, selecione somente leitura de assinaturas, preços, produtos, Portal do cliente e destinos de webhook. A chave de conferência não abre sessões de Checkout ou Portal. Avalie separadamente as permissões de criação de clientes e sessões de Checkout e Portal para a operação comercial.
+4. No ambiente de produção da Stripe, procure o destino exato `APP_URL` seguido de `/api/hooks/stripe`. Evite duplicatas. Para o Contraprova, configure os dez [eventos da conta](../platform/stripe-catalog.mjs) com os objetos completos. Preserve o corpo original e o cabeçalho `Stripe-Signature`. Nunca use uma URL de exemplo ou de prévia. Salve `STRIPE_WEBHOOK_SECRET` e `STRIPE_SECRET_KEY` juntas nas variáveis privadas da Vertra e reinicie. Com apenas uma delas o processo falha na inicialização. Sem as duas o receptor responde 409. Confira as entregas do período de configuração.
+5. Execute `npm run check` e `npm run stripe:check -- --live` com as variáveis da implantação. Verifique o retorno a `/#planos`. Confira o recebimento de um evento assinado no destino correto, sem efetuar cobrança. Reenvie apenas um evento autorizado do próprio Contraprova. Se não houver um evento adequado, mantenha essa evidência pendente. A listagem do destino e o ensaio local não comprovam a entrega.
+6. Mantenha as compras suspensas até a decisão da [#26](https://github.com/Personed/Contraprova/issues/26). Veja o [procedimento de pausa e retomada](unificacao/STRIPE.md#operação-comercial).
 
 ## Operação
 
-Faça snapshots do banco e guarde `ENCRYPTION_KEY` separadamente. Ao restaurar, use a mesma chave para recuperar as credenciais dos projetos. Trocar a chave sem migrar os dados exige cadastrar novamente as credenciais de IA. Valide a restauração em uma instância separada antes de substituir o banco ativo. Para atualizar, preserve essas variáveis, publique a nova versão e confira `/healthz` e uma execução de referência. Para voltar, use o snapshot do app e, se necessário, o banco compatível.
+Mantenha backups do PostgreSQL e guarde `ENCRYPTION_KEY` separadamente. Ao restaurar, use a mesma chave para recuperar as credenciais dos projetos. Trocar a chave sem migrar os dados exige cadastrar novamente as credenciais de IA. Valide a restauração em uma instância separada antes de substituir o banco ativo. Para atualizar, preserve essas variáveis, publique a nova versão e confira `/healthz` e uma execução de referência. Para voltar, reimplante o pacote da revisão anterior e, se necessário, restaure a cópia compatível em uma base separada.
 
 O histórico de medições fica no PostgreSQL. Revise o armazenamento periodicamente. O limite de espaço depende do plano da hospedagem. Não há expurgo automático do histórico de evidências. Os custos de hospedagem, banco, uso de modelos e eventuais tarifas da operadora de pagamentos são independentes dos planos internos do Contraprova.
 
