@@ -66,7 +66,7 @@ A #11 liga decisões e provas por transação local. A #12 lê as tabelas direta
 | [#25 · Validar a assinatura em BRL no Stripe de ponta a ponta](https://github.com/Personed/Contraprova/issues/25) | M0 fechado | 5 |
 | [#26 · Decidir o lançamento da v1.0 Comercial com quatro critérios de aceite](https://github.com/Personed/Contraprova/issues/26) | M0, M2 e M3 fechados e [#25](https://github.com/Personed/Contraprova/issues/25) validada | 4 |
 
-A #25 tem [evidência no Stripe de teste](STRIPE.md). A conferência da configuração comercial segue pendente. A #26 exige o mesmo candidato para as quatro evidências do [roteiro de validação](VALIDACAO.md). Fechar o escopo não autoriza publicação nem cobrança.
+A #25 reúne o [ensaio no Stripe de teste](STRIPE.md) e a [conferência da configuração comercial](https://github.com/Personed/Contraprova/issues/25#issuecomment-7890348345) do candidato `5a9eb6f`. A #26 exige o mesmo candidato para as quatro evidências do [roteiro de validação](VALIDACAO.md). Fechar o escopo não autoriza publicação nem cobrança.
 
 ## Fora da versão
 

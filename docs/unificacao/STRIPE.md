@@ -2,6 +2,14 @@
 
 [Issue #25](https://github.com/Personed/Contraprova/issues/25) · [Planos](../../platform/common.mjs) · [Integração](../../platform/billing.mjs) · [Validação comercial](VALIDACAO.md)
 
+## Candidato comercial de 20/12/2026
+
+O [ensaio de `5a9eb6f`](https://github.com/Personed/Contraprova/issues/25#ensaio-na-main-em-20-de-dezembro-de-2026) confirmou o Checkout e a troca de plano no Portal hospedado em modo de teste. Os eventos foram consultados na API do sandbox e assinados localmente para o envio ao receptor. A conferência do banco identificou 13 eventos distintos e 13 registros de auditoria. O ciclo terminou em Free após o cancelamento efetivo.
+
+Na [conferência comercial](https://github.com/Personed/Contraprova/issues/25#issuecomment-7890348345), a própria implantação validou os preços em BRL, o Portal, o destino e os arquivos públicos. A Stripe entregou dois eventos assinados de configuração do Portal. O receptor confirmou o ambiente e a assinatura e retornou HTTP 200 com `ignored: true`. Esse tipo de evento não altera cotas. Depois da verificação, o destino voltou aos dez eventos de cobrança e o comando de início voltou a `npm start`. O teste sem assinatura recebeu 400.
+
+O navegador preservou `/#planos` e pediu o primeiro acesso. O [retorno autenticado](../../test/billing.test.mjs) foi verificado em ambiente isolado, com sessão de titular secundário, PostgreSQL descartável e Stripe simulada. A chave de leitura usada para conferir a configuração não cria sessões de Checkout ou Portal. Mantenha as compras pausadas até autorizar a operação comercial e conferir as permissões necessárias.
+
 ## Conferência complementar de 19/12/2026
 
 Na [PR #30](https://github.com/Personed/Contraprova/pull/30), o teste de regressão reproduziu HTTP 200 ao recuperar uma sessão em USD para uma oferta em BRL. A [correção](https://github.com/Personed/Contraprova/commit/dfacec49eceff8896af671221a0278c32bcda40f) fixa a moeda em BRL e desativa a conversão automática em novos pedidos. O servidor confere a moeda da sessão e a da assinatura, além da moeda do preço. Uma sessão divergente recebe 409. Uma assinatura em outra moeda não concede acesso pago. Uma consulta incompleta, sem a moeda da assinatura ativa, recebe 503 para reentrega sem gravar a alteração.
@@ -19,7 +27,7 @@ Usamos um segundo sandbox temporário, um espaço secundário, Node 24.24.0 e Po
 
 A CLI encaminhou 17 eventos com HTTP 200. Uma consulta independente ao PostgreSQL confirmou 17 eventos e 17 auditorias. Os reenvios usaram a assinatura de teste do SDK. Os testes do verificador também cobriram uma origem HTTPS local com certificado de teste, catálogo real do sandbox e destino de webhook simulado.
 
-**Limites da evidência.** O navegador não alcançou o endereço local nesta rodada. A criação da assinatura, a troca e o cancelamento foram feitos pela API de teste. O percurso hospedado abaixo pertence à [revisão anterior](https://github.com/Personed/Contraprova/tree/6153a8e645895bb31361d218c572e94e3c152a52). Repetir o percurso hospedado no candidato final e validar o ambiente comercial antes do aceite. Não houve cobrança real.
+**Limites da evidência.** O navegador não alcançou o endereço local nesta rodada. A criação da assinatura, a troca e o cancelamento foram feitos pela API de teste. O percurso hospedado abaixo pertence à [revisão anterior](https://github.com/Personed/Contraprova/tree/6153a8e645895bb31361d218c572e94e3c152a52). O [ensaio de 20/12](#candidato-comercial-de-20122026) cobre o percurso hospedado no candidato final. Não houve cobrança real.
 
 ## Checkout hospedado de 19/12/2026
 
@@ -48,7 +56,7 @@ O ensaio usou Node 24.24.0 ESM, PostgreSQL 17 com pgvector, SDK Stripe 23.4.0 e 
 
 **Entregas e reinício.** A CLI encaminhou os eventos ao servidor local e obteve 20 respostas HTTP 200. Uma conexão caiu durante o reinício da API. Recuperamos o evento …0otPL pela API do sandbox e o reenviamos duas vezes com assinatura local do SDK. A primeira entrega recuperou a atualização e a outra foi ignorada. O PostgreSQL terminou com **21 eventos distintos e 21 auditorias**. Em bases descartáveis separadas, reaplicamos eventos do sandbox com o vínculo de cliente e espaço, reconsultamos o Stripe e lemos o resultado em outro processo Node. As leituras confirmaram Team ativo, Free por atraso, Team recuperado e Free após cancelamento.
 
-O retorno HTTPS usou um endereço de exemplo. A conferência do plano ocorreu pela API do Contraprova. O destino público, o redirecionamento ao domínio definitivo e a configuração comercial seguem pendentes. Nenhuma cobrança real foi efetuada.
+O retorno HTTPS usou um endereço de exemplo. A conferência do plano ocorreu pela API do Contraprova. Essa rodada não verificou o destino público, o redirecionamento ao domínio definitivo nem a configuração comercial. Nenhuma cobrança real foi efetuada.
 
 ## Reproduzir em teste
 
@@ -99,10 +107,21 @@ Se faltar o indicador de continuação, uma assinatura se repetir na leitura ou 
 
 ## Operação comercial
 
-**Conferência pendente da #25.** Em ambiente comercial autorizado, execute `npm run check` e depois `npm run stripe:check -- --live` com as variáveis da implantação. O segundo comando só faz leituras. Ele confere a origem HTTPS, o modo da chave, cada oferta configurada, os produtos e as opções do portal e a existência de um destino HTTPS habilitado com os eventos necessários. Compare o conjunto de ofertas com o catálogo que será publicado. O comando recusa o listener local nesse modo.
+**Conferência por implantação.** Em ambiente comercial autorizado, execute `npm run check` e depois `npm run stripe:check -- --live` com as variáveis da implantação. O segundo comando só faz leituras. Ele confere a origem HTTPS, o modo da chave, cada oferta configurada, os produtos e as opções do portal e a existência de um destino HTTPS habilitado com os eventos necessários. Compare o conjunto de ofertas com o catálogo que será publicado. O comando recusa o listener local nesse modo.
 
 **Como conferir a implantação.** Execute o comando no diretório da revisão implantada. A chave precisa permitir a leitura dos produtos associados aos preços. O verificador faz GET sem credenciais em `/healthz`, `/` e `/console.mjs`. Exige HTTPS com validação TLS, resposta 200 sem redirecionamento, saúde positiva e conteúdo do HTML e do módulo idêntico ao dos arquivos locais. Se a CDN reescrever esses arquivos, a comparação falha. O listener local de teste dispensa essas leituras e a listagem de destinos. O servidor e o verificador usam o mesmo agente HTTPS do Node.
 
 Confira separadamente o domínio escolhido, o SHA implantado do servidor, o retorno a `/#planos` no navegador e a correspondência entre o segredo guardado e o do destino. A listagem de destinos e os arquivos públicos não comprovam o recebimento de um evento assinado. Registre uma entrega válida, o ambiente, a revisão e o resultado sem expor segredos. Não use um pagamento real para fazer essa verificação.
+
+### Diagnóstico opcional do receptor
+
+Execute os comandos a partir de uma cópia de confiança que corresponda ao painel publicado. Use somente uma origem HTTPS da sua instalação. Nenhum dos dois diagnósticos cria clientes, sessões de cobrança ou assinaturas.
+
+- `npm run stripe:check -- --public` usa apenas `APP_URL`. Depois de verificar a saúde e os arquivos públicos, envia `{}` sem assinatura a `/api/hooks/stripe`. Um **409 de configuração** indica que a integração ainda não está pronta. Confira `STRIPE_SECRET_KEY` e `STRIPE_WEBHOOK_SECRET` juntas nas variáveis privadas da implantação e reinicie o servidor. Um **400 de assinatura inválida** indica que o servidor chegou à validação da assinatura. O teste não consulta a conta Stripe.
+- `npm run stripe:check -- --probe` usa as credenciais de teste. Para conferir uma implantação comercial autorizada, use `npm run stripe:check -- --live --probe`. Após as leituras habituais, o verificador testa a permissão de leitura de assinaturas com uma consulta limitada a uma oferta. Em seguida, envia ao destino registrado duas versões de um evento sintético `contraprova.probe`, sem cliente e sem dados de pagamento. Com a assinatura gerada pelo SDK local, o corpo alterado deve receber 400 e o original deve receber 200 com `ignored: true`. A aplicação descarta esse tipo de evento antes de consultar assinaturas ou gravar dados.
+
+**Limite da evidência.** O diagnóstico assinado compara o segredo local com o do receptor, sem confirmar o segredo guardado pela Stripe. Para o aceite, confira uma entrega legítima do Contraprova no histórico do destino e registre apenas o horário, o ambiente, o sufixo do ID e o resultado HTTP. Se não houver evento adequado, mantenha a evidência pendente. Preserve as credenciais e o cabeçalho de assinatura fora de logs e das issues.
+
+### Pausa e retomada
 
 **Suspender novas compras.** Defina `STRIPE_CHECKOUT_PAUSED=1` em todas as réplicas e reinicie. Confira se o painel oculta as opções de compra e se uma tentativa de novo Checkout retorna 409. Sessões já emitidas continuam válidas até o vencimento de 35 minutos. Se a interrupção tiver de ser imediata, expire no Stripe as sessões abertas desta instalação. Preserve preços, chaves, portal, webhooks e assinaturas. Confira uma abertura do portal e uma entrega assinada. Para retomar, valide o catálogo, restaure `STRIPE_CHECKOUT_PAUSED=0` e reinicie as réplicas.

@@ -5,6 +5,7 @@ import { promisify } from 'node:util'
 import Stripe from 'stripe'
 import { site, rule, sample } from './helpers.mjs'
 import { pgOnly, isolatedPostgres } from './postgres.mjs'
+import { openPanel } from './panel-helpers.mjs'
 import { failAudit } from './brain-helpers.mjs'
 import { billing } from '../platform/billing.mjs'
 import { plans } from '../platform/common.mjs'
@@ -247,6 +248,55 @@ test('Checkout repetido após falha, duplo clique, sessão concluída e atraso d
   )
   assert.equal((await f.state()).workspace.plan, 'team')
   assert.equal((await other.request('state')).workspace.plan, 'free')
+})
+
+test('#25 · voltar a /#planos com sessão autenticada exibe apenas a cota confirmada', pgOnly, async (t) => {
+  const pg = await isolatedPostgres(t)
+  const f = await setup(t, pg.env)
+  const verify = async (url, plan, runs) => {
+    assert.equal(url, config.APP_URL + '/#planos')
+    const { w, q } = await openPanel(t, f.root, f.user, url)
+    assert.equal(w.location.href, url)
+    assert.equal(q('#workspace').value, f.w)
+    assert.equal(q('#view h1').textContent, 'Planos')
+    assert.equal(q('.balance strong').textContent, plan)
+    assert.equal(q('.balance progress').max, runs)
+  }
+  await f.checkout(200, 'pro')
+  const { success_url, cancel_url } = f.calls[0].body
+  await verify(cancel_url, 'Free', 30)
+  f.publish(f.sub('active', 'pro'))
+  await verify(success_url, 'Free', 30)
+  await f.hook(event('ativacao'))
+  await verify(success_url, 'Pro', 2000)
+  f.env.STRIPE_CHECKOUT_PAUSED = '1'
+  await f.user.request('billing', { portal: true })
+  const { return_url } = f.portals[0]
+  f.publish(f.sub('active', 'team'))
+  await verify(return_url, 'Pro', 2000)
+  await f.hook(event('troca', 'customer.subscription.updated'))
+  await verify(return_url, 'Team', 5000)
+  await f.hook(event('troca', 'customer.subscription.updated'))
+  assert.equal(await f.api.store.tx((db) => db.count('stripeEvent', '')), 2)
+})
+
+test('#25 · o webhook valida a assinatura e o modo antes de ignorar uma alteração do Portal', async () => {
+  const store = { tx: () => assert.fail('Evento de configuração não deve acessar o banco.') }
+  const { hook } = billing({ ...config, STRIPE_CHECKOUT_PAUSED: '1' }, store, { webhooks: sdk.webhooks })
+  const update = {
+    id: 'evt_config',
+    type: 'billing_portal.configuration.updated',
+    livemode: false,
+    data: { object: { id: config.STRIPE_PORTAL_CONFIGURATION, object: 'billing_portal.configuration' } },
+  }
+  const [raw, signature] = signed(update)
+  await assert.rejects(hook(raw + ' ', signature), { status: 400, message: 'Assinatura inválida.' })
+  await assert.rejects(hook(...signed({ ...update, livemode: true })), {
+    status: 400,
+    message: 'Evento inválido.',
+  })
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.deepEqual(await hook(raw, signature), { ignored: true })
 })
 
 test('Corpo original, remetente, modo, paginação e vínculo com o cliente correto', async (t) => {
