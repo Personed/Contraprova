@@ -21,6 +21,7 @@ const config = {
 }
 const price = (plan) => ({
   id: 'price_' + plan,
+  product: { id: 'prod_' + plan, active: true, livemode: false },
   active: true,
   livemode: false,
   type: 'recurring',
@@ -68,6 +69,7 @@ async function setup(t, env = {}) {
               customer: body.customer,
               client_reference_id: body.client_reference_id,
               livemode: false,
+              currency: 'brl',
               status: 'open',
               mode: body.mode,
             })
@@ -97,6 +99,7 @@ async function setup(t, env = {}) {
   const sub = (status = 'active', plan = 'team') => ({
     id: 'sub_team',
     customer,
+    currency: 'brl',
     livemode: false,
     status,
     metadata: { workspace: w },
@@ -134,6 +137,8 @@ test('Catálogo em centavos, um preço ativo por oferta e por ambiente', async (
   const good = price('team')
   for (const patch of [
     { id: 'price_other' },
+    { product: { ...good.product, active: false } },
+    { product: 'prod_team' },
     { livemode: true },
     { active: false },
     { currency: 'usd' },
@@ -151,6 +156,51 @@ test('Catálogo em centavos, um preço ativo por oferta e por ambiente', async (
   }
   assert.equal((await f.space()).customer, undefined)
   assert.equal(f.calls.length, 0)
+})
+
+test('#25 · a moeda do preço não substitui a moeda do Checkout nem a da assinatura', async (t) => {
+  const f = await setup(t)
+  const { url } = await f.checkout()
+  const [session] = f.sessions.values()
+  session.currency = 'usd'
+  await f.checkout(409)
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.calls[0].body.currency, 'brl')
+  assert.equal(f.calls[0].body.adaptive_pricing.enabled, false)
+  session.currency = 'brl'
+  assert.deepEqual(await f.checkout(), { url })
+
+  for (const status of ['active', 'trialing']) {
+    f.publish({ ...f.sub(status), currency: 'usd' })
+    assert.ok((await f.hook(event('moeda-' + status))).ok)
+    assert.equal((await f.state()).workspace.plan, 'free')
+  }
+  f.publish(f.sub())
+  await f.hook(event('brl'))
+  assert.equal((await f.state()).workspace.plan, 'team')
+  assert.equal((await f.space()).pendingCurrency, undefined)
+  f.publish({ ...f.sub(), currency: undefined })
+  await f.hook(event('parcial'), 503)
+  assert.equal((await f.state()).workspace.plan, 'team')
+  f.publish(f.sub('active', 'pro'))
+  assert.ok((await f.hook(event('parcial'))).ok)
+  assert.equal((await f.state()).workspace.plan, 'pro')
+})
+
+test('#25 · retomar pedido anterior à atualização mantém parâmetros e chave idempotente', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const { body, key } = f.calls[0]
+  const { currency, adaptive_pricing, ...legacy } = body
+  await f.api.store.tx(async (db) => {
+    const ws = await db.get('space', '', f.w)
+    delete ws.pendingSession
+    delete ws.pendingCurrency
+    await db.put('space', '', f.w, ws)
+  })
+  await f.checkout()
+  assert.deepEqual(f.calls[1], { body: legacy, key })
+  assert.equal(f.sessions.size, 1)
 })
 
 test('Checkout repetido após falha, duplo clique, sessão concluída e atraso do webhook', async (t) => {
@@ -172,6 +222,8 @@ test('Checkout repetido após falha, duplo clique, sessão concluída e atraso d
   const { body } = f.calls[0]
   assert.equal(body.subscription_data.metadata.workspace, f.w)
   assert.equal(body.client_reference_id, f.w)
+  assert.equal(body.success_url, config.APP_URL + '/#planos')
+  assert.equal(body.cancel_url, body.success_url)
   assert.deepEqual(body.line_items, [{ price: 'price_team', quantity: 1 }])
   await f.checkout(409, 'pro')
   const other = f.browser()

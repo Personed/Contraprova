@@ -1,4 +1,5 @@
 import Stripe from 'stripe'
+import { globalAgent } from 'node:https'
 import { requireThat as check, choice, id, may, log, now, context, Problem } from './common.mjs'
 import { catalogErrors, checkOffer, enabled, events, matchPrice, mode, paused } from './stripe-catalog.mjs'
 
@@ -42,6 +43,9 @@ async function subscription(stripe, env, ws) {
 
 function planFor(env, sub) {
   if (!entitled.includes(sub?.status)) return 'free'
+  // Um mesmo preço pode ter opções em outras moedas.
+  check(typeof sub.currency === 'string' && /^[a-z]{3}$/.test(sub.currency), unavailable, 503)
+  if (sub.currency !== 'brl') return 'free'
   const items = sub.items
   check(Array.isArray(items?.data), unavailable, 503)
   if (items.has_more || items.data.length !== 1 || items.data[0].quantity !== 1) return 'free'
@@ -62,11 +66,16 @@ async function owner(db, auth, w) {
   return ws
 }
 
-export function billing(
-  env,
-  store,
-  stripe = enabled(env) ? new Stripe(env.STRIPE_SECRET_KEY, { timeout: 13000, maxNetworkRetries: 1 }) : null,
-) {
+// Use a mesma configuração de transporte do Node (inclusive NODE_USE_ENV_PROXY) na API e na conferência.
+export function stripeClient(env) {
+  return new Stripe(env.STRIPE_SECRET_KEY, {
+    httpAgent: globalAgent,
+    timeout: 13000,
+    maxNetworkRetries: 1,
+  })
+}
+
+export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : null) {
   const ready = () =>
     check(stripe && enabled(env) && !catalogErrors(env).length, 'Confira a configuração do Stripe.', 409)
   async function start(auth, w, b) {
@@ -124,6 +133,7 @@ export function billing(
       row.customer = cust
       row.pendingPlan = plan
       row.pendingPrice = price.id
+      row.pendingCurrency = price.currency
       row.pendingKey = 'checkout-' + id()
       row.pendingUntil = (Math.floor(Date.now() / 1000) + 2100) * 1000
       delete row.pendingSession
@@ -142,7 +152,11 @@ export function billing(
             cancel_url: base,
             subscription_data: { metadata: { workspace: ws.id } },
             expires_at: pending.pendingUntil / 1000,
-            // Preserve o corpo das tentativas criadas antes de persistir pendingPrice.
+            // Reenvios com a mesma chave precisam preservar o corpo da versão original.
+            ...(pending.pendingCurrency && {
+              currency: pending.pendingCurrency,
+              adaptive_pricing: { enabled: false },
+            }),
             ...(pending.pendingPrice && { integration_identifier: 'contraprova_brl_jqvmhxta' }),
           },
           { idempotencyKey: pending.pendingKey },
@@ -152,6 +166,7 @@ export function billing(
         session.customer === cust &&
         session.client_reference_id === ws.id &&
         session.mode === 'subscription' &&
+        session.currency === price.currency &&
         session.id &&
         session.status === 'open' &&
         session.url,
@@ -233,6 +248,7 @@ export function billing(
           ws.pendingUntil = 0
           delete ws.pendingSession
           delete ws.pendingPrice
+          delete ws.pendingCurrency
           delete ws.pendingKey
           delete ws.pendingPlan
         }

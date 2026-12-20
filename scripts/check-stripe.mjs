@@ -1,9 +1,48 @@
-import Stripe from 'stripe'
+import { readFileSync } from 'node:fs'
+import { stripeClient } from '../platform/billing.mjs'
 import { plans, Problem, requireThat as check } from '../platform/common.mjs'
 import { catalogErrors, checkOffer, events, mode, offers } from '../platform/stripe-catalog.mjs'
 
+// O fragmento #planos fica no navegador. Confira o HTML e o módulo que roteia a volta.
+async function checkDeployment(origin, get) {
+  for (const [path, file, types] of [
+    ['/healthz', null, ['application/json']],
+    ['/', 'index.html', ['text/html']],
+    ['/console.mjs', 'console.mjs', ['text/javascript', 'application/javascript']],
+  ]) {
+    const expected = file && readFileSync(new URL('../client/' + file, import.meta.url))
+    const max = expected?.length ?? 1024
+    const error = 'Confira o HTTPS, o estado e a versão da aplicação em ' + path + '.'
+    try {
+      const res = await get(origin + path, {
+        method: 'GET',
+        redirect: 'error',
+        credentials: 'omit',
+        signal: AbortSignal.timeout(10000),
+      })
+      const mime = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+      if (res.status !== 200 || !types.includes(mime)) {
+        await res.body?.cancel()
+        throw new Problem(409, error)
+      }
+      const chunks = []
+      let length = 0
+      for await (const chunk of res.body) {
+        length += chunk.length
+        check(length <= max, error, 409)
+        chunks.push(chunk)
+      }
+      const body = Buffer.concat(chunks)
+      check(expected ? expected.equals(body) : JSON.parse(body).ok === true, error, 409)
+    } catch {
+      // Nunca reproduzir a resposta do servidor nem detalhes privados da conexão.
+      throw new Problem(409, error)
+    }
+  }
+}
+
 // Apenas consultas. O segredo da assinatura não pode ser conferido pela API de destinos.
-export async function checkStripe(env, args = [], client) {
+export async function checkStripe(env, args = [], client, get = fetch) {
   check(
     args.every((a) => ['--live', '--local-listener'].includes(a)),
     'Opção desconhecida.',
@@ -11,6 +50,7 @@ export async function checkStripe(env, args = [], client) {
   const live = args.includes('--live')
   const local = args.includes('--local-listener')
   check(!live || !local, 'O listener local só é permitido em testes.')
+  check(env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', 'Ative a validação dos certificados TLS.')
   check(mode(env) === live, 'A chave não corresponde ao ambiente solicitado.')
   const errors = catalogErrors(env)
   check(!errors.length, errors.join(' '))
@@ -25,12 +65,12 @@ export async function checkStripe(env, args = [], client) {
     'Confira a origem HTTPS em APP_URL.',
   )
 
-  const stripe = client ?? new Stripe(env.STRIPE_SECRET_KEY, { timeout: 13000, maxNetworkRetries: 1 })
+  const stripe = client ?? stripeClient(env)
   const prices = new Map()
   const report = [live ? 'Produção · somente leitura' : 'Teste · somente leitura']
   for (const plan of offers(env)) {
     const p = await checkOffer(stripe, env, plan)
-    prices.set(p.id, p.product)
+    prices.set(p.id, p.product.id)
     report.push(plans[plan].name + ' · ' + p.unit_amount + ' centavos BRL/mês · …' + p.id.slice(-5))
   }
   const configs = stripe.billingPortal.configurations
@@ -80,12 +120,15 @@ export async function checkStripe(env, args = [], client) {
   for await (const ep of stripe.webhookEndpoints.list({ limit: 100 })) {
     if (ep.url !== destination || ep.livemode !== live || ep.status !== 'enabled') continue
     const subscribed = new Set(ep.enabled_events)
-    if (subscribed.has('*') || events.every((type) => subscribed.has(type)))
+    if (subscribed.has('*') || events.every((type) => subscribed.has(type))) {
+      await checkDeployment(env.APP_URL, get)
       return [
         ...report,
         'Destino HTTPS ativo com todos os eventos · …' + ep.id.slice(-5),
+        'HTTPS · /healthz respondeu OK e o painel corresponde aos arquivos locais.',
         'Confirme a entrega assinada no servidor.',
       ]
+    }
   }
   throw new Problem(409, 'Destino HTTPS do webhook ausente, desativado ou sem todos os eventos necessários.')
 }

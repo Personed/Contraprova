@@ -69,7 +69,13 @@ export function matchPrice(env, price) {
 export async function checkOffer(stripe, env, plan) {
   const id = priceOf(env, plan)
   check(id, 'Plano indisponível.', 409)
-  const info = await stripe.prices.retrieve(id)
+  const info = await stripe.prices.retrieve(id, { expand: ['product'] })
   check(matchPrice(env, info) === plan, 'Preço do Stripe divergente da oferta exibida.', 409)
+  const product = info.product
+  check(
+    product?.id && !product.deleted && product.active === true && product.livemode === info.livemode,
+    'Produto do Stripe ausente, inativo ou de outro ambiente.',
+    409,
+  )
   return info
 }

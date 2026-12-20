@@ -134,6 +134,7 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
   const sessions = []
   const price = {
     id: 'price_pro',
+    product: { id: 'prod_pro', active: true, livemode: false },
     type: 'recurring',
     billing_scheme: 'per_unit',
     livemode: false,
@@ -155,6 +156,7 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
           checkout = {
             id: 'cs_test_1',
             mode: 'subscription',
+            currency: 'brl',
             livemode: false,
             status: 'open',
             customer: b.customer,
@@ -201,6 +203,7 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
     {
       id: 'sub1',
       customer: 'cus_1',
+      currency: 'brl',
       livemode: false,
       status: 'active',
       metadata: { workspace: usr.workspace },
