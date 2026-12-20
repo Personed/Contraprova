@@ -176,7 +176,10 @@ export async function openStore(env = {}, emulator = null) {
           return client.query(q, a)
         }
         const db = repo(query)
-        if (brain) db.brain = (identity) => brainFor(db, query, identity)
+        if (brain) {
+          db.clock = async () => (await query('SELECT clock_timestamp() AS instant')).rows[0].instant
+          db.brain = (identity) => brainFor(db, query, identity)
+        }
         const val = await fn(db)
         active = false
         await client.query('COMMIT')

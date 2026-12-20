@@ -1,3 +1,4 @@
+import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
 import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf } from './evidence.mjs'
 import {
@@ -67,6 +68,7 @@ export async function state(db, ctx, pid, env) {
   return {
     ...out,
     current: cleanProject(p),
+    mcpTokens: role === 'owner' && db.brain ? await projectTokens(db, p) : undefined,
     proof: role === 'owner' && !p.github ? p.proof : undefined,
     rules: await db.list('rule', p.id, 500),
     runs: runs.map(({ report, ...rest }) => rest),

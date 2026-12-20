@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { validateConfig } from './platform/config.mjs'
 import { createApi } from './platform/api.mjs'
 import { Problem } from './platform/common.mjs'
+import { projectRequest } from './platform/mcp.mjs'
 import { dispatch, versions } from './lib/agent.mjs'
 const load = (path) => readFileSync(new URL(path, import.meta.url))
 const examples = JSON.parse(load('./web/demo.json'))
@@ -60,23 +61,20 @@ export function makeServer({ api, token = process.env.MCP_TOKEN, origin = proces
         }
       }
     }
-    const projectKey = req.headers.authorization?.match(/^Bearer (cpr_[A-Za-z0-9_-]{43})$/)?.[1]
-    if (path !== '/mcp' || (!active && !(projectKey && api))) return send(404, { error: 'Indisponível' })
+    if (path !== '/mcp' || (!active && !api)) return send(404, { error: 'Indisponível' })
     if (req.headers.origin !== undefined && (!origin || req.headers.origin !== origin)) return send(403)
-    const auth = Buffer.from(req.headers.authorization || ''),
-      want = Buffer.from('Bearer ' + token)
-    let view
-    if (api && projectKey) {
-      try {
-        view = await api.reader(projectKey)
-      } catch {
-        return send(503)
-      }
-    }
-    if (!view && (!active || auth.length !== want.length || !timingSafeEqual(auth, want))) {
+    if (req.url !== '/mcp' || ['x-workspace', 'x-project', 'x-agent'].some((k) => k in req.headers))
+      return send(400)
+    const auth = Buffer.from(req.headers.authorization || '')
+    const want = Buffer.from('Bearer ' + token)
+    const globalKey = active && auth.length === want.length && timingSafeEqual(auth, want)
+    const projectKey =
+      api && !globalKey && req.headers.authorization?.match(/^Bearer (cp[rm]_[A-Za-z0-9_-]{43})$/)?.[1]
+    function unauthorized() {
       res.setHeader('WWW-Authenticate', 'Bearer')
       return send(401)
     }
+    if (!globalKey && !projectKey) return unauthorized()
     if (req.method !== 'POST') {
       res.setHeader('Allow', 'POST')
       return send(405)
@@ -84,14 +82,15 @@ export function makeServer({ api, token = process.env.MCP_TOKEN, origin = proces
     if (req.headers['mcp-protocol-version'] && !versions.includes(req.headers['mcp-protocol-version']))
       return send(400)
     if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '')) return send(415)
-    if (Number(req.headers['content-length']) > 16384) return send(413)
+    const limit = projectKey && projectKey.startsWith('cpm_') ? 256000 : 16384
+    if (Number(req.headers['content-length']) > limit) return send(413)
     let msg
     try {
       const chunks = []
       let bytes = 0
       for await (const chunk of req) {
         bytes += chunk.length
-        if (bytes > 16384) return send(413)
+        if (bytes > limit) return send(413)
         chunks.push(chunk)
       }
       msg = JSON.parse(Buffer.concat(chunks).toString('utf8'))
@@ -99,11 +98,21 @@ export function makeServer({ api, token = process.env.MCP_TOKEN, origin = proces
       return send(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'JSON inválido' } })
     }
     if (msg?.jsonrpc !== '2.0' || Array.isArray(msg)) return send(400)
-    if (typeof msg.method !== 'string')
-      return send(Object.hasOwn(msg, 'result') || Object.hasOwn(msg, 'error') ? 202 : 400)
-    if (!Object.hasOwn(msg, 'id')) return send(202)
-    if (!['string', 'number'].includes(typeof msg.id)) return send(400)
-    return send(200, dispatch(msg, examples, view))
+    const request = typeof msg.method === 'string'
+    if (!request && !Object.hasOwn(msg, 'result') && !Object.hasOwn(msg, 'error')) return send(400)
+    const expectsReply = request && Object.hasOwn(msg, 'id')
+    if (expectsReply && !['string', 'number'].includes(typeof msg.id)) return send(400)
+    if (projectKey) {
+      try {
+        const reply = await projectRequest(api.store, projectKey, expectsReply ? msg : null, examples)
+        if (!reply) return unauthorized()
+        return expectsReply ? send(200, reply) : send(202)
+      } catch {
+        res.setHeader('Retry-After', '2')
+        return send(503, { error: 'MCP temporariamente indisponível.' })
+      }
+    }
+    return expectsReply ? send(200, dispatch(msg, examples)) : send(202)
   })
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

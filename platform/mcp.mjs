@@ -1,0 +1,96 @@
+import { dispatch } from '../lib/agent.mjs'
+import { id, Problem, requireThat as check } from './common.mjs'
+import { authorizeAgent } from './mcp-tokens.mjs'
+import { readerView } from './reader.mjs'
+
+const tools = []
+
+function rpc(id, result) {
+  return { jsonrpc: '2.0', id, result }
+}
+function invalid(id) {
+  return { jsonrpc: '2.0', id, error: { code: -32602, message: 'Ferramenta ou parâmetros não permitidos.' } }
+}
+function output(id, data, isError = false) {
+  return rpc(id, {
+    content: [{ type: 'text', text: JSON.stringify(data) }],
+    structuredContent: data,
+    isError,
+  })
+}
+function allowedFields(obj, fields) {
+  return (
+    !!obj &&
+    typeof obj === 'object' &&
+    !Array.isArray(obj) &&
+    Object.keys(obj).every((k) => fields.includes(k))
+  )
+}
+
+async function accessEvent(db, identity, operation, outcome) {
+  const event = { id: id(), agent: identity.agent, operation, outcome, at: (await db.clock()).toISOString() }
+  await db.put('mcpAudit', identity.workspaceId + '/' + identity.projectId, event.id, event)
+}
+
+// Toda a autorização e o comando passam pelo mesmo cliente. A resposta só sai após COMMIT.
+export async function projectRequest(store, key, msg, examples) {
+  let identity,
+    operation = 'unknown'
+  try {
+    return await store.tx(async (db) => {
+      if (key.startsWith('cpr_')) {
+        const view = await readerView(db, key)
+        if (!view) return null
+        return msg ? dispatch(msg, examples, view) : true
+      }
+      identity = await authorizeAgent(db, key)
+      if (!identity) return null
+      if (!msg) return true
+      const { id, method, params = {} } = msg
+      const permitted = tools.filter((tool) => !tool.write || identity.role === 'coordinator')
+      const tool = method === 'tools/call' && permitted.find((t) => t.definition.name === params?.name)
+      const base = ['initialize', 'ping', 'prompts/list', 'prompts/get', 'tools/list']
+      operation = tool ? tool.definition.name : base.includes(method) ? method : 'unknown'
+      const valid =
+        allowedFields(msg, ['jsonrpc', 'method', 'id', 'params']) &&
+        (method === 'initialize'
+          ? allowedFields(params, ['protocolVersion', 'capabilities', 'clientInfo', '_meta'])
+          : method === 'tools/call'
+            ? allowedFields(params, ['name', 'arguments', '_meta'])
+            : method === 'prompts/get'
+              ? allowedFields(params, ['name', 'arguments', '_meta'])
+              : allowedFields(params, ['_meta', 'cursor']))
+      if (!valid || (method === 'tools/call' && !tool)) {
+        await accessEvent(db, identity, operation, 'denied')
+        return invalid(id)
+      }
+      if (!tool) {
+        const response =
+          method === 'tools/list'
+            ? rpc(id, { tools: permitted.map((t) => t.definition) })
+            : dispatch(msg, examples)
+        await accessEvent(db, identity, operation, response.error ? 'denied' : 'ok')
+        return response
+      }
+      const args = params.arguments === undefined ? {} : params.arguments
+      const schema = tool.definition.inputSchema
+      check(
+        allowedFields(args, Object.keys(schema.properties)) &&
+          schema.required.every((field) => Object.hasOwn(args, field)),
+        'Parâmetros inválidos.',
+      )
+      const brain = await db.brain(identity)
+      const result = await tool.execute(brain, args)
+      // As mutações têm confirmação e auditoria idempotentes no domínio do Brain.
+      if (!tool.write) await accessEvent(db, identity, operation, 'ok')
+      return output(id, result)
+    })
+  } catch (error) {
+    if (identity && error instanceof Problem) {
+      // A transação já foi desfeita. O log não contém argumentos, cabeçalhos nem texto do erro.
+      console.warn('MCP', identity.workspaceId, identity.projectId, identity.agent, operation, error.status)
+      return output(msg.id, { status: error.status, message: error.message }, true)
+    }
+    throw error
+  }
+}
