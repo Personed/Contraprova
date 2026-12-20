@@ -2,7 +2,7 @@
 
 [SDD](SDD.md) · [Cenários P0](P0.md) · [Validação](VALIDACAO.md) · [Milestones](https://github.com/Personed/Contraprova/milestones) · [Decisão de lançamento](https://github.com/Personed/Contraprova/issues/26)
 
-**M0 e M2 encerrados.** A [PR #27](https://github.com/Personed/Contraprova/pull/27) concluiu #1, #2 e #3 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50561117060). A [PR #28](https://github.com/Personed/Contraprova/pull/28) concluiu #9, #7 e #8 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50562702654). O [M3](M3.md) reúne #10 a #13 para revisão. Se um P0 reabrir, interromper a entrega da versão.
+**M0, M2 e M3 encerrados.** A [PR #27](https://github.com/Personed/Contraprova/pull/27) concluiu #1, #2 e #3 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50561117060). A [PR #28](https://github.com/Personed/Contraprova/pull/28) concluiu #9, #7 e #8 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50562702654). A [PR #29](https://github.com/Personed/Contraprova/pull/29) concluiu #10 a #13 do [M3](M3.md) com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50565015334). Se um P0 reabrir, interromper a entrega da versão.
 
 O escopo comercial tem **12 issues e 55 itens de checklist**, incluindo os quatro itens da decisão final. O andamento é registrado nas próprias issues. O [marco comercial](https://github.com/Personed/Contraprova/milestone/7) reúne a validação do Stripe e o aceite da versão. Os três marcos técnicos mantêm as respectivas implementações. A porcentagem do marco comercial, isoladamente, não representa o avanço dos três.
 
@@ -66,7 +66,7 @@ A #11 liga decisões e provas por transação local. A #12 lê as tabelas direta
 | [#25 · Validar a assinatura em BRL no Stripe de ponta a ponta](https://github.com/Personed/Contraprova/issues/25) | M0 fechado | 5 |
 | [#26 · Decidir o lançamento da v1.0 Comercial com quatro critérios de aceite](https://github.com/Personed/Contraprova/issues/26) | M0, M2 e M3 fechados e [#25](https://github.com/Personed/Contraprova/issues/25) validada | 4 |
 
-A #25 pode avançar após M0, sem esperar a camada MCP. Para trabalho solo, concluir M2 e M3 antes do ensaio integrado do Stripe reduz a troca de contexto. A #26 exige o mesmo candidato para as quatro evidências do [roteiro de validação](VALIDACAO.md). Fechar o escopo não autoriza publicação nem cobrança.
+A #25 tem [evidência no Stripe de teste](STRIPE.md). A conferência da configuração comercial segue pendente. A #26 exige o mesmo candidato para as quatro evidências do [roteiro de validação](VALIDACAO.md). Fechar o escopo não autoriza publicação nem cobrança.
 
 ## Fora da versão
 

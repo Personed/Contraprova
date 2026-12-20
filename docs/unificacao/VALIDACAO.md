@@ -46,7 +46,7 @@ Verificar que a aplicação usa diretamente as tabelas `brain_*` e `cp_items`. N
 
 ## 4. Stripe em BRL · [#25](https://github.com/Personed/Contraprova/issues/25)
 
-A suíte de [integrações](../../test/integrations.test.mjs) usa respostas controladas. Além dela, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
+Os [testes de integração](../../test/integrations.test.mjs) e de [cobrança](../../test/billing.test.mjs) usam respostas controladas. Os testes de concorrência e recuperação usam PostgreSQL real com `CP_TEST_POSTGRES`. Consulte o [registro do ensaio no sandbox e a conferência comercial pendente](STRIPE.md). Além dela, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
 
 | Etapa | Exercício | Condição de aprovação |
 |---|---|---|
