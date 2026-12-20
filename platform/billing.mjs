@@ -144,6 +144,8 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
       row.pendingPrice = price.id
       row.pendingCurrency = price.currency
       row.pendingKey = 'checkout-' + id()
+      // Identificador público do retorno, independente da chave idempotente e da sessão Stripe.
+      row.pendingReturn = id()
       row.pendingUntil = (Math.floor(Date.now() / 1000) + 2100) * 1000
       delete row.pendingSession
       await db.put('customer', '', cust, { id: ws.id })
@@ -157,7 +159,9 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
             customer: cust,
             client_reference_id: ws.id,
             line_items: [{ price: price.id, quantity: 1 }],
-            success_url: base,
+            success_url: pending.pendingReturn
+              ? env.APP_URL + '/?checkout=' + pending.pendingReturn + '#planos'
+              : base,
             cancel_url: base,
             subscription_data: { metadata: { workspace: ws.id } },
             expires_at: pending.pendingUntil / 1000,
@@ -255,6 +259,7 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
         ws.plan = plan
         if (sub) {
           ws.pendingUntil = 0
+          if (sub.status !== 'incomplete') delete ws.pendingReturn
           delete ws.pendingSession
           delete ws.pendingPrice
           delete ws.pendingCurrency

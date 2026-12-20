@@ -116,6 +116,8 @@ const pages = {
   planos: ['bill', 'Planos'],
 }
 const section = () => (Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'inicio')
+const checkoutReturn = section() === 'planos' && new URLSearchParams(location.search).get('checkout')
+if (checkoutReturn) history.replaceState(null, '', '/#planos')
 let session,
   data,
   p,
@@ -124,6 +126,7 @@ let session,
   write = false,
   owner = false,
   offset = 0,
+  confirmation,
   timer,
   activeRun
 function flash(t, error = false) {
@@ -139,8 +142,9 @@ function modal(t, body, wide = false) {
   dlg.innerHTML = `<div class="stack"><div class="between"><h2 id="modal-title">${h(t)}</h2><button type="button" aria-label="Fechar" class="icon-btn" data-act="close">${icon('x')}</button></div>${body}<p id="modal-error" role="alert" class="form-error"></p></div>`
   if (!dlg.open) dlg.showModal()
 }
-async function api(path, obj) {
+async function api(path, obj, signal) {
   const r = await fetch('/api/' + path, {
+    signal,
     method: obj ? 'POST' : 'GET',
     headers: {
       'x-contraprova': '1',
@@ -150,6 +154,7 @@ async function api(path, obj) {
     body: obj ? JSON.stringify(obj) : undefined,
   })
   const result = await r.json()
+  signal?.throwIfAborted()
   if (!r.ok) {
     if (r.status === 401 && !['login', 'signup', 'password'].includes(path)) {
       dlg.close()
@@ -162,6 +167,8 @@ async function api(path, obj) {
   return result
 }
 function access(create) {
+  stopConfirmation()
+  data = null
   const first = session?.setup
   create = create || first
   const auth =
@@ -223,6 +230,7 @@ async function refresh() {
 const actionNew = () => (owner ? btn('project', 'Novo projeto', '', '', 'new') : '')
 function draw() {
   if (!data) return
+  watchCheckout()
   const tab = section(),
     plan = data.plans[data.workspace.plan]
   app.innerHTML = `<div class="shell"><aside class="sidebar">${brand}<div><div class="eyebrow">Espaço</div><select aria-label="Espaço" id="workspace">${opts(
@@ -586,33 +594,81 @@ function team() {
     '<div class="flex">' + btn('password', 'Alterar senha', 'alt') + btn('join', 'Usar convite') + '</div>',
   ]
 }
+function stopConfirmation() {
+  if (!confirmation) return
+  clearTimeout(confirmation.next)
+  clearTimeout(confirmation.deadline)
+  confirmation.controller.abort()
+  confirmation = null
+}
+function watchCheckout() {
+  // O redirecionamento só identifica o pedido. O plano vem sempre do espaço autenticado.
+  if (!checkoutReturn || section() !== 'planos' || data.workspace.checkoutReturn !== checkoutReturn)
+    return stopConfirmation()
+  if (confirmation) return
+  const attempt = { controller: new AbortController() }
+  confirmation = attempt
+  let delay = 1000
+  async function check() {
+    let current
+    try {
+      current = await api('billing', undefined, attempt.controller.signal)
+    } catch {
+      // Uma falha transitória de rede não encerra a espera nem libera outra compra.
+    }
+    if (attempt.controller.signal.aborted || section() !== 'planos') return
+    if (current?.id === ws && current.checkoutReturn !== checkoutReturn) {
+      data.workspace = current
+      return draw()
+    }
+    delay = Math.min(delay * 2, 8000)
+    attempt.next = setTimeout(check, delay)
+  }
+  attempt.next = setTimeout(check, delay)
+  attempt.deadline = setTimeout(() => {
+    clearTimeout(attempt.next)
+    attempt.controller.abort()
+    attempt.timedOut = true
+    draw()
+  }, 120000)
+}
 function billing() {
   const w = data.workspace,
     c = data.config
+  const waiting = !confirmation
+    ? ''
+    : confirmation.timedOut
+      ? '<div class="note warn" role="status">Ainda não recebemos a confirmação. Se já pagou, evite outra compra. ' +
+        btn('verifyCheckout', 'Verificar novamente', 'alt tiny') +
+        '</div>'
+      : '<div class="note" role="status">Confirmando assinatura… Seu plano será atualizado automaticamente.</div>'
+  const canBuy = owner && c.stripe && !w.hasSubscription && !w.selfHosted && !confirmation
   const prices = Object.entries(data.plans)
     .map(
       ([k, v]) =>
-        `<div class="card stack"><div class="between"><h3>${v.name}</h3>${w.plan === k ? tag('Atual', 'good') : ''}</div><div class="price">${money(v.brl)} <small>por mês</small></div><p>${v.projects} projeto(s) · ${v.runs} análises · ${v.members} pessoa(s)</p>${owner && c.stripe && !w.hasSubscription && !w.selfHosted && c.prices.includes(k) ? btn('pay', 'Escolher ' + v.name, 'alt', k) : ''}</div>`,
+        `<div class="card stack"><div class="between"><h3>${v.name}</h3>${w.plan === k ? tag('Atual', 'good') : ''}</div><div class="price">${money(v.brl)} <small>por mês</small></div><p>${v.projects} projeto(s) · ${v.runs} análises · ${v.members} pessoa(s)</p>${canBuy && c.prices.includes(k) ? btn('pay', 'Escolher ' + v.name, 'alt', k) : ''}</div>`,
     )
     .join('')
   return [
     'Consumo do mês em UTC e limites de uso.',
-    note(
-      'Você utilizou ' +
-        data.usage +
-        ' de ' +
-        data.plans[w.plan].runs +
-        ' análises. ' +
-        (w.selfHosted
-          ? 'O espaço inicial usa o plano definido pelo operador.'
-          : !c.stripe
-            ? 'A cobrança ainda não foi configurada.'
-            : ['past_due', 'unpaid'].includes(w.subscription)
-              ? 'Pagamento pendente. O plano Free vale até a confirmação do pagamento pelo Stripe. Confira a fatura no portal.'
-              : c.checkoutPaused
-                ? 'Novas compras estão suspensas. Assinaturas existentes continuam disponíveis no portal.'
-                : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
-    ) + `<div class="grid">${prices}</div>`,
+    waiting +
+      note(
+        'Você utilizou ' +
+          data.usage +
+          ' de ' +
+          data.plans[w.plan].runs +
+          ' análises. ' +
+          (w.selfHosted
+            ? 'O espaço inicial usa o plano definido pelo operador.'
+            : !c.stripe
+              ? 'A cobrança ainda não foi configurada.'
+              : ['past_due', 'unpaid'].includes(w.subscription)
+                ? 'Pagamento pendente. O plano Free vale até a confirmação do pagamento pelo Stripe. Confira a fatura no portal.'
+                : c.checkoutPaused
+                  ? 'Novas compras estão suspensas. Assinaturas existentes continuam disponíveis no portal.'
+                  : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
+      ) +
+      `<div class="grid">${prices}</div>`,
     owner && w.billing ? btn('portal', 'Abrir portal de cobrança') : '',
   ]
 }
@@ -663,6 +719,7 @@ async function change(action, id) {
   if (action === 'login' || action === 'signup') return access(action === 'signup')
   if (action === 'logout') {
     await api('logout', {})
+    stopConfirmation()
     data = null
     p = null
     pid = ''
@@ -670,6 +727,10 @@ async function change(action, id) {
     return boot()
   }
   if (action === 'refresh') return refresh()
+  if (action === 'verifyCheckout') {
+    stopConfirmation()
+    return draw()
+  }
   if (action === 'close') {
     dlg.close()
     dlg.replaceChildren()
@@ -1053,6 +1114,7 @@ document.addEventListener('change', async (ev) => {
   const old = [pid, ws]
   if (id === 'project') pid = value
   if (id === 'workspace') {
+    stopConfirmation()
     ws = value
     pid = ''
   }
@@ -1060,10 +1122,16 @@ document.addEventListener('change', async (ev) => {
     await refresh()
   } catch (e) {
     ;[pid, ws] = old
+    if (data) watchCheckout()
     failure(e)
   }
 })
+window.addEventListener('pagehide', stopConfirmation)
+window.addEventListener('pageshow', (ev) => {
+  if (ev.persisted && data) draw()
+})
 window.addEventListener('hashchange', () => {
+  if (section() !== 'planos') stopConfirmation()
   if (data && !dlg.open) {
     draw()
     window.scrollTo(0, 0)

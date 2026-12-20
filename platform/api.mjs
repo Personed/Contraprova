@@ -8,6 +8,7 @@ import { runner, schedule, cancel } from './jobs.mjs'
 import {
   aiEnv,
   state,
+  workspaceInfo,
   createProject,
   configure,
   workerKey,
@@ -154,6 +155,10 @@ export async function createApi(env, options = {}) {
       return store.tx(async (db) => {
         const ctx = await context(db, auth, w)
         if (action === 'state') return state(db, ctx, pid, env)
+        if (action === 'billing') {
+          may(ctx, 'owner')
+          return workspaceInfo(ctx)
+        }
         const p = await project(db, ctx, pid)
         if (action === 'proofs') return candidates(db, p, url.searchParams.get('issueId'))
         if (action === 'history') {

@@ -76,9 +76,15 @@ npm run stripe:check -- --local-listener
 npm run dev
 ```
 
-4. Mantenha a conta inicial como controle. Crie um segundo titular em um espaço Free e registre um projeto. Repita o pedido antes de pagar, compare a sessão e confirme que o painel continua Free. Complete o Checkout, aguarde as entregas e atualize **Planos**. Abra o portal, saia, reabra e troque o preço. O editor do Team deve receber 403 ao solicitar compra ou portal.
+4. Mantenha a conta inicial como controle. Crie um segundo titular em um espaço Free e registre um projeto. Repita o pedido antes de pagar, compare a sessão e confirme que o painel continua Free. Complete o Checkout de teste e mantenha **Planos** aberto na mesma aba. Se a entrega atrasar, confira a mensagem de confirmação e a ausência de botões de compra. Após a entrega, confira a nova cota sem recarregar. Abra o portal, saia, reabra e troque o preço. O editor do Team deve receber 403 ao solicitar compra ou portal.
 5. Para [ensaiar ciclos](https://docs.stripe.com/billing/testing/test-clocks), use um cliente de teste compatível com simulação ou reproduza o ciclo acelerado descrito acima. Atribua à assinatura de teste um método que possa ser anexado e falhe ao cobrar. Após a recusa, verifique a cota e o bloqueio de novos projetos. Restaure o método aprovado e pague a fatura aberta. Agende e depois efetive o cancelamento. Confira o histórico e o estado em um novo processo.
 6. Registre apenas sufixos dos IDs, ambientes, valores, contagens, plano e limites. Nunca anexe chaves, cabeçalhos de assinatura, URLs de sessões, dados pessoais ou de cartão. Encerre a assinatura e o listener e descarte os segredos temporários.
+
+## Retorno do Checkout
+
+O retorno de sucesso de um novo pedido inclui um identificador aleatório. O painel remove esse parâmetro do endereço, preserva `/#planos` e só acompanha um pedido pendente que corresponda ao espaço autenticado do titular. O cancelamento e o portal mantêm o endereço direto. Pedidos anteriores à mudança preservam os parâmetros originais em reenvios com a mesma chave idempotente.
+
+Durante a espera, o painel consulta `GET /api/billing` após 1, 2, 4 e depois 8 segundos entre tentativas, sem sobrepor consultas. A rota lê o espaço no banco. Apenas o webhook pode aplicar a mudança de assinatura. A espera termina com a confirmação, ao sair da tela ou do espaço, ao encerrar a sessão ou após dois minutos. **Verificar novamente** inicia outra rodada de consultas.
 
 ## Webhook e testes automatizados
 
