@@ -482,6 +482,26 @@ function metrics() {
     '',
   ]
 }
+function mcpSettings() {
+  const url = '<pre>' + h(location.origin) + '/mcp</pre>'
+  const access = (t) => t.access === 'coordinate' ? 'Coordenação' : 'Leitura'
+  const tokens = data.mcpTokens?.map(t => row(
+    h(t.agent) + ' ' + tag(access(t)),
+    (Date.parse(t.expiresAt) <= Date.now() ? 'Expirou em ' : 'Expira em ') + date(t.expiresAt),
+    btn('rotateToken', 'Trocar', 'alt tiny', t.id) + btn('revokeToken', 'Revogar', 'danger tiny', t.id),
+  )).join('')
+  const agents = !owner ? note('O titular gerencia o acesso de agentes.') :
+    data.mcpTokens ? (tokens || '<p>Nenhum agente conectado a este projeto.</p>') +
+      btn('createToken', 'Emitir token de agente', 'alt') :
+      note('Para conectar agentes ao Brain, configure PostgreSQL com pgvector.')
+  const legacy = tag(p.mcp ? 'Chave clássica ativa' : 'Sem chave clássica') +
+    (owner ? btn('mcpkey', p.mcp ? 'Trocar chave' : 'Gerar chave', 'alt tiny') +
+      (p.mcp ? btn('mcprevoke', 'Revogar', 'danger tiny') : '') : '')
+  return card('MCP · Agentes', '<div class="stack"><p>Configure o cliente com Streamable HTTP e um token Bearer por agente.</p>' +
+    url + agents + '<strong>Leitura clássica</strong><p>Consultar regras aprovadas e até 30 regressões abertas, sem acesso ao Brain.</p><div class="flex">' +
+    legacy + '</div></div>')
+}
+
 function settings() {
   const c = data.config
   const gh = `<div class="stack">${tag(p.github?.repo || 'Sem vínculo', p.github ? 'good' : '')}${
@@ -536,7 +556,7 @@ function settings() {
   }</div>`
   return [
     'Gerencie GitHub, modelos e políticas do projeto.',
-    `<div class="grid"><div class="stack">${card('GitHub App', gh)}${card('MCP', '<div class="stack"><p>Use Streamable HTTP com um token Bearer. O token do projeto permite consultar as regras aprovadas, suas entradas e até 30 regressões abertas.</p><pre>' + h(location.origin) + '/mcp</pre><div class="flex">' + tag(p.mcp ? 'Chave de leitura ativa' : 'Sem chave do projeto') + (owner ? btn('mcpkey', p.mcp ? 'Trocar chave' : 'Gerar chave', 'alt tiny') + (p.mcp ? btn('mcprevoke', 'Revogar', 'danger tiny') : '') : '') + '</div><p>Ferramenta consultar_projeto e prompt provar_interacao. Guarde a chave nos segredos do cliente.</p></div>')}</div>${card('Provedor e regras de revisão', config)}</div>`,
+    `<div class="grid"><div class="stack">${card('GitHub App', gh)}${mcpSettings()}</div>${card('Provedor e regras de revisão', config)}</div>`,
     '',
   ]
 }
@@ -646,7 +666,25 @@ async function change(action, id) {
     return boot()
   }
   if (action === 'refresh') return refresh()
-  if (action === 'close') return dlg.close()
+  if (action === 'close') {
+    dlg.close()
+    dlg.replaceChildren()
+    return
+  }
+  if (action === 'createToken' || action === 'rotateToken') {
+    const current = data.mcpTokens.find(t => t.id === id)
+    const details = current ?
+      note('O token de ' + current.agent + ' será invalidado imediatamente. O acesso permanece igual.', 'warn') :
+      field('agent', 'Identificador do agente', '', 'text', 'required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*"') +
+      select('access', 'Acesso', [['read', 'Leitura'], ['coordinate', 'Coordenação']], 'read') +
+      note('Leitura consulta o contexto. Coordenação também registra decisões, reserva tarefas e salva checkpoints.')
+    return modal(current ? 'Trocar token' : 'Conectar agente', form(action, details +
+      field('days', 'Validade em dias', 30, 'number', 'min="1" max="365" required'), 'Emitir token', id))
+  }
+  if (action === 'revokeToken') {
+    const current = data.mcpTokens.find(t => t.id === id)
+    return confirmAction(action, id, 'Revogar o acesso de ' + current.agent + ' a este projeto?')
+  }
   if (action === 'project')
     return modal('Criar projeto', form('project', field('name', 'Nome do projeto'), 'Criar projeto'))
   if (action === 'password')
@@ -837,7 +875,7 @@ async function change(action, id) {
   const verbs = {
     mcpkey:
       'Permitir que um cliente MCP leia as regras aprovadas e regressões deste projeto? A chave anterior será invalidada.',
-    mcprevoke: 'Revogar acesso MCP a este projeto?',
+    mcprevoke: 'Revogar a chave clássica de leitura deste projeto?',
     approve: 'Disponibilizar esta regra para as próximas execuções e substituir a versão anterior?',
     archive: 'Retirar a regra dos novos testes?',
     disconnect: 'Remover o vínculo e cancelar trabalhos de PR pendentes?',
@@ -909,6 +947,15 @@ async function submit(f) {
     b.uid = id
     b.role = data.members.find((x) => x.uid === id)?.role === 'editor' ? 'viewer' : 'editor'
   }
+  if (['createToken','rotateToken','revokeToken'].includes(a)) {
+    route = 'mcp-token'
+    b.action = { createToken: 'create', rotateToken: 'rotate', revokeToken: 'revoke' }[a]
+    if (id) {
+      b.id = id
+      b.agent = data.mcpTokens.find(t => t.id === id).agent
+    }
+    if (a !== 'revokeToken') b.days = Number(b.days)
+  }
   if (a === 'mcprevoke') {
     route = 'mcpkey'
     b.revoke = true
@@ -939,6 +986,9 @@ async function submit(f) {
     pid = ''
   }
   dlg.close()
+  if (route === 'mcp-token' && result.key)
+    modal('Token de ' + result.agent, note('Copie agora para os segredos do cliente. O token só aparece aqui.') +
+      '<pre>' + h(result.key) + '</pre>')
   if (a === 'invite' || a === 'key' || a === 'mcpkey')
     modal(
       a === 'invite'
@@ -961,6 +1011,9 @@ function failure(e, f) {
   if (box) box.textContent = msg
   else flash(msg, true)
 }
+dlg.addEventListener('close', () => {
+  if (!dlg.open) dlg.replaceChildren()
+})
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]')
   if (!b) return

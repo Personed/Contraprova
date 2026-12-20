@@ -12,7 +12,8 @@ Em uma cópia local de confiança com Node.js 24, rode `npm run setup`. Ele cria
 | `APP_URL` | URL HTTPS pública exata, por exemplo `https://meu-contraprova.vertraweb.app`, sem barra final |
 | `SETUP_CODE` | Código privado aleatório para o cadastro inicial. O processo exige essa variável em toda inicialização |
 | `ENCRYPTION_KEY` | 64 caracteres hexadecimais para cifrar as chaves de IA dos projetos. Opcional se nenhuma chave por projeto for usada |
-| `MCP_TOKEN` | Opcional. Segredo global de cálculo com no mínimo 32 caracteres |
+| `MCP_TOKEN` | Opcional. Segredo global de cálculo com no mínimo 32 caracteres. Emita os [tokens por agente](unificacao/M3.md) no painel |
+| `MCP_ORIGIN` | Origem exata aceita quando o cliente MCP envia o cabeçalho `Origin` |
 | `OWNER_PLAN` | `team` por padrão. Aplicado na criação da primeira conta |
 | `OPEN_SIGNUP` | `0` para entrada por convite. `1` libera cadastro de outros espaços |
 | `DATABASE_URL` | URI completa do PostgreSQL. Use o host e a porta informados pelo provedor |
@@ -43,7 +44,7 @@ SELECT extversion, vector_dims('[1,2]'::vector) FROM pg_extension WHERE extname 
 
 A última consulta deve retornar a versão e a dimensão 2. Se a extensão estiver ausente ou inacessível, solicite o provisionamento e o acesso ao schema da extensão ou escolha um PostgreSQL compatível. A inicialização interrompe a entrega. A aplicação não instala extensões com a conta do serviço. A busca textual funciona sem credenciais de IA.
 
-Faça backup e teste a restauração em uma base descartável com a extensão habilitada. Suspenda escritores antigos, inicie uma instância e confira `SELECT version FROM cp_version WHERE id=1`. A migração para a versão **3** cria as tabelas `brain_*` na mesma transação da atualização da versão. Em caso de falha, corrija o pré-requisito e tente novamente. Em uma base da versão 1, cumpra também o [roteiro de atualização do M0](unificacao/P0.md#atualização-de-uma-instalação). Só retome as réplicas após verificar os dados e a saúde do serviço. Para voltar, interrompa as escritas e preserve uma cópia das alterações novas antes de usar o backup compatível em outro destino.
+Faça backup e teste a restauração em uma base descartável com a extensão habilitada. Suspenda escritores antigos, inicie uma instância e confira `SELECT version FROM cp_version WHERE id=1`. A versão esperada é **4**. A etapa 3 cria o Brain e a etapa 4 acrescenta os vínculos de prova. As duas rodam conforme necessário na transação de atualização. As chaves clássicas conservam o escopo original. Em caso de falha, corrija o pré-requisito e tente novamente. Em uma base da versão 1, cumpra também o [roteiro de atualização do M0](unificacao/P0.md#atualização-de-uma-instalação). Só retome as réplicas após verificar os dados e a saúde do serviço. Para voltar, interrompa as escritas e preserve uma cópia das alterações novas antes de usar o backup compatível em outro destino.
 
 ## 3. Criar o app
 

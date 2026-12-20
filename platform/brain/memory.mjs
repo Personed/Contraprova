@@ -1,3 +1,4 @@
+import { attach } from './proofs.mjs'
 import { id, integer, line, object, requireThat as check, str } from '../common.mjs'
 
 export function vectorArgs(value) {
@@ -28,9 +29,10 @@ export async function latestCheckpoint(one, taskId) {
   )
 }
 
-export function memory({ command, agent, one, rows }) {
+export function memory(ctx) {
+  const { command, agent, one, rows } = ctx
   function decide(input) {
-    return command('decide', input, ['text', 'supersedes', 'embedding'], async (data) => {
+    return command('decide', input, ['text', 'supersedes', 'embedding', 'proof'], async (data) => {
       const content = str(data.text, 8000)
       let revision = 1
       if (data.supersedes !== undefined) {
@@ -42,13 +44,15 @@ export function memory({ command, agent, one, rows }) {
         check(previous, 'Decisão ausente ou já substituída.', 409)
         revision = previous.revision + 1
       }
-      return one(
+      const decision = await one(
         `INSERT INTO brain_decisions
            (workspace_id,project_id,id,author,content,revision,supersedes_id,embedding,model,dimensions)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
          RETURNING id, revision, author, supersedes_id AS supersedes`,
         [id(), agent, content, revision, data.supersedes ?? null, ...vectorArgs(data.embedding)],
       )
+      if (data.proof !== undefined) decision.proofId = await attach(ctx, data.proof, decision.id)
+      return decision
     })
   }
 

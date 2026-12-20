@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { readFileSync } from 'node:fs'
+import { pgOnly, isolatedPostgres } from './postgres.mjs'
 import { site, rule, sample } from './helpers.mjs'
 import * as matrix from '../lib/matrix.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,8 +13,8 @@ async function until(cb) {
   }
   assert.fail('Estado esperado ausente · ' + String(cb))
 }
-async function panel(t) {
-  const fixture = await site(t)
+async function panel(t, options) {
+  const fixture = await site(t, options)
   const { root, owner } = fixture
   const data = await fetch(root).then((r) => r.text())
   const dom = new JSDOM(data, { url: root, runScripts: 'outside-only' })
@@ -109,4 +110,32 @@ test('#1 · titular revisa a correspondência no painel antes de vincular a prov
   q('[data-act="resolve"]').click()
   await until(() => q('dialog').textContent.includes(proof.id))
   assert.equal((await state()).analysis[0].status, 'open')
+})
+
+test('#10 · painel apresenta cada token uma vez e remove o segredo ao fechar', pgOnly, async (t) => {
+  const { env } = await isolatedPostgres(t)
+  const { w, q } = await panel(t, { env })
+  const click = (name) => q('[data-act="' + name + '"]').click()
+  const submit = () =>
+    q('dialog form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  w.location.hash = 'integracoes'
+  await until(() => q('[data-act="createToken"]'))
+  click('createToken')
+  q('dialog [name="agent"]').value = 'autoria'
+  assert.equal(q('dialog [name="access"]').value, 'read')
+  submit()
+  await until(() => q('dialog pre') && q('[data-act="rotateToken"]'))
+  const key = q('dialog pre').textContent
+  assert.ok(/^cpm_/.test(key))
+  click('close')
+  assert.ok(!w.document.body.textContent.includes(key))
+  const previous = q('[data-act="rotateToken"]').dataset.id
+  click('rotateToken')
+  submit()
+  await until(() => q('dialog pre') && q('dialog pre').textContent !== key)
+  click('close')
+  await until(() => q('[data-act="revokeToken"]') && q('[data-act="revokeToken"]').dataset.id !== previous)
+  click('revokeToken')
+  submit()
+  await until(() => !q('[data-act="revokeToken"]'))
 })

@@ -2,7 +2,7 @@
 
 [SDD](SDD.md) · [Cenários P0](P0.md) · [Validação](VALIDACAO.md) · [Milestones](https://github.com/Personed/Contraprova/milestones) · [Decisão de lançamento](https://github.com/Personed/Contraprova/issues/26)
 
-**M0 encerrado.** A [PR #27](https://github.com/Personed/Contraprova/pull/27) concluiu #1, #2 e #3 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50561117060). Seguir com o [M2](M2.md) na ordem #9, #7 e #8. Se um P0 reabrir, interromper a entrega da versão.
+**M0 e M2 encerrados.** A [PR #27](https://github.com/Personed/Contraprova/pull/27) concluiu #1, #2 e #3 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50561117060). A [PR #28](https://github.com/Personed/Contraprova/pull/28) concluiu #9, #7 e #8 com [CI verde na main](https://github.com/Personed/Contraprova/actions/runs/50562702654). O [M3](M3.md) reúne #10 a #13 para revisão. Se um P0 reabrir, interromper a entrega da versão.
 
 O escopo comercial tem **12 issues e 55 itens de checklist**, incluindo os quatro itens da decisão final. O andamento é registrado nas próprias issues. O [marco comercial](https://github.com/Personed/Contraprova/milestone/7) reúne a validação do Stripe e o aceite da versão. Os três marcos técnicos mantêm as respectivas implementações. A porcentagem do marco comercial, isoladamente, não representa o avanço dos três.
 
@@ -20,7 +20,7 @@ flowchart TD
     A["#1 Cobertura"] --> B["#2 Origem"]
     B --> P["M0 encerrado"]
     C["#3 Validade dos Checks"] --> P
-    P --> D["M2 · Brain no PostgreSQL"]
+    P --> D["M2 encerrado"]
     D --> E["M3 · MCP por projeto"]
     P --> F["#25 Stripe BRL"]
     E --> G["#26 Aceite dos quatro requisitos"]

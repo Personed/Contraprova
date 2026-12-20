@@ -33,7 +33,7 @@ Confirmar as contagens com uma conexão independente após o commit e após o ro
 
 ## 3. MCP unificado · M3
 
-Usar o mesmo `POST /mcp` para todos os clientes. Gerar credenciais de teste do projeto A e do projeto B. Usar identidades diferentes para leitura e coordenação. Manter uma chave de leitura antiga e o token global como controles.
+Reproduzir o [contrato e os testes de integração do M3](M3.md#validação). Usar o mesmo `POST /mcp` para todos os clientes. Gerar credenciais de teste do projeto A e do projeto B. Usar identidades diferentes para leitura e coordenação. Manter uma chave de leitura antiga e o token global como controles.
 
 | Frente | Ensaio | Condição de aprovação |
 |---|---|---|

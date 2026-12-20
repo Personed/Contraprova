@@ -5,7 +5,7 @@ import { isolatedPostgres, pgOnly } from './postgres.mjs'
 import { identity, fixture, call, vector } from './brain-helpers.mjs'
 
 test(
-  '#9 · v2 → v3, erro no DDL, nova tentativa, duas inicializações e extensão indisponível',
+  '#9 · v2 → v3 → v4, erro no DDL, nova tentativa, duas inicializações e extensão indisponível',
   pgOnly,
   async (t) => {
     const { admin, connect, env, schema } = await isolatedPostgres(t)
@@ -17,7 +17,11 @@ test(
     CREATE TABLE brain_checkpoints (id text)`)
     await assert.rejects(connect(), /document/)
     assert.deepEqual(
-      (await admin.query("SELECT version, to_regclass('brain_decisions') AS decisions FROM cp_version")).rows,
+      (
+        await admin.query(
+          "SELECT version, to_regclass(current_schema() || '.brain_decisions') AS decisions FROM cp_version",
+        )
+      ).rows,
       [{ version: 2, decisions: null }],
     )
     await admin.query('DROP TABLE brain_checkpoints')
@@ -26,7 +30,7 @@ test(
     const withoutVector = () => openStore({ ...env, NODE_ENV: 'production', DATABASE_URL: unavailable.href })
     await assert.rejects(withoutVector(), /CREATE EXTENSION vector/)
     const [a, b] = await Promise.all([connect(), connect()])
-    assert.equal((await admin.query('SELECT version FROM cp_version')).rows[0].version, 3)
+    assert.equal((await admin.query('SELECT version FROM cp_version')).rows[0].version, 4)
     assert.equal((await a.tx((db) => db.get('project', 'space', 'a'))).w, 'space')
     assert.equal((await call(b, 'search', { text: 'inicial' })).items.length, 0)
     await assert.rejects(withoutVector(), /CREATE EXTENSION vector/)

@@ -1,3 +1,4 @@
+import { attach } from './proofs.mjs'
 import { id, integer, line, requireThat as check, str } from '../common.mjs'
 import { lockedTask, replayLease } from './locks.mjs'
 import { latestCheckpoint, vectorArgs } from './memory.mjs'
@@ -64,7 +65,7 @@ export function tasks(ctx) {
     return command(
       'checkpoint',
       input,
-      ['taskId', 'decisionId', 'version', 'generation', 'progress', 'summary', 'embedding'],
+      ['taskId', 'decisionId', 'version', 'generation', 'progress', 'summary', 'embedding', 'proof'],
       async (data) => {
         const summary = str(data.summary, 8000)
         const progress = integer(data.progress, 0, 100)
@@ -98,6 +99,7 @@ export function tasks(ctx) {
           [data.taskId, progress, task.version],
         )
         check(changed, 'Versão desatualizada da tarefa.', 409)
+        if (data.proof !== undefined) saved.proofId = await attach(ctx, data.proof, task.decisionId, saved.id)
         return { ...saved, version: changed.version }
       },
       (result) => replayLease(ctx, result),

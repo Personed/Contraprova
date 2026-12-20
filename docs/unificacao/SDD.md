@@ -4,7 +4,7 @@
 
 [Plano de execução](TASKS.md) · [Integridade](P0.md) · [Validação](VALIDACAO.md) · [Aceite comercial](https://github.com/Personed/Contraprova/issues/26)
 
-O [M0](https://github.com/Personed/Contraprova/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Contraprova/pull/27). A próxima etapa é o [Brain embutido no PostgreSQL](M2.md). Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
+O [M0](https://github.com/Personed/Contraprova/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Contraprova/pull/27). O [M2](M2.md) foi encerrado após a [PR #28](https://github.com/Personed/Contraprova/pull/28). O [M3](M3.md) integra a memória ao MCP por projeto. Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
 
 ## 1. O que a primeira venda precisa comprovar
 
@@ -42,7 +42,7 @@ O [Shared Agent Brain de referência](https://github.com/Personed/shared-agent-b
 | Superfície já existente | Mudança planejada |
 |---|---|
 | [Persistência](../../platform/store.mjs) e [configuração](../../platform/config.mjs) | Aplicar migrações no banco atual, disponibilizar repositórios na mesma transação e recusar `ALLOW_SQLITE=1` como alternativa a PostgreSQL em produção |
-| [Servidor MCP](../../server.js), [ferramentas](../../lib/agent.mjs) e [leitura por projeto](../../platform/reader.mjs) | Ampliar o endpoint e seus escopos, com autorização em cada operação |
+| [Servidor MCP](../../server.js), [ferramentas do projeto](../../platform/mcp-tools.mjs) e [leitura clássica](../../platform/reader.mjs) | Autorizar cada operação no mesmo endpoint |
 | [Casos e execuções](../../platform/projects.mjs), [trabalhos](../../platform/jobs.mjs) e [GitHub](../../platform/github.mjs) | Corrigir as três garantias do M0 antes de expor os vínculos pelo MCP |
 | [Stripe](../../platform/billing.mjs) e [planos](../../platform/common.mjs) | Completar a validação do fluxo existente e corrigir divergências demonstradas |
 | [Executor](../../worker.mjs) e [adaptador](../../lib/runner.mjs) | Preservar a separação do processo web e a matriz Git em Docker |

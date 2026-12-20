@@ -39,7 +39,8 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | Guia | Conteúdo |
 | --- | --- |
 | [Plano da v1.0 Comercial](docs/unificacao/TASKS.md) | [Integridade P0](docs/unificacao/P0.md) antes de qualquer funcionalidade, [Brain em Node 24 e PostgreSQL, MCP por projeto](docs/unificacao/SDD.md) e [aceite com Stripe BRL](docs/unificacao/VALIDACAO.md) |
-| [Brain embutido](docs/unificacao/M2.md) | Decisões, busca, reservas e checkpoints no PostgreSQL. O acesso externo por projeto pertence ao M3 |
+| [Brain embutido](docs/unificacao/M2.md) | Decisões, busca, reservas e checkpoints no PostgreSQL. Acesso externo pelo MCP do projeto |
+| [MCP por projeto](docs/unificacao/M3.md) | Conecte um agente de leitura ou coordenação, consulte provas e retome uma tarefa com o último checkpoint |
 | [Publicação na Vertra Cloud](docs/VERTRACLOUD.md) | Variáveis, banco, rede, primeiro acesso, atualização e recuperação |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |
 | [Executor](docs/EXECUTOR.md) | Docker, autorização de commits e ensaio reproduzível |
@@ -51,7 +52,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | Comando | Cobertura |
 | --- | --- |
 | `npm test` | Git, matriz, sessão, equipes, API, painel em DOM simulado, SQLite, PostgreSQL embarcado e integrações com respostas controladas |
-| `CP_TEST_POSTGRES` e `npm test` | Adiciona os testes de migração, concorrência e busca do M0 e M2 em um PostgreSQL descartável com a extensão `vector` habilitada em `public`. Use `pg_dump` e `pg_restore` da mesma versão no PATH. A CI usa os binários do contêiner |
+| `CP_TEST_POSTGRES` e `npm test` | Adiciona os testes de migração, concorrência, busca, isolamento e coordenação via MCP do M0, M2 e M3 em um PostgreSQL descartável com a extensão `vector` habilitada em `public`. Use `pg_dump` e `pg_restore` da mesma versão no PATH. A CI usa os binários do contêiner |
 | `npm run smoke` | Verifica cadastro, sessão segura e conteúdo público. Com `CP_TEST_POSTGRES`, usa produção em um schema descartável. Sem a variável, usa o laboratório local com SQLite |
 | `npm run demo` | Refaz quatro matrizes em Git, verifica o resultado e atualiza os dados sintéticos em `web/demo.json` |
 | `node offline.mjs` | Gera `Contraprova.html` para abrir o laboratório sem servidor |

@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs'
 
-const migration = readFileSync(new URL('./003.sql', import.meta.url), 'utf8')
+const migrations = [3, 4].map((version) => ({
+  version,
+  sql: readFileSync(new URL('./00' + version + '.sql', import.meta.url), 'utf8'),
+}))
+export const currentVersion = migrations.at(-1).version
 
 export async function migrateBrain(client, version) {
   // Checar também ao reabrir uma base já migrada, inclusive depois de restaurar um backup.
@@ -14,8 +18,9 @@ export async function migrateBrain(client, version) {
     )
   // Um catálogo restaurado pode apontar para bibliotecas ausentes no servidor de destino.
   await client.query("SELECT vector_dims('[1]'::vector), '[1]'::vector <-> '[0]'::vector")
-  if (version < 3) {
-    await client.query(migration)
-    await client.query('UPDATE cp_version SET version=3 WHERE id=1')
+  for (const step of migrations) {
+    if (version >= step.version) continue
+    await client.query(step.sql)
+    await client.query('UPDATE cp_version SET version=$1 WHERE id=1', [step.version])
   }
 }

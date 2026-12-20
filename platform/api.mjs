@@ -1,3 +1,4 @@
+import { manageToken } from './mcp-tokens.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
@@ -30,7 +31,7 @@ import {
   requireThat as check,
   hash,
 } from './common.mjs'
-import { readerKey, readerView } from './reader.mjs'
+import { readerKey } from './reader.mjs'
 export async function body(req, limit) {
   check(Number(req.headers['content-length'] || 0) <= limit, 'Corpo grande demais.', 413)
   const pieces = []
@@ -190,6 +191,8 @@ export async function createApi(env, options = {}) {
       switch (action) {
         case 'settings':
           return configure(db, ctx, p, b, env)
+        case 'mcp-token':
+          return manageToken(db, ctx, p, b)
         case 'mcpkey':
           return readerKey(db, ctx, p, b.revoke === true)
         case 'key':
@@ -251,7 +254,6 @@ export async function createApi(env, options = {}) {
     store,
     handle,
     github: gh,
-    reader: (key) => store.tx((db) => readerView(db, key)),
     async close() {
       clearInterval(timer)
       await store.close()
