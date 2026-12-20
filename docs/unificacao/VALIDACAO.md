@@ -78,4 +78,11 @@ npm run demo
 npm run smoke
 ```
 
-A [CI atual](../../.github/workflows/ci.yml) também executa um cenário Docker. Os ensaios específicos de PostgreSQL real, pgvector, MCP ampliado e Stripe em ambiente de teste devem ser anexados às respectivas issues. Os comandos acima, sozinhos, não encerram o marco.
+A [CI](../../.github/workflows/ci.yml) registra as versões de Node, PostgreSQL, pgvector e do esquema durante os testes com o banco real. A etapa Docker registra e usa o ID da imagem local. Para repetir os dois testes do adaptador no candidato, execute os comandos abaixo com o Docker disponível.
+
+```sh
+docker pull node:24-alpine
+CP_TEST_DOCKER=1 node --test --test-name-pattern="Execução local" test/platform.test.mjs
+```
+
+O primeiro teste protege a regressão de três mudanças, rejeita uma reimportação verde e a correção alheia e aceita a correção de oito estados. O segundo mede duas composições com Git e simula as respostas do GitHub. A base avança sem webhook após a primeira medição. Apenas o Check da base nova recebe sucesso. A suíte completa cobre as demais variações, a concorrência e a recuperação. Vincule os resultados ao SHA verificado e preserve a distinção entre os ensaios de Stripe e a configuração comercial.
