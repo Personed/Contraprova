@@ -51,6 +51,7 @@ export async function attach(ctx, proof, decisionId, checkpointId = null) {
       issue.resolution.sequence === caseRevision
     check(
       issue?.id === caseId &&
+        issue.scope?.project === projectId &&
         issue.sequence === caseRevision &&
         (issue.protectedBy || issue.ruleId) === ruleId &&
         (failure || resolution),

@@ -176,14 +176,14 @@ test(
     const offline = client(await listen('', { offline: true }), key)
     await offline.rpc('tools/list', {}, 503)
     await offline.rpc('tools/call', { name: context }, 503)
-    await admin.query('ALTER TABLE brain_tasks RENAME TO offline')
+    await admin.query('ALTER TABLE brain_tasks RENAME COLUMN priority TO offline')
     try {
       const res = await a.post({ id: 1, jsonrpc: '2.0', method: 'tools/call', params: { name: context } })
       assert.equal(res.status, 503)
       assert.equal(res.headers.get('retry-after'), '2')
       assert.deepEqual(await res.json(), { error: 'MCP temporariamente indisponível.' })
     } finally {
-      await admin.query('ALTER TABLE offline RENAME TO brain_tasks')
+      await admin.query('ALTER TABLE brain_tasks RENAME COLUMN offline TO priority')
     }
   },
 )

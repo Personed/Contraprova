@@ -62,7 +62,7 @@ export async function authorizeAgent(db, key) {
   const digest = hash(key)
   const binding = await db.get('mcpBearer', '', digest)
   if (!binding) return null
-  const project = await db.get('project', binding.w, binding.p)
+  const project = await db.tokenProject(binding)
   if (project?.w !== binding.w || project?.id !== binding.p) return null
   const record = await db.get('mcpAgent', scope(project), binding.agent)
   if (

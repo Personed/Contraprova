@@ -27,7 +27,14 @@ function allowedFields(obj, fields) {
 }
 
 async function accessEvent(db, identity, operation, outcome) {
-  const event = { id: id(), agent: identity.agent, operation, outcome, at: (await db.clock()).toISOString() }
+  const event = {
+    id: id(),
+    agent: identity.agent,
+    role: identity.role,
+    operation,
+    outcome,
+    at: (await db.clock()).toISOString(),
+  }
   await db.put('mcpAudit', identity.workspaceId + '/' + identity.projectId, event.id, event)
 }
 
@@ -47,19 +54,17 @@ export async function projectRequest(store, key, msg, examples) {
       if (!msg) return true
       const { id, method, params = {} } = msg
       const permitted = tools.filter((tool) => !tool.write || identity.role === 'coordinator')
-      const tool = method === 'tools/call' && permitted.find((t) => t.definition.name === params?.name)
+      const tool = method === 'tools/call' && tools.find((t) => t.definition.name === params?.name)
       const base = ['initialize', 'ping', 'prompts/list', 'prompts/get', 'tools/list']
       operation = tool ? tool.definition.name : base.includes(method) ? method : 'unknown'
       const valid =
         allowedFields(msg, ['jsonrpc', 'method', 'id', 'params']) &&
         (method === 'initialize'
           ? allowedFields(params, ['protocolVersion', 'capabilities', 'clientInfo', '_meta'])
-          : method === 'tools/call'
+          : method === 'tools/call' || method === 'prompts/get'
             ? allowedFields(params, ['name', 'arguments', '_meta'])
-            : method === 'prompts/get'
-              ? allowedFields(params, ['name', 'arguments', '_meta'])
-              : allowedFields(params, ['_meta', 'cursor']))
-      if (!valid || (method === 'tools/call' && !tool)) {
+            : allowedFields(params, ['_meta', 'cursor']))
+      if (!valid || (method === 'tools/call' && !permitted.includes(tool))) {
         await accessEvent(db, identity, operation, 'denied')
         return invalid(id)
       }
@@ -73,14 +78,20 @@ export async function projectRequest(store, key, msg, examples) {
       }
       const args = params.arguments === undefined ? {} : params.arguments
       const schema = tool.definition.inputSchema
-      const payload = JSON.stringify(args)
       check(
         allowedFields(args, Object.keys(schema.properties)) &&
-          !payload.includes(key) &&
-          !payload.includes('\\u0000') &&
           schema.required.every((field) => Object.hasOwn(args, field)),
         'Parâmetros inválidos.',
       )
+      // Nem o recibo de idempotência pode guardar credenciais coladas por engano.
+      JSON.stringify(args, (_, value) => {
+        if (typeof value === 'string')
+          check(
+            value.isWellFormed() && !value.includes('\0') && !/cp[mr]?_[A-Za-z0-9_-]{43}/.test(value),
+            'Texto inválido ou contém credencial.',
+          )
+        return value
+      })
       const brain = await db.brain(identity)
       const result = await tool.execute(brain, args)
       // As mutações têm confirmação e auditoria idempotentes no domínio do Brain.

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hash } from '../platform/common.mjs'
+import { readFileSync } from 'node:fs'
+import { hash, token } from '../platform/common.mjs'
 import { pgOnly } from './postgres.mjs'
 import { client, mcpSite } from './mcp-client.mjs'
 import { site } from './helpers.mjs'
@@ -84,5 +85,56 @@ test(
     await m.rpc('initialize', {}, 401)
     await m.rpc('tools/call', { name: 'get_project_context' }, 401)
     assert.equal((await m.post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 401)
+  },
+)
+
+test(
+  '#10 · um ID de projeto ambíguo em dois espaços bloqueia o acesso em vez de compartilhar dados',
+  pgOnly,
+  async (t) => {
+    const { api, root, p, create, action } = await mcpSite(t)
+    const classic = client(root, (await action('mcpkey')).key)
+    const agent = client(root, (await create('davi')).key)
+    await api.store.tx((db) => db.put('project', 'outro', p.id, { id: p.id, w: 'outro', name: p.name }))
+    for (const user of [classic, agent]) {
+      await user.rpc('tools/list', {}, 401)
+      await user.rpc('tools/call', { name: 'get_project_context' }, 401)
+    }
+  },
+)
+
+test(
+  '#10 · atualização do esquema 3 preserva o histórico e os limites de uma chave clássica',
+  pgOnly,
+  async (t) => {
+    const key = 'cpr_' + token(),
+      digest = hash(key)
+    const { admin, root } = await mcpSite(t, async (db) => {
+      await db.query(`CREATE TABLE cp_version (id integer PRIMARY KEY, version integer NOT NULL);
+      INSERT INTO cp_version VALUES (1,3);
+      CREATE TABLE cp_items (kind text NOT NULL, scope text NOT NULL, id text NOT NULL, stamp bigint NOT NULL, body text NOT NULL, PRIMARY KEY(kind,scope,id))`)
+      await db.query(readFileSync(new URL('../platform/brain/003.sql', import.meta.url), 'utf8'))
+      await db.query(
+        `INSERT INTO cp_items VALUES ('project','espaco','original',1,$1),
+       ('reader','',$2,2,'{"w":"espaco","p":"original"}')`,
+        [JSON.stringify({ w: 'espaco', id: 'original', name: 'Anterior', readerHash: digest }), digest],
+      )
+      await db.query(`INSERT INTO brain_decisions(workspace_id,project_id,id,author,content,revision)
+      VALUES('espaco','original','d','agente','Memória reservada',1)`)
+    })
+    const old = client(root, key)
+    assert.equal((await admin.query('SELECT version FROM cp_version')).rows[0].version, 4)
+    assert.equal(
+      (await admin.query('SELECT content FROM brain_decisions')).rows[0].content,
+      'Memória reservada',
+    )
+    assert.deepEqual(await old.init(), ['analisar_matriz', 'exemplo_cobranca', 'consultar_projeto'])
+    assert.deepEqual(await old.tool('consultar_projeto'), { project: 'Anterior', rules: [], regressions: [] })
+    for (const name of ['get_project_context', 'claim_task', 'register_decision'])
+      assert.equal((await old.call(name)).error.code, -32602)
+    assert.equal(
+      (await admin.query("SELECT * FROM cp_items WHERE kind IN ('mcpBearer','mcpAgent')")).rowCount,
+      0,
+    )
   },
 )

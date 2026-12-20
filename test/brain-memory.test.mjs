@@ -17,7 +17,11 @@ test(
     CREATE TABLE brain_checkpoints (id text)`)
     await assert.rejects(connect(), /document/)
     assert.deepEqual(
-      (await admin.query("SELECT version, to_regclass('brain_decisions') AS decisions FROM cp_version")).rows,
+      (
+        await admin.query(
+          "SELECT version, to_regclass(current_schema() || '.brain_decisions') AS decisions FROM cp_version",
+        )
+      ).rows,
       [{ version: 2, decisions: null }],
     )
     await admin.query('DROP TABLE brain_checkpoints')

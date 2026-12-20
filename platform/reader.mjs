@@ -18,7 +18,7 @@ export async function readerView(db, key) {
   const digest = hash(key),
     binding = await db.get('reader', '', digest)
   if (!binding) return null
-  const p = await db.get('project', binding.w, binding.p)
+  const p = await db.tokenProject(binding)
   if (!p || p.w !== binding.w || p.id !== binding.p || p.readerHash !== digest) return null
   const rules = await approved(db, p)
   const open = await db.list('open', p.id, 30)

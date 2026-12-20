@@ -5,9 +5,11 @@ import { migrateCases } from './evidence.mjs'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Pool } from 'pg'
-const schema = [
+const versionSchema = [
   'CREATE TABLE IF NOT EXISTS cp_version (id integer PRIMARY KEY, version integer NOT NULL)',
   'INSERT INTO cp_version VALUES (1,1) ON CONFLICT(id) DO NOTHING',
+]
+const itemSchema = [
   'CREATE TABLE IF NOT EXISTS cp_items (kind text NOT NULL, scope text NOT NULL, id text NOT NULL, stamp bigint NOT NULL, body text NOT NULL, PRIMARY KEY (kind,scope,id))',
   'CREATE INDEX IF NOT EXISTS cp_list ON cp_items (kind,scope,stamp DESC)',
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
@@ -38,6 +40,16 @@ function repo(query) {
         if (batch.length < 100) return
         cursor = batch.at(-1)
       }
+    },
+    // Os itens legados usam apenas o ID do projeto no escopo. Um ID ambíguo
+    // após uma importação não pode conceder acesso a nenhum dos espaços.
+    async tokenProject({ w, p }) {
+      const [row] = await rows(
+        `SELECT body FROM cp_items WHERE kind='project' AND scope=$1 AND id=$2
+          AND NOT EXISTS (SELECT 1 FROM cp_items WHERE kind='project' AND id=$2 AND scope<>$1)`,
+        [w, p],
+      )
+      return row ? JSON.parse(row.body) : null
     },
     async get(k, s, id) {
       const [r] = await rows('SELECT body FROM cp_items WHERE kind=$1 AND scope=$2 AND id=$3', [k, s, id])
@@ -140,10 +152,13 @@ export async function openStore(env = {}, emulator = null) {
       // Na primeira abertura a linha de versão ainda não existe para serializar o DDL.
       if (brain)
         await c.query("SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('cp_version'))")
-      for (const q of schema) await c.query(q)
+      for (const q of versionSchema) await c.query(q)
       const { rows } = await c.query('SELECT version FROM cp_version WHERE id=1' + (pg ? ' FOR UPDATE' : ''))
       const version = rows[0].version
       if (version < 1 || version > (brain ? currentVersion : 2)) throw Error('Versão de banco incompatível.')
+      // Usar a ordem de bloqueio de tx também no início de outra réplica. Até CREATE INDEX
+      // IF NOT EXISTS pode bloquear escritas em cp_items enquanto a versão está ocupada.
+      for (const q of itemSchema) await c.query(q)
       if (version === 1) {
         const db = repo((q, a) => c.query(q, a))
         await migrateCases(db)

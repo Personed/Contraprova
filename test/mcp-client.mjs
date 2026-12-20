@@ -49,8 +49,9 @@ export function client(root, key) {
   return { post, rpc, init, call, tool }
 }
 
-export async function mcpSite(t) {
+export async function mcpSite(t, prepare) {
   const pg = await isolatedPostgres(t)
+  if (prepare) await prepare(pg.admin)
   const f = await site(t, { env: pg.env })
   const create = (agent, access = 'coordinate', project = f.p.id) =>
     f.action('mcp-token', { action: 'create', agent, access, project })
