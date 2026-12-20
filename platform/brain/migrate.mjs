@@ -12,6 +12,8 @@ export async function migrateBrain(client, version) {
     throw Error(
       'PostgreSQL exige pgvector. Provisione CREATE EXTENSION vector na base de DATABASE_URL e inclua o schema da extensão no search_path.',
     )
+  // Um catálogo restaurado pode apontar para bibliotecas ausentes no servidor de destino.
+  await client.query("SELECT vector_dims('[1]'::vector), '[1]'::vector <-> '[0]'::vector")
   if (version < 3) {
     await client.query(migration)
     await client.query('UPDATE cp_version SET version=3 WHERE id=1')

@@ -118,3 +118,23 @@ CREATE OR REPLACE TRIGGER brain_decisions_history BEFORE UPDATE OR DELETE ON bra
   FOR EACH ROW EXECUTE FUNCTION brain_preserve_history();
 CREATE OR REPLACE TRIGGER brain_checkpoints_history BEFORE UPDATE OR DELETE ON brain_checkpoints
   FOR EACH ROW EXECUTE FUNCTION brain_preserve_history();
+
+-- O domínio só cria arestas da tarefa nova para tarefas anteriores. Proteger também cargas em lote.
+CREATE OR REPLACE FUNCTION brain_check_dependency() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (
+    WITH RECURSIVE ancestors(id) AS (
+      SELECT NEW.requires_id
+      UNION
+      SELECT d.requires_id FROM brain_dependencies d JOIN ancestors a ON a.id=d.task_id
+        WHERE d.workspace_id=NEW.workspace_id AND d.project_id=NEW.project_id
+    )
+    SELECT 1 FROM ancestors WHERE id=NEW.task_id
+  ) THEN
+    RAISE EXCEPTION 'Ciclo de dependências' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE OR REPLACE TRIGGER brain_dependencies_cycle AFTER INSERT OR UPDATE ON brain_dependencies
+  FOR EACH ROW EXECUTE FUNCTION brain_check_dependency();

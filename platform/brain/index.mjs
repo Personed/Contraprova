@@ -1,4 +1,5 @@
 import { choice, line, log, object, requireThat as check } from '../common.mjs'
+import { tasks } from './tasks.mjs'
 import { memory } from './memory.mjs'
 import { reservations } from './locks.mjs'
 
@@ -58,5 +59,5 @@ export async function brainFor(db, query, identity) {
     return result
   }
   const ctx = { rows, one, agent, role, command }
-  return { ...memory(ctx), ...reservations(ctx) }
+  return { ...memory(ctx), ...reservations(ctx), ...tasks(ctx) }
 }

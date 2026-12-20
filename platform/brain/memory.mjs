@@ -3,6 +3,10 @@ import { id, integer, line, object, requireThat as check, str } from '../common.
 export function vectorArgs(value) {
   if (value === undefined) return [null, null, null]
   object(value, 250000)
+  check(
+    Object.keys(value).every((field) => ['model', 'dimensions', 'values'].includes(field)),
+    'Vetor inválido.',
+  )
   const { model, dimensions, values } = value
   check(line(model, 100) === model, 'Modelo inválido.')
   integer(dimensions, 1, 16000)
@@ -10,6 +14,18 @@ export function vectorArgs(value) {
   for (const n of values)
     check(Number.isFinite(n) && Number.isFinite(Math.fround(n)), 'Componente inválido do vetor.')
   return [JSON.stringify(values), model, dimensions]
+}
+
+export async function latestCheckpoint(one, taskId) {
+  return (
+    (await one(
+      `SELECT id, task_id AS "taskId", decision_id AS "decisionId", revision,
+            author, generation, progress, summary
+       FROM brain_checkpoints WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3
+       ORDER BY revision DESC LIMIT 1`,
+      [taskId],
+    )) ?? null
+  )
 }
 
 export function memory({ command, agent, one, rows }) {

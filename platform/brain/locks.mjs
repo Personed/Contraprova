@@ -1,4 +1,5 @@
 import { integer, line, requireThat as check } from '../common.mjs'
+import { latestCheckpoint } from './memory.mjs'
 
 const eligible = `
   t.workspace_id=$1 AND t.project_id=$2 AND t.status <> 'done'
@@ -18,12 +19,13 @@ const ttl = (seconds = 900) => integer(seconds, 1, 3600)
 
 // Bloquear antes de conferir a identidade. Cada escrita revalida o prazo pelo relógio do PostgreSQL.
 export async function lockedTask({ one, role, agent }, { taskId, generation, version }, complete = false) {
+  check(line(taskId, 24) === taskId, 'Tarefa inválida.')
   const task = await one(
     `SELECT t.version, t.status, t.decision_id AS "decisionId", l.generation, l.holder
      FROM brain_tasks t JOIN brain_locks l
        ON l.workspace_id=t.workspace_id AND l.project_id=t.project_id AND l.task_id=t.id
      WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.id=$3 FOR UPDATE OF t,l`,
-    [line(taskId, 24)],
+    [taskId],
   )
   check(task?.status === 'in_progress' && task.generation === integer(generation, 1), stale, 409)
   check(task.version === integer(version, 1), 'Versão desatualizada da tarefa.', 409)
@@ -62,7 +64,7 @@ export function reservations(ctx) {
         const task = await one(
           `UPDATE brain_tasks t SET status='in_progress', version=version+1
          WHERE t.id=$3 AND ${eligible}
-         RETURNING id AS "taskId", decision_id AS "decisionId", status, version, progress`,
+         RETURNING id AS "taskId", decision_id AS "decisionId", title, status, version, progress`,
           [candidate.id],
         )
         check(task, 'Tarefa indisponível.', 409)
@@ -78,6 +80,7 @@ export function reservations(ctx) {
         check(lock, 'Tarefa já reservada.', 409)
         return {
           ...task,
+          checkpoint: await latestCheckpoint(one, task.taskId),
           holder: agent,
           generation: lock.generation,
           expiresAt: lock.expires_at.toISOString(),

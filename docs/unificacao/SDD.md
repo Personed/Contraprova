@@ -4,7 +4,7 @@
 
 [Plano de execução](TASKS.md) · [Integridade](P0.md) · [Validação](VALIDACAO.md) · [Aceite comercial](https://github.com/Personed/Contraprova/issues/26)
 
-**A única frente liberada agora é o M0.** Suspender qualquer nova funcionalidade enquanto [#1](https://github.com/Personed/Contraprova/issues/1), [#2](https://github.com/Personed/Contraprova/issues/2) e [#3](https://github.com/Personed/Contraprova/issues/3) não estiverem resolvidas com evidências e o [M0](https://github.com/Personed/Contraprova/milestone/1) encerrado. Reabrir um P0 devolve a entrega a esse estado.
+O [M0](https://github.com/Personed/Contraprova/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Contraprova/pull/27). A próxima etapa é o [Brain embutido no PostgreSQL](M2.md). Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
 
 ## 1. O que a primeira venda precisa comprovar
 

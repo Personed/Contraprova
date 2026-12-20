@@ -39,6 +39,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | Guia | Conteúdo |
 | --- | --- |
 | [Plano da v1.0 Comercial](docs/unificacao/TASKS.md) | [Integridade P0](docs/unificacao/P0.md) antes de qualquer funcionalidade, [Brain em Node 24 e PostgreSQL, MCP por projeto](docs/unificacao/SDD.md) e [aceite com Stripe BRL](docs/unificacao/VALIDACAO.md) |
+| [Brain embutido](docs/unificacao/M2.md) | Decisões, busca, reservas e checkpoints no PostgreSQL. O acesso externo por projeto pertence ao M3 |
 | [Publicação na Vertra Cloud](docs/VERTRACLOUD.md) | Variáveis, banco, rede, primeiro acesso, atualização e recuperação |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |
 | [Executor](docs/EXECUTOR.md) | Docker, autorização de commits e ensaio reproduzível |
