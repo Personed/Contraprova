@@ -1,3 +1,5 @@
+import { changePolicy, policyOf, same } from './checks.mjs'
+import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf } from './evidence.mjs'
 import {
   id,
   token,
@@ -102,6 +104,7 @@ export async function createProject(db, ctx, b) {
 }
 export async function configure(db, ctx, p, b, env) {
   may(ctx, 'owner')
+  const previous = policyOf(p)
   if (b.name) p.name = line(b.name, 65)
   if (b.base) {
     p.base = line(b.base, 70)
@@ -118,7 +121,8 @@ export async function configure(db, ctx, p, b, env) {
   for (const k of ['inputRate', 'outputRate']) if (b[k] !== undefined) p[k] = integer(b[k], 0, 100000000)
   for (const k of ['blockAudit', 'requireRuns', 'parallel', 'autoAI'])
     if (b[k] !== undefined) p[k] = choice(b[k], [true, false])
-  await db.put('project', ctx.ws.id, p.id, p)
+  if (!same(previous, policyOf(p))) await changePolicy(db, p)
+  else await db.put('project', ctx.ws.id, p.id, p)
   await log(db, ctx.ws.id, ctx.actor, 'Atualizou políticas e integração', p.name)
   return cleanProject(p)
 }
@@ -131,7 +135,7 @@ export async function workerKey(db, ctx, p, revoke) {
     p.workerHash = hash(raw)
     await db.put('runner', '', p.workerHash, { w: p.w, p: p.id })
   }
-  await db.put('project', p.w, p.id, p)
+  await changePolicy(db, p)
   await log(db, p.w, ctx.actor, revoke ? 'Revogou chave do executor' : 'Gerou chave do executor', p.name)
   return { key: revoke ? null : raw }
 }
@@ -163,6 +167,7 @@ export async function changeRule(db, ctx, p, b) {
     }
     check((await approved(db, p)).length < 25, 'Limite de 25 regras aprovadas simultâneas.', 409)
   }
+  if (value === 'approved' || r.status === 'approved') await changePolicy(db, p)
   r.status = value
   r.reviewer = ctx.actor
   r.reviewed = now()
@@ -182,19 +187,22 @@ export function reportOf(value) {
       unit,
       expected,
       branches,
-      rows: rows.map(({ mask, value, error }) => (value === null ? { mask, value, error } : { mask, value })),
+      rows: rows.map(({ mask, value, error }) => {
+        check(value === null || error == null, 'Medição com valor e erro simultâneos.', 422)
+        return value === null ? { mask, value, error } : { mask, value }
+      }),
     }
     analyze(r)
     if (commits) {
       check(
         Array.isArray(commits) &&
           commits.length === branches.length + 1 &&
-          commits.every((v) => typeof v === 'string' && /^[a-f0-9]{40,64}$/.test(v)),
+          commits.every((v) => typeof v === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(v)),
         'Hashes inválidos.',
       )
       r.commits = commits
     }
-    if (repeat) r.repeat = integer(repeat, 1, 5)
+    if (repeat !== undefined) r.repeat = integer(repeat, 1, 5)
     return r
   } catch {
     check(false, 'Relatório contraprova/1 inválido. Confira a regra e os subconjuntos.', 422)
@@ -216,7 +224,9 @@ async function metric(db, p, name, delta) {
   for (const [k, v] of Object.entries(delta)) stats[k] += v
   return db.put('metric', p.id, key, stats)
 }
-export async function record(db, p, actor, b, source = 'upload') {
+export async function record(db, p, actor, b, job = null) {
+  const source = job ? 'worker' : 'upload'
+  const seq = await nextSequence(db, p.id)
   const report = reportOf(b.report),
     s = analyze(report)
   const rule = b.ruleId ? await db.get('rule', p.id, line(b.ruleId, 24)) : null
@@ -240,6 +250,8 @@ export async function record(db, p, actor, b, source = 'upload') {
     report,
     agents,
     source,
+    scope: scopeFor(p, rule, report, job, b.adapter, b.parents),
+    started: job ? job.started : seq,
     summary: {
       status: s.status,
       comparison: s.comparison,
@@ -251,7 +263,7 @@ export async function record(db, p, actor, b, source = 'upload') {
       finalPassed: s.finalPassed,
     },
     pr: b.pr ?? null,
-    job: b.job || null,
+    job: job?.id || null,
     totalCents: integer(b.totalCents ?? 0, 0, 1e9),
     repairCents: integer(b.repairCents ?? 0, 0, 1e9),
   }
@@ -266,77 +278,40 @@ export async function record(db, p, actor, b, source = 'upload') {
       repair: split(row.repairCents),
     })
   }
-  if (s.comparison === 'regression') {
-    const key = rule?.id || hash(report.rule + JSON.stringify(report.branches))
-    const prev = await db.get('open', p.id, key)
-    const issue = prev || {
-      id: id(),
-      key,
-      title: report.rule,
-      firstRun: row.id,
-      opened: now(),
-      ruleId: row.ruleId,
-    }
-    Object.assign(issue, { lastRun: row.id, last: now(), status: 'open', minimal: row.summary.minimal })
-    await db.put('open', p.id, key, issue)
-    await db.put('finding', p.id, issue.id, issue)
-  }
+  if (s.comparison === 'regression') await addOccurrence(db, p.id, row, s, seq)
   await log(db, p.w, actor, 'Mediu ' + s.status, report.rule)
   return db.put('run', p.id, row.id, row)
 }
 export async function regression(db, ctx, p, b) {
   may(ctx)
+  choice(b.action, ['protect', 'resolve', 'map'])
+  if (b.action !== 'protect') return resolveCase(db, ctx, p, b)
   const issue = await db.get('finding', p.id, line(b.issueId, 24))
   check(issue?.status === 'open', 'Regressão não está aberta.', 409)
   const run = await db.get('run', p.id, issue.lastRun)
-  choice(b.action, ['protect', 'resolve'])
-  if (b.action === 'protect') {
-    check(!issue.protectedBy, 'Já existe uma proteção para este caso.', 409)
-    const rule = issue.ruleId ? await db.get('rule', p.id, issue.ruleId) : null
-    if (rule && rule.status === 'approved') issue.protectedBy = rule.id
-    else {
-      const draft = await createRule(
-        db,
-        p,
-        ctx.actor,
-        {
-          name: run.title,
-          expected: run.report.expected,
-          unit: run.report.unit,
-          input: rule?.input || object(b.input),
-          description: 'Reprodução da divergência ' + run.id + '. ' + (rule?.description || ''),
-        },
-        { from: run.id },
-      )
-      issue.protectedBy = draft.id
-    }
-  } else {
-    const proof = await db.get('run', p.id, line(b.runId, 24))
-    const expectedRule = issue.protectedBy || issue.ruleId
-    check(
-      expectedRule &&
-        proof &&
-        proof.ruleId === expectedRule &&
-        (run.source !== 'worker' || proof.source === 'worker') &&
-        proof.summary.status === 'passed' &&
-        proof.at >= issue.last,
-      'Proteja o caso e selecione uma execução posterior aprovada da mesma regra.',
-      409,
+  check(!issue.reviewRequired, 'Histórico exige revisão.', 409)
+  check(!issue.protectedBy, 'Já existe uma proteção para este caso.', 409)
+  const rule = issue.ruleId ? await db.get('rule', p.id, issue.ruleId) : null
+  if (rule && rule.status === 'approved') issue.protectedBy = rule.id
+  else {
+    const draft = await createRule(
+      db,
+      p,
+      ctx.actor,
+      {
+        name: run.title,
+        expected: run.report.expected,
+        unit: run.report.unit,
+        input: rule?.input || object(b.input),
+        description: 'Reprodução da divergência ' + run.id + '. ' + (rule?.description || ''),
+      },
+      { from: run.id },
     )
-    const protectedRule = await db.get('rule', p.id, expectedRule)
-    check(protectedRule?.status === 'approved', 'Aprove a regra primeiro.', 409)
-    issue.status = 'resolved'
-    issue.closed = now()
-    issue.resolvedBy = proof.id
-    await db.remove('open', p.id, issue.key)
+    issue.protectedBy = draft.id
+    if (!issue.ruleId) issue.scope.contract = contractOf(draft)
   }
-  await log(
-    db,
-    p.w,
-    ctx.actor,
-    b.action === 'protect' ? 'Vinculou regressão à regra' : 'Registrou correção',
-    issue.title,
-  )
+  await db.put('open', p.id, issue.key, issue)
+  await log(db, p.w, ctx.actor, 'Vinculou regressão à regra', issue.title)
   return db.put('finding', p.id, issue.id, issue)
 }
 export async function manualAudit(db, ctx, p, b) {
@@ -355,14 +330,12 @@ export async function manualAudit(db, ctx, p, b) {
 export async function propose(store, env, p, actor, prompt, fetcher, source) {
   env = aiEnv(env, await store.tx((db) => db.get('space', '', p.w)))
   const knowledge = await store.tx(async (db) =>
-    (await approved(db, p))
-      .slice(0, 15)
-      .map(({ name, expected, unit, description }) => ({
-        name,
-        expected,
-        unit,
-        description: description.slice(0, 180),
-      })),
+    (await approved(db, p)).slice(0, 15).map(({ name, expected, unit, description }) => ({
+      name,
+      expected,
+      unit,
+      description: description.slice(0, 180),
+    })),
   )
   const a = await generate(env, p, { adapter: p.spec, knowledge, request: prompt }, fetcher)
   return store.tx(async (db) => {

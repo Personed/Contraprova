@@ -10,6 +10,20 @@ jobs:
   verificar:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cp
+          POSTGRES_PASSWORD: cp-test
+          POSTGRES_DB: contraprova_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U cp -d contraprova_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -21,6 +35,8 @@ jobs:
       - name: Instalar dependências travadas
         run: npm ci --ignore-scripts --no-fund --no-audit
       - name: Verificar regras, painel, banco e integrações
+        env:
+          CP_TEST_POSTGRES: postgresql://cp:cp-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/contraprova_test
         run: npm test
       - name: Executar o exemplo sintético no Docker
         run: |

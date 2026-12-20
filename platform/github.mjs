@@ -16,6 +16,7 @@ import {
   project,
   context,
 } from './common.mjs'
+import { batchOf, saveBatch, refreshBatch, retireCheck, currentJob, policyOf, same } from './checks.mjs'
 import { approved, propose } from './projects.mjs'
 import { audit, auditBlocks } from '../lib/audit.mjs'
 import { enqueue, ref, outcome } from './jobs.mjs'
@@ -130,6 +131,11 @@ export function github(env, store, fetcher = fetch) {
   }
   async function disconnect(db, p, actor) {
     if (p.github) await db.remove('binding', '', String(p.github.repoId))
+    for await (const { value: batch } of db.scan('checkBatch', p.id)) {
+      await db.remove('checkBatch', p.id, String(batch.pr))
+      if (batch.pending) await db.remove('task', '', batch.pending)
+      if (batch.jobId) await db.remove('task', '', batch.jobId)
+    }
     delete p.github
     p.proof = token()
     await db.put('project', p.w, p.id, p)
@@ -148,7 +154,7 @@ export function github(env, store, fetcher = fetch) {
     const expected = 'sha256=' + createHmac('sha256', env.GITHUB_WEBHOOK_SECRET).update(raw).digest('hex')
     check(equal(headers['x-hub-signature-256'], expected), 'Assinatura inválida.', 401)
     const type = headers['x-github-event']
-    if (!['pull_request', 'installation', 'installation_repositories'].includes(type))
+    if (!['pull_request', 'push', 'installation', 'installation_repositories'].includes(type))
       return { ignored: true }
     const e = JSON.parse(raw)
     if (
@@ -165,11 +171,21 @@ export function github(env, store, fetcher = fetch) {
         return { ok: true }
       })
     }
+
     if (
-      type !== 'pull_request' ||
-      !['opened', 'reopened', 'synchronize', 'ready_for_review', 'labeled', 'unlabeled', 'closed'].includes(
-        e.action,
-      )
+      type !== 'push' &&
+      (type !== 'pull_request' ||
+        ![
+          'opened',
+          'reopened',
+          'synchronize',
+          'ready_for_review',
+          'converted_to_draft',
+          'edited',
+          'labeled',
+          'unlabeled',
+          'closed',
+        ].includes(e.action))
     )
       return { ignored: true }
     return store.tx(async (db) => {
@@ -182,43 +198,190 @@ export function github(env, store, fetcher = fetch) {
         !p?.github ||
         p.github.install !== e.installation?.id ||
         p.github.repo !== nameOf(e.repository.full_name) ||
-        e.pull_request.base.ref !== p.base
+        p.github.repoId !== e.repository.id
+      )
+        return { ignored: true }
+      const push = type === 'push'
+      const pr = e.pull_request
+      if (
+        push
+          ? e.ref !== 'refs/heads/' + p.base
+          : pr.base.ref !== p.base && e.changes?.base?.ref?.from !== p.base
       )
         return { ignored: true }
       await db.put('githubEvent', '', event, { at: now() })
       await db.clean('githubEvent', Date.now() - 86400000 * 30)
-      if (e.pull_request.draft || e.pull_request.head.repo?.id !== p.github.repoId) return { ignored: true }
-      const task = {
-        id: event,
-        type: 'pr',
-        repoId: p.github.repoId,
-        p: p.id,
-        w: p.w,
-        attempts: 0,
-        pr: integer(e.number, 1),
-        sha: ref(e.pull_request.head.sha),
-        action: e.action,
+      const targets = new Set()
+      let reconciling = false
+      const eligible =
+        !push &&
+        pr.base.ref === p.base &&
+        pr.head.repo?.id === p.github.repoId &&
+        !pr.draft &&
+        e.action !== 'closed'
+      if (eligible) targets.add(integer(e.number, 1))
+      for await (const { value: batch } of db.scan('checkBatch', p.id)) {
+        // Uma releitura antes da publicação pode já ter incorporado o push.
+        if (push && e.after && e.after === batch.base) continue
+        // Se nenhum dos dois extremos coincide, pode ser uma entrega atrasada
+        // ou um avanço com eventos perdidos. Conferir antes de gastar outra cota.
+        if (push && batch.generation && batch.base && e.before && e.before !== batch.base) {
+          const id = hash(JSON.stringify([p.id, batch.pr, batch.generation, event]))
+          await db.put('task', '', id, {
+            id,
+            type: 'reconcile',
+            p: p.id,
+            w: p.w,
+            repoId: p.github.repoId,
+            install: p.github.install,
+            pr: batch.pr,
+            generation: batch.generation,
+            attempts: 0,
+          })
+          reconciling = true
+          continue
+        }
+        if (
+          push ||
+          batch.pr === e.number ||
+          batch.heads?.some((h) => h.pr === e.number) ||
+          (p.parallel && eligible && (batch.heads?.length || 0) < 5)
+        )
+          targets.add(batch.pr)
       }
-      await db.put('task', '', event, task)
-      return { ok: true }
+      for (const target of targets)
+        await refreshBatch(
+          db,
+          p,
+          target,
+          push ? 'A referência da base mudou.' : 'A composição dos PRs mudou.',
+        )
+      return targets.size || reconciling ? { ok: true } : { ignored: true }
     })
   }
-  async function processTask(task) {
-    const p = await store.tx((db) => db.get('project', task.w, task.p))
-    if (!p?.github || (task.repoId || task.checks?.repoId) !== p.github.repoId) return
-    const gh = p.github,
-      root = '/repos/' + gh.repo
-    const access = await installation(gh.install, gh.repoId)
-    if (task.type === 'publish') {
-      const conclusion =
-        task.status === 'passed'
-          ? 'success'
-          : task.status === 'failed'
-            ? 'failure'
-            : task.status === 'canceled'
-              ? 'cancelled'
-              : 'action_required'
-      return api(root + '/check-runs/' + task.checks.checkId, access, 'PATCH', {
+
+  // Reconstruir a mesma composição em cada leitura. Ausência de dados é
+  // diferente de um PR explicitamente fechado ou transferido para outra base.
+  async function snapshot(p, target, get) {
+    const valid = (pr) => {
+      check(
+        pr &&
+          Number.isSafeInteger(pr.number) &&
+          ['open', 'closed'].includes(pr.state) &&
+          typeof pr.draft === 'boolean' &&
+          typeof pr.base?.ref === 'string' &&
+          pr.head &&
+          (pr.head.repo === null || Number.isSafeInteger(pr.head.repo?.id)),
+        'Leitura incompleta do PR.',
+        502,
+      )
+      return (
+        pr.state === 'open' && !pr.draft && pr.base.ref === p.base && pr.head.repo?.id === p.github.repoId
+      )
+    }
+    const pr = await get('/pulls/' + target)
+    check(pr.number === target, 'PR divergente.', 502)
+    if (!valid(pr)) return null
+    const heads = [summarize(pr)]
+    const base = ref(pr.base.sha)
+    if (p.parallel) {
+      const list = await get('/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base))
+      check(
+        Array.isArray(list) && (list.length === 100 || list.some((x) => x.number === target)),
+        'Lista incompleta de PRs.',
+        502,
+      )
+      const listed = list.find((x) => x.number === target)
+      check(
+        new Set(list.map((x) => x.number)).size === list.length &&
+          (!listed || (valid(listed) && listed.base.sha === base && same(summarize(listed), heads[0]))),
+        'Leituras divergentes do PR alvo.',
+        502,
+      )
+      for (const x of list) {
+        if (heads.length >= 5) break
+        if (
+          x.number === target ||
+          !valid(x) ||
+          x.head.sha === base ||
+          heads.some((h) => h.sha === x.head.sha)
+        )
+          continue
+        const item = await get('/pulls/' + integer(x.number, 1))
+        check(
+          valid(item) &&
+            item.number === x.number &&
+            item.base.sha === base &&
+            x.base.sha === base &&
+            same(summarize(item), summarize(x)),
+          'PR alterado durante a leitura.',
+          502,
+        )
+        heads.push(summarize(item))
+      }
+    }
+    const branch = await get('/git/ref/heads/' + p.base.split('/').map(encodeURIComponent).join('/'))
+    check(
+      branch.ref === 'refs/heads/' + p.base &&
+        branch.object?.type === 'commit' &&
+        ref(branch.object.sha) === base,
+      'Base divergente durante a consulta.',
+      502,
+    )
+    return { pr, base, heads }
+  }
+
+  const rulesOf = async (db, p) => (await approved(db, p)).map((r) => r.id).sort()
+  const owned = async (db, task) => (await db.get('task', '', task.id))?.claim === task.claim
+  const suspended = {
+    status: 'completed',
+    conclusion: 'action_required',
+    output: {
+      title: 'Revisão desatualizada',
+      summary: 'A composição mudou ou não pôde ser confirmada. Exija nova análise.',
+    },
+  }
+
+  async function publish(task, p, get, patch) {
+    const c = task.checks
+    const locallyCurrent = () =>
+      store.tx(async (db) => {
+        if (!(await owned(db, task))) return false
+        const curr = await db.get('project', p.w, p.id)
+        const job = await db.get('job', p.id, task.id)
+        return (
+          (await currentJob(db, curr, job)) &&
+          same(job.checks, c) &&
+          job.status === task.status &&
+          same(c.rules, await rulesOf(db, curr)) &&
+          (job.status !== 'passed' ||
+            (job.receipt && job.runs?.length === c.rules.length && c.rules.length > 0 && !c.blocking))
+        )
+      })
+    const valid = async () => {
+      const view = await snapshot(p, c.pr, get)
+      return view && view.base === c.base && same(view.heads, c.heads) && (await locallyCurrent())
+    }
+    const invalidate = () =>
+      store.tx(async (db) => {
+        const curr = await db.get('project', p.w, p.id)
+        if (curr?.github?.repoId !== c.repoId) return
+        const batch = await batchOf(db, curr, c.pr)
+        if (batch?.generation === c.generation && batch.jobId === task.id) {
+          await refreshBatch(db, curr, c.pr, 'Revisão desatualizada ao publicar.')
+        } else {
+          // Uma requisição antiga pode ter terminado DEPOIS de o outro publicador
+          // retirar o seu Check. Compensar apenas o ID dessa geração.
+          await retireCheck(db, curr, c.checkId)
+        }
+      })
+    if (!c.generation) return patch(c.checkId, suspended)
+    if (!(await locallyCurrent())) return
+    if (!(await valid())) return invalidate()
+    const conclusion =
+      { passed: 'success', failed: 'failure', canceled: 'cancelled' }[task.status] || 'action_required'
+    try {
+      await patch(c.checkId, {
         status: 'completed',
         conclusion,
         output: {
@@ -226,46 +389,75 @@ export function github(env, store, fetcher = fetch) {
           summary: safe(task.note),
         },
       })
-    }
-    const pr = await api(root + '/pulls/' + task.pr, access)
-    if (pr.head.sha !== task.sha || pr.head.repo?.id !== gh.repoId || pr.base.ref !== p.base || pr.draft)
-      return
-    if (task.action === 'closed' || pr.state !== 'open') {
-      await store.tx(async (db) => {
-        for (const q of await db.list('queue', p.id)) {
-          const j = await db.get('job', p.id, q.id)
-          if (j?.heads.some((h) => h.pr === task.pr))
-            await outcome(db, j, 'canceled', 'Um dos PRs foi encerrado.')
+      if (conclusion === 'success' && !(await valid())) await invalidate()
+    } catch (error) {
+      // PATCH pode ter sido aplicado mesmo em caso de timeout. Nunca deixar um
+      // sucesso sem confirmação aguardando uma retentativa da leitura.
+      if (conclusion === 'success') {
+        try {
+          await patch(c.checkId, suspended)
+        } catch {
+          await store.tx((db) => retireCheck(db, p, c.checkId))
         }
-      })
-      return
+      }
+      throw error
     }
+  }
+
+  async function reconcile(db, p, task, view) {
+    const batch = await batchOf(db, p, task.pr)
+    if (batch?.generation !== task.generation) return
+    if (view && view.base === batch.base && same(view.heads, batch.heads)) return
+    // null indica um alvo inelegível. Sem confirmação após as tentativas,
+    // retirar o Check e solicitar nova análise.
+    await refreshBatch(db, p, task.pr, 'Base ou participantes sem confirmação.', view === null)
+  }
+
+  async function processTask(task) {
+    const p = await store.tx((db) => db.get('project', task.w, task.p))
+    if (
+      !p?.github ||
+      (task.repoId || task.checks?.repoId) !== p.github.repoId ||
+      (task.install && task.install !== p.github.install)
+    )
+      return
+    const gh = p.github,
+      root = '/repos/' + gh.repo
+    const access = await installation(gh.install, gh.repoId)
+    const get = (path) => api(root + path, access)
+    const patch = (id, body) => api(root + '/check-runs/' + integer(id, 1), access, 'PATCH', body)
+    if (task.type === 'retire') return patch(task.checkId, suspended)
+    if (task.type === 'publish') return publish(task, p, get, patch)
+    if (task.type === 'reconcile') {
+      const view = await snapshot(p, task.pr, get)
+      return store.tx(async (db) => {
+        if (await owned(db, task)) await reconcile(db, p, task, view)
+      })
+    }
+    const pending = async (db) =>
+      (await owned(db, task)) && (await batchOf(db, p, task.pr))?.pending === task.id
+    if (!task.generation) {
+      return store.tx(async (db) => {
+        if (!(await batchOf(db, p, task.pr)))
+          await refreshBatch(db, p, task.pr, 'Atualização do formato de Check.')
+      })
+    }
+    if (!(await store.tx(pending))) return
+    const view = await snapshot(p, task.pr, get)
+    if (!view)
+      return store.tx(async (db) => {
+        if (await pending(db)) await refreshBatch(db, p, task.pr, 'PR fora da base ou encerrado.', true)
+      })
+    const { pr, base, heads } = view
     const files = []
     for (let page = 1; page <= 3; page++) {
-      const batch = await api(root + '/pulls/' + task.pr + '/files?per_page=100&page=' + page, access)
+      const batch = await get('/pulls/' + task.pr + '/files?per_page=100&page=' + page)
       files.push(...batch)
       if (batch.length < 100) break
     }
-    const analysis = audit(files, { unlisted: Math.max(0, (pr.changed_files || 0) - files.length) })
-    const heads = [summarize(pr)]
-    if (p.parallel) {
-      const open = await api(
-        root + '/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base),
-        access,
-      )
-      for (const x of open)
-        if (
-          heads.length < 5 &&
-          !x.draft &&
-          x.head.repo?.id === gh.repoId &&
-          x.base.sha === pr.base.sha &&
-          x.head.sha !== pr.base.sha &&
-          !heads.some((h) => h.sha === x.head.sha)
-        )
-          heads.push(summarize(x))
-    }
-    if (await store.tx((db) => db.get('review', p.id, task.id))) return
-    const hasRules = await store.tx(async (db) => (await approved(db, p)).length > 0)
+    const analysis = audit(files, { unlisted: Math.max(0, integer(pr.changed_files, 0) - files.length) })
+    const rules = await store.tx((db) => rulesOf(db, p))
+    const hasRules = rules.length > 0
     const blocking = p.blockAudit && auditBlocks(analysis)
     const run = hasRules && p.workerHash
     const summary =
@@ -301,54 +493,99 @@ export function github(env, store, fetcher = fetch) {
           )
           .join('\n'),
     }
-    const checkRun = await api(root + '/check-runs', access, 'POST', {
-      name: 'Contraprova',
-      head_sha: task.sha,
-      external_id: task.id,
-      ...state,
-      output,
-    })
+
+    if (!(await store.tx(pending))) return
+    // Um POST pode ter chegado ao GitHub antes da queda da conexão. Recuperar
+    // pelo identificador da geração antes de abrir outro Check ou debitar cota.
+    let checkRun
+    if (task.attempts > 1) {
+      const previous = await get(
+        '/commits/' + pr.head.sha + '/check-runs?check_name=Contraprova&filter=all&per_page=100',
+      )
+      check(Array.isArray(previous.check_runs), 'Checks indisponíveis.', 502)
+      checkRun = previous.check_runs.find(
+        (c) =>
+          c.external_id === task.id &&
+          c.head_sha === pr.head.sha &&
+          String(c.app?.id) === String(env.GITHUB_APP_ID),
+      )
+      check(
+        checkRun || previous.total_count === previous.check_runs.length,
+        'Leitura parcial de Checks.',
+        502,
+      )
+    }
+    if (!checkRun)
+      checkRun = await api(root + '/check-runs', access, 'POST', {
+        name: 'Contraprova',
+        head_sha: pr.head.sha,
+        external_id: task.id,
+        ...state,
+        output,
+      })
+    const checkId = integer(checkRun.id, 1)
+    const checks = {
+      repoId: gh.repoId,
+      repo: gh.repo,
+      install: gh.install,
+      pr: task.pr,
+      ref: p.base,
+      base,
+      heads,
+      rules,
+      policy: policyOf(p),
+      generation: task.generation,
+      checkId,
+      blocking,
+    }
     const review = {
       id: task.id,
       at: now(),
       pr: task.pr,
-      sha: task.sha,
+      sha: pr.head.sha,
       title: ('#' + task.pr + ' ' + pr.title).slice(0, 160),
       ...analysis,
-      checkId: checkRun.id,
+      checkId,
       heads,
       summary,
     }
     try {
-      await store.tx(async (db) => {
+      const created = await store.tx(async (db) => {
         const current = await db.get('project', p.w, p.id)
-        check(current?.github?.repoId === gh.repoId, 'Vínculo expirado.', 409)
-        await charge(db, await db.get('space', '', p.w))
-        for (const q of await db.list('queue', p.id)) {
-          const j = await db.get('job', p.id, q.id)
-          if (j?.heads.some((h) => h.pr === task.pr && (h.sha !== task.sha || j.heads[0].pr === task.pr)))
-            await outcome(db, j, 'canceled', 'Nova análise solicitada.')
+        if (
+          !(await pending(db)) ||
+          current?.github?.repoId !== gh.repoId ||
+          !same(policyOf(current), checks.policy) ||
+          !same(rules, await rulesOf(db, current))
+        ) {
+          if (current?.github?.repoId === gh.repoId) await retireCheck(db, p, checkId)
+          return false
         }
-        if (run)
-          await enqueue(db, p, 'GitHub', {
-            base: pr.base.sha,
-            heads,
-            checks: { repoId: gh.repoId, checkId: checkRun.id, blocking },
-          })
+        await charge(db, await db.get('space', '', p.w))
+        const job = run ? await enqueue(db, p, 'GitHub', { base, heads, checks }) : null
+        await saveBatch(db, p, {
+          pr: task.pr,
+          generation: task.generation,
+          heads,
+          base,
+          checkId,
+          jobId: job?.id,
+        })
         await db.put('review', p.id, review.id, review)
         await log(db, p.w, 'GitHub', 'Auditou PR', review.title)
+        return true
       })
-    } catch (e) {
-      await api(root + '/check-runs/' + checkRun.id, access, 'PATCH', {
-        status: 'completed',
-        conclusion: 'action_required',
+      if (!created) return
+    } catch (error) {
+      await patch(checkId, {
+        ...suspended,
         output: {
           title: 'Análise suspensa',
-          summary: e.status === 429 ? 'Limite mensal atingido.' : 'Confira as configurações no painel.',
+          summary: error.status === 429 ? 'Limite mensal atingido.' : 'Confira as configurações no painel.',
         },
       })
-      if (e.status === 429) return
-      throw e
+      if (error.status === 429) return
+      throw error
     }
     if (p.autoAI) {
       const prompt = {
@@ -364,35 +601,41 @@ export function github(env, store, fetcher = fetch) {
       }
     }
   }
-  async function tick() {
+
+  async function tick(at = Date.now()) {
     const task = await store.tx(async (db) => {
-      const t = (await db.list('task', '', 500)).reverse().find((x) => !x.until || x.until < Date.now())
-      if (t) {
-        t.until = Date.now() + 240000
-        t.attempts++
-        await db.put('task', '', t.id, t)
-      }
-      return t
+      const next = await db.dueTask(at)
+      if (!next) return null
+      next.claim = token()
+      next.attempts++
+      await db.put('task', '', next.id, next, at + 240000)
+      return next
     })
     if (!task) return false
     try {
       await processTask(task)
-      await store.tx((db) => db.remove('task', '', task.id))
+      await store.tx(async (db) => {
+        if (await owned(db, task)) await db.remove('task', '', task.id)
+      })
     } catch (e) {
       await store.tx(async (db) => {
+        if (!(await owned(db, task))) return
         if (task.attempts < 3) {
-          task.until = Date.now() + task.attempts * 30000
-          await db.put('task', '', task.id, task)
-        } else {
-          await db.remove('task', '', task.id)
-          await log(
-            db,
-            task.w,
-            'GitHub',
-            'Falha após 3 tentativas',
-            e instanceof Problem ? e.message : 'Verifique a instalação.',
-          )
+          await db.put('task', '', task.id, task, at + task.attempts * 30000)
+          return
         }
+        await db.remove('task', '', task.id)
+        const p = await db.get('project', task.w, task.p)
+        if (task.type === 'reconcile' && p?.github?.repoId === task.repoId) await reconcile(db, p, task)
+        if (task.type === 'publish' && p?.github?.repoId === task.checks.repoId)
+          await retireCheck(db, p, task.checks.checkId)
+        await log(
+          db,
+          task.w,
+          'GitHub',
+          'Falha após 3 tentativas',
+          e instanceof Problem ? e.message : 'Verifique a instalação.',
+        )
       })
     }
     return true

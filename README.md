@@ -25,7 +25,7 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 2. Em **Regras**, escreva um exemplo ou peça uma sugestão à IA. Revise a entrada, a justificativa e o inteiro esperado. O titular aprova cada versão.
 3. Importe uma medição da CLI em **Execuções** ou agende o teste sobre os commits pelo **Executor**. A conexão com o GitHub App permite iniciar o processo pelos eventos de PR.
 4. Abra **Detalhes**. Veja as combinações mínimas com falha, os estados inconclusivos e a primeira ordem de ativação problemática. O Git usa uma ordem fixa em cada subconjunto. As ordens de ativação são simulações que consultam os estados medidos.
-5. Em **Execuções**, proteja o caso como regressão. Confirme a correção vinculando uma execução posterior inteiramente aprovada da mesma regra. Um caso aberto pelo executor exige nova evidência do executor.
+5. Em **Execuções**, proteja o caso como regressão. Use uma prova posterior da mesma regra com a matriz completa aprovada, na mesma base e ordem de mudanças. Se alguma ocorrência veio do executor, a prova também precisa vir dele. Consulte o [roteiro de integridade](docs/unificacao/P0.md).
 6. Acompanhe auditorias de testes, uso por modelo, despesas de geração e custos declarados de retrabalho. A participação de um agente em uma combinação divergente indica onde investigar. A atribuição de responsabilidade exige revisão humana.
 
 ## Quando abrir uma regressão
@@ -50,6 +50,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | Comando | Cobertura |
 | --- | --- |
 | `npm test` | Git, matriz, sessão, equipes, API, painel em DOM simulado, SQLite, PostgreSQL embarcado e integrações com respostas controladas |
+| `CP_TEST_POSTGRES` e `npm test` | Adiciona os testes concorrentes e de migração do M0 em um PostgreSQL descartável. A CI fornece esse banco |
 | `npm run smoke` | Verifica o manifesto de publicação, inicia o servidor com banco temporário e valida cadastro, sessão e conteúdo público |
 | `npm run demo` | Refaz quatro matrizes em Git, verifica o resultado e atualiza os dados sintéticos em `web/demo.json` |
 | `node offline.mjs` | Gera `Contraprova.html` para abrir o laboratório sem servidor |

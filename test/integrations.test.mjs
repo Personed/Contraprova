@@ -50,6 +50,7 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
     number,
     title: 'Teste ' + number,
     state: 'open',
+    draft: false,
     user: { login: 'teste' },
     labels: [{ name: 'agent:agente' + number }],
     head: { sha: String(number).repeat(40), repo: { id: 3 } },
@@ -64,7 +65,9 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
       return reply({ id: 3, full_name: 'Org/fixture', default_branch: 'main' })
     if (path.endsWith('connect.txt'))
       return reply({ type: 'file', encoding: 'base64', content: Buffer.from(proof).toString('base64') })
-    if (path.endsWith('/pulls/1')) return reply(prs[0])
+    if (path.endsWith('/git/ref/heads/main'))
+      return reply({ ref: 'refs/heads/main', object: { type: 'commit', sha: prs[0].base.sha } })
+    if (/\/pulls\/\d+$/.test(path)) return reply(prs[Number(path.split('/').pop()) - 1])
     if (path.endsWith('/files'))
       return reply([{ filename: '.github/workflows/build.yml', patch: '+run: npm ci --ignore-scripts' }])
     if (path.endsWith('/pulls')) return reply(prs)
@@ -106,6 +109,7 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   assert.ok((await owner.request('runner/claim', {}, 200, bearer)).idle)
   const report = sample()
   report.commits = [job.base, ...job.heads.map((h) => h.sha)]
+  report.adapter = 'd'.repeat(64)
   const submission = { id: job.id, lease: job.lease, reports: [report] }
   await owner.request('runner/complete', { ...submission, lease: 'invalid' }, 409, bearer)
   await owner.request('runner/complete', submission, 200, bearer)

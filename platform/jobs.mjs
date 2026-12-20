@@ -1,4 +1,6 @@
 import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
+import { currentJob } from './checks.mjs'
+import { nextSequence } from './evidence.mjs'
 import { record, reportOf, approved } from './projects.mjs'
 import { analyze } from '../lib/matrix.mjs'
 const leaseMs = 30 * 60 * 1000
@@ -22,6 +24,9 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     p: p.id,
     w: p.w,
     actor,
+    started: await nextSequence(db, p.id),
+    repoId: p.github?.repoId ?? null,
+    spec: hash(p.spec || ''),
     at: now(),
     status: 'waiting',
     attempts: 0,
@@ -106,6 +111,7 @@ export async function runner(db, key, action, b) {
     'Execução expirada ou desconhecida.',
     409,
   )
+  if (j.checks) check(await currentJob(db, p, j), 'Geração do Check expirada.', 409)
   if (action === 'extend') {
     j.until = Date.now() + leaseMs
     await db.put('job', p.id, j.id, j)
@@ -122,6 +128,17 @@ export async function runner(db, key, action, b) {
   j.runs = []
   for (const [i, rule] of j.request.entries()) {
     const report = reportOf(b.reports[i])
+    const { parents, adapter } = b.reports[i]
+    check(
+      typeof adapter === 'string' && /^[0-9a-f]{64}$/.test(adapter),
+      'Identificação do adaptador ausente ou inválida. Atualize o executor.',
+      422,
+    )
+    check(
+      parents === undefined || (Array.isArray(parents) && parents.length === j.heads.length),
+      'Vínculos Git inválidos.',
+      422,
+    )
     check(
       JSON.stringify(report.commits) === JSON.stringify(refs) &&
         report.rule === rule.name &&
@@ -134,8 +151,16 @@ export async function runner(db, key, action, b) {
       db,
       p,
       'Executor',
-      { report, agents: j.heads.map((h) => h.agent), job: j.id, pr: j.heads[0].pr, ruleId: rule.id },
-      'worker',
+      {
+        report,
+        agents: j.heads.map((h) => h.agent),
+        job: j.id,
+        pr: j.heads[0].pr,
+        ruleId: rule.id,
+        adapter,
+        parents: parents?.map((v) => (v === null ? null : ref(v))),
+      },
+      j,
     )
     j.runs.push(row.id)
     const s = analyze(report)

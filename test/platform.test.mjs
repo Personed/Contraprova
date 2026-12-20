@@ -112,10 +112,14 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
     CP_ADAPTER: fileURLToPath(new URL('../example/adapter.mjs', import.meta.url)),
     CP_REPEAT: '1',
   }
-  for (const ledger of ['ledger', 'ledger-fix']) {
+  let issueId
+  for (const ledger of ['ledger', 'trace', 'ledger-fix']) {
     await action('job', {
       base: sha('main'),
-      heads: ['stream', 'router', ledger].map((x) => ({ sha: sha(x), agent: x })),
+      heads: (ledger === 'trace' ? [ledger] : ['stream', 'router', ledger]).map((x) => ({
+        sha: sha(x),
+        agent: x,
+      })),
     })
     const result = await promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
       env: { ...process.env, ...env },
@@ -125,12 +129,29 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
     )
     assert.equal(result.code, ledger === 'ledger' ? 1 : 0, result.stderr)
     assert.match(result.stdout, ledger === 'ledger' ? / failed/ : / passed/)
-    assert.equal((await state()).runs.length, ledger === 'ledger' ? 1 : 2)
+    const { analysis, runs } = await state()
+    if (ledger === 'ledger') {
+      issueId = analysis[0].id
+      assert.deepEqual(runs[0].summary.minimal, ['A+B+C'])
+      await action('regression', { action: 'protect', issueId })
+    } else {
+      const trace = ledger === 'trace'
+      assert.equal(runs[0].summary.count, trace ? 2 : 8)
+      const result = await action(
+        'regression',
+        { action: 'resolve', issueId, runId: runs[0].id },
+        trace ? 409 : 200,
+      )
+      if (trace) {
+        assert.match(result.error, /coverage_missing/)
+        assert.equal((await state()).analysis[0].status, 'open')
+      } else assert.equal(result.status, 'resolved')
+    }
   }
   const s = await state()
-  assert.equal(s.runs.length, 2)
+  assert.equal(s.runs.length, 3)
   assert.equal(s.runs[0].summary.status, 'passed')
-  assert.equal(s.runs[1].summary.status, 'failed')
+  assert.equal(s.runs[2].summary.status, 'failed')
   await action('key', { revoke: true })
   await assert.rejects(work(env, true), /401/)
 })

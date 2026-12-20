@@ -1,3 +1,5 @@
+import { migrateChecks } from './checks.mjs'
+import { migrateCases } from './evidence.mjs'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Pool } from 'pg'
@@ -11,6 +13,30 @@ const schema = [
 function repo(query) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
+    async dueTask(at) {
+      const [task] = await rows(
+        "SELECT body FROM cp_items WHERE kind='task' AND scope='' AND stamp<=$1 ORDER BY stamp,id LIMIT 1",
+        [at],
+      )
+      return task ? JSON.parse(task.body) : null
+    },
+    async *scan(kind, scope = null) {
+      let cursor = null
+      for (;;) {
+        const args = [kind]
+        let filter = 'kind=$1'
+        if (scope !== null) filter += ' AND scope=$' + args.push(scope)
+        if (cursor)
+          filter += ' AND (scope,id)>($' + args.push(cursor.scope) + ',$' + args.push(cursor.id) + ')'
+        const batch = await rows(
+          'SELECT scope,id,body FROM cp_items WHERE ' + filter + ' ORDER BY scope,id LIMIT 100',
+          args,
+        )
+        for (const row of batch) yield { scope: row.scope, id: row.id, value: JSON.parse(row.body) }
+        if (batch.length < 100) return
+        cursor = batch.at(-1)
+      }
+    },
     async get(k, s, id) {
       const [r] = await rows('SELECT body FROM cp_items WHERE kind=$1 AND scope=$2 AND id=$3', [k, s, id])
       return r ? JSON.parse(r.body) : null
@@ -104,11 +130,28 @@ export async function openStore(env = {}, emulator = null) {
     getClient = () => adapter
     close = () => db.close()
   }
-  const c = await getClient()
   try {
-    for (const q of schema) await c.query(q)
-  } finally {
-    c.release?.()
+    const c = await getClient()
+    try {
+      for (const q of schema) await c.query(q)
+      await c.query(pg ? 'BEGIN' : 'BEGIN IMMEDIATE')
+      const { rows } = await c.query('SELECT version FROM cp_version WHERE id=1' + (pg ? ' FOR UPDATE' : ''))
+      if (rows[0].version === 1) {
+        const db = repo((q, a) => c.query(q, a))
+        await migrateCases(db)
+        await migrateChecks(db)
+        await c.query('UPDATE cp_version SET version=2 WHERE id=1')
+      }
+      await c.query('COMMIT')
+    } catch (err) {
+      await c.query('ROLLBACK').catch(() => {})
+      throw err
+    } finally {
+      c.release?.()
+    }
+  } catch (err) {
+    await close()
+    throw err
   }
   // Nenhum acesso externo durante estas transações. Serialização também entre réplicas PostgreSQL.
   let tail = Promise.resolve()

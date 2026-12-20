@@ -2,6 +2,14 @@
 
 O servidor web mantém regras e trabalhos. Em uma máquina de confiança separada, `worker.mjs` consulta o servidor por HTTPS. O executor recebe os hashes e os dados dos cenários aprovados. Para cada combinação, cria uma cópia Git temporária e chama o adaptador com a entrada da regra. O servidor valida os commits, refaz a análise a partir das medições e guarda a evidência.
 
+## Provar a correção do mesmo caso
+
+Atualize o servidor e o executor juntos. O executor envia a impressão digital do adaptador e do modo de execução, além do pai direto de cada commit quando ele é único. Cada relatório do executor exige `adapter` com o SHA-256 em 64 caracteres hexadecimais minúsculos. Um relatório sem essa identificação ou com valor e erro simultâneos recebe HTTP 422 e pode ser reenviado enquanto a reserva estiver válida. Use a mesma imagem, o mesmo adaptador e ao menos o número de repetições da falha original. Para tornar a imagem reproduzível, fixe seu digest em `CP_DOCKER_IMAGE`.
+
+O servidor exige a mesma base, a ordem dos participantes e uma medição posterior à última falha. Um PR pode avançar dentro do mesmo repositório. Em agendamentos por SHA, commits iguais e filhos diretos são reconhecidos. Para um rebase ou squash com correspondência um a um, o titular informa a execução aprovada em **Validar correção**, abre **Revisar commits após rebase ou squash**, confere as duas listas e registra a justificativa. A revisão não encerra o caso. Volte ao caso e vincule a prova.
+
+Se a base avançou ou um participante foi absorvido por outro, repita a matriz na base original com as mudanças separadas. Não deduza integração pelo nome das branches. Uma matriz parcial ou instável não comprova a correção. Em importações sem commits, a correspondência exige os mesmos nomes e a mesma ordem. Essa evidência continua manual e jamais substitui a exigência de um executor.
+
 ## Testar o fluxo com o exemplo
 
 1. Na raiz do código do Contraprova, rode `npm ci --ignore-scripts` e `node example/create.mjs demo-git`. Escolha uma pasta nova. O exemplo cria um repositório Git sintético. Não execute o adaptador dentro do clone principal.

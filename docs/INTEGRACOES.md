@@ -5,7 +5,7 @@ O núcleo funciona sem credenciais externas. As variáveis ficam no ambiente pri
 ## GitHub App
 
 1. Crie um [GitHub App](https://github.com/settings/apps/new) com a página inicial igual a `APP_URL`. A URL do webhook é `https://seu-dominio/api/hooks/github`. Selecione envio em JSON e defina um segredo aleatório exclusivo.
-2. Autorize leitura de **Contents**, **Metadata** e **Pull requests** e leitura e escrita de **Checks**. Assine eventos de **Pull request**. O serviço também trata remoção de repositórios da instalação e desinstalação.
+2. Autorize leitura de **Contents**, **Metadata** e **Pull requests** e leitura e escrita de **Checks**. Assine eventos de **Pull request** e **Push**. Em instalações existentes, ajuste também as assinaturas do aplicativo antes de reativar os Checks. O serviço também trata remoção de repositórios da instalação e desinstalação.
 3. Configure `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` com o PEM RSA completo e `GITHUB_WEBHOOK_SECRET`. Aceita quebras de linha ou `\n` literal no PEM. `GITHUB_APP_SLUG` é opcional e habilita o atalho de instalação no painel.
 4. Instale o app apenas nos repositórios escolhidos. Em **Integrações**, copie o código exclusivo do projeto para `.contraprova/connect.txt` na branch padrão do repositório escolhido. Faça commit por seu fluxo normal. Informe `proprietário/repositório` e confirme. O arquivo pode ser removido após a verificação.
 5. Cadastre uma regra, aprove-a e vincule o [executor](EXECUTOR.md). Abra um PR interno, em estado pronto para revisão, mirando a base configurada. Verifique **Auditoria**, **Executor** e o Check **Contraprova** no GitHub. Exigir o Check para merge é uma configuração à parte nas regras do repositório.
@@ -27,6 +27,14 @@ O painel aceita a saída de `git diff`. Para o GitHub, a auditoria examina até 
 O Check bloqueia por alertas fortes ou arquivos pendentes quando o bloqueio está ligado. A aplicação mostra até 40 achados e o GitHub recebe até oito no resumo inicial. Os totais incluem todos os achados. Revise as retiradas e os casos das tabelas antes de aprovar. A heurística vê somente o diff, pode confundir recursos com nomes parecidos e não mede cobertura. Um arquivo sem patch permanece sem inspeção textual.
 
 Com executor e regras, o Check aguarda a matriz. Uma medição inconclusiva, falha, alteração das regras no intervalo ou auditoria bloqueante impedem o sucesso. Sem executor ou regras e com exigência ligada, o Check solicita ação. Com a exigência desligada, a revisão estática sem bloqueios termina como neutra. Um novo commit ou alteração de etiqueta provoca nova análise. O fechamento de PR cancela trabalhos pendentes associados.
+
+### Vigência dos Checks
+
+Cada análise guarda uma geração por projeto e PR alvo, a referência e o SHA da base, a instalação, o repositório, os PRs e commits ordenados, as versões das regras e a política. O servidor invalida o lote diante de um push na base, alteração de participantes, conversão em rascunho, fechamento, mudança de base, credencial do executor, regra aprovada ou política relevante. Webhooks fora da base configurada não iniciam trabalho. O evento de troca de base também alcança a referência anterior.
+
+Antes de publicar, o servidor consulta os PRs e a referência Git e verifica se o trabalho ainda pertence à geração vigente. Toda publicação de sucesso é seguida de nova leitura. GitHub e PostgreSQL não têm confirmação atômica em conjunto. Se o estado mudar durante o envio, pode haver um sucesso transitório. O servidor enfileira a correção do Check antigo para `action_required` e solicita a análise atual se o PR continuar elegível. Uma resposta atrasada só pode alterar o ID da geração correspondente.
+
+O publicador tenta até três vezes com intervalos de 30 e 60 segundos. Após falhas de leitura, tenta marcar o Check para intervenção. Se a instalação também impedir a escrita, verifique **Atividade**, restabeleça o acesso e solicite nova análise pelo PR. Confira o vínculo e a geração atual antes de liberar a mudança. Retentativas de publicação e reentregas não descontam outra cota. Uma análise de uma nova composição consome uma unidade.
 
 ## IA e memória de decisões
 
