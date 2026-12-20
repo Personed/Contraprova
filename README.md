@@ -17,7 +17,7 @@ npm run dev
 
 Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP_CODE` gerado em `.env`. Esse arquivo contém segredos e fica fora do Git. A conta inicial administra um espaço Team por padrão. Novos cadastros exigem convite. O [laboratório](http://localhost:8080/lab) usa apenas dados sintéticos ou arquivos locais.
 
-**Para publicar**, siga o [guia da Vertra Cloud](docs/VERTRACLOUD.md). A configuração usa Node.js 24, 512 MB para o app web e PostgreSQL com TLS para produção. SQLite atende ao desenvolvimento local. O painel pode ser usado com importações manuais antes de configurar GitHub, IA, executor ou cobrança.
+**Para publicar**, siga o [guia da Vertra Cloud](docs/VERTRACLOUD.md). A configuração usa Node.js 24, 512 MB para o app web e PostgreSQL com TLS e pgvector para produção. SQLite atende ao desenvolvimento local. O painel pode ser usado com importações manuais antes de configurar GitHub, IA, executor ou cobrança.
 
 ## Como funciona
 
@@ -50,8 +50,8 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | Comando | Cobertura |
 | --- | --- |
 | `npm test` | Git, matriz, sessão, equipes, API, painel em DOM simulado, SQLite, PostgreSQL embarcado e integrações com respostas controladas |
-| `CP_TEST_POSTGRES` e `npm test` | Adiciona os testes concorrentes e de migração do M0 em um PostgreSQL descartável. A CI fornece esse banco |
-| `npm run smoke` | Verifica o manifesto de publicação, inicia o servidor com banco temporário e valida cadastro, sessão e conteúdo público |
+| `CP_TEST_POSTGRES` e `npm test` | Adiciona os testes de migração, concorrência e busca do M0 e M2 em um PostgreSQL descartável com a extensão `vector` habilitada em `public`. Use `pg_dump` e `pg_restore` da mesma versão no PATH. A CI usa os binários do contêiner |
+| `npm run smoke` | Verifica cadastro, sessão segura e conteúdo público. Com `CP_TEST_POSTGRES`, usa produção em um schema descartável. Sem a variável, usa o laboratório local com SQLite |
 | `npm run demo` | Refaz quatro matrizes em Git, verifica o resultado e atualiza os dados sintéticos em `web/demo.json` |
 | `node offline.mjs` | Gera `Contraprova.html` para abrir o laboratório sem servidor |
 | `npm run worker -- --once` | Busca no máximo um trabalho com as credenciais de `.env.worker` |

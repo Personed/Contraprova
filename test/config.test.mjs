@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { openStore } from '../platform/store.mjs'
 import { validateConfig } from '../platform/config.mjs'
 import { site, rule, sample } from './helpers.mjs'
 
@@ -62,4 +63,20 @@ test('Outros titulares não gastam a chave de IA da instalação por padrão', a
   assert.ok((await state()).config.openai)
   assert.ok(!(await outside.request('state')).config.openai)
   await outside.request('generate', { project: id, prompt: 'cenário' }, 409)
+})
+
+test('#9 · ALLOW_SQLITE não substitui o PostgreSQL em produção', async () => {
+  const config = {
+    NODE_ENV: 'production',
+    SETUP_CODE: 'x'.repeat(32),
+    APP_URL: 'https://example.com',
+    ALLOW_SQLITE: '1',
+    DB_FILE: ':memory:',
+  }
+  assert.deepEqual(validateConfig(config), ['Defina DATABASE_URL para produção.'])
+  await assert.rejects(openStore(config), /DATABASE_URL/)
+  const local = await openStore({ DB_FILE: ':memory:' })
+  assert.equal(local.driver, 'sqlite')
+  assert.equal(await local.tx((db) => db.brain), undefined)
+  await local.close()
 })

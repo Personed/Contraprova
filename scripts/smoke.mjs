@@ -1,4 +1,5 @@
 // Inicia um servidor temporário com dados sintéticos, testa o primeiro acesso e encerra.
+import { postgresSandbox } from '../test/postgres.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { randomBytes } from 'node:crypto'
@@ -29,16 +30,16 @@ const cleanEnv = Object.fromEntries(
     .filter((k) => process.env[k])
     .map((k) => [k, process.env[k]]),
 )
+const pg = process.env.CP_TEST_POSTGRES ? await postgresSandbox() : null
 const server = spawn(process.execPath, [env.MAIN], {
   stdio: 'inherit',
   env: {
     ...cleanEnv,
-    NODE_ENV: 'production',
+    NODE_ENV: pg ? 'production' : 'development',
     PORT: port,
     APP_URL: origin,
     SETUP_CODE: code,
-    ALLOW_SQLITE: '1',
-    DB_FILE: ':memory:',
+    ...(pg?.env ?? { DB_FILE: ':memory:' }),
   },
 })
 const exit = once(server, 'exit')
@@ -70,9 +71,11 @@ try {
   assert.equal(state.role, 'owner')
   assert.equal(state.projects.length, 0)
   console.log(
-    'Servidor, conteúdo público, sessão de produção e cadastro inicial verificados com SQLite temporário.',
+    'Servidor, conteúdo público, sessão segura e cadastro inicial verificados.',
+    pg ? 'Produção com PostgreSQL e pgvector.' : 'Laboratório local com SQLite.',
   )
 } finally {
   server.kill()
   await exit
+  await pg?.close()
 }

@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 12
     services:
       postgres:
-        image: postgres:17-alpine
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_USER: cp
           POSTGRES_PASSWORD: cp-test
@@ -34,9 +34,12 @@ jobs:
           cache: npm
       - name: Instalar dependências travadas
         run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Habilitar pgvector no PostgreSQL descartável
+        run: docker exec ${{ job.services.postgres.id }} psql -U cp -d contraprova_test -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION vector'
       - name: Verificar regras, painel, banco e integrações
         env:
           CP_TEST_POSTGRES: postgresql://cp:cp-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/contraprova_test
+          CP_TEST_PG_CONTAINER: ${{ job.services.postgres.id }}
         run: npm test
       - name: Executar o exemplo sintético no Docker
         run: |
@@ -47,6 +50,8 @@ jobs:
           npm run demo
           node offline.mjs
       - name: Conferir instalação de produção e primeiro acesso
+        env:
+          CP_TEST_POSTGRES: postgresql://cp:cp-test@127.0.0.1:${{ job.services.postgres.ports[5432] }}/contraprova_test
         run: |
           npm ci --omit=dev --ignore-scripts --no-audit --no-fund
           npm run smoke

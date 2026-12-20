@@ -27,7 +27,7 @@ export function validateConfig(e) {
     }
   }
   if (e.PORT) require(Number.isInteger(+e.PORT) && +e.PORT > 0 && +e.PORT < 65536, 'PORT inválida.')
-  if (production) require(e.DATABASE_URL || e.ALLOW_SQLITE === '1', 'Defina DATABASE_URL para produção.')
+  if (production) require(e.DATABASE_URL, 'Defina DATABASE_URL para produção.')
   require(e.SETUP_CODE?.length >= 16, 'Defina SETUP_CODE com pelo menos 16 caracteres aleatórios.')
   if (e.ENCRYPTION_KEY)
     require(/^[0-9a-f]{64}$/i.test(e.ENCRYPTION_KEY), 'ENCRYPTION_KEY exige 64 dígitos hexadecimais.')
