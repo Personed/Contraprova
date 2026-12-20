@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRepo } from '../example/build.mjs'
 import { git } from '../lib/runner.mjs'
-import { work } from '../worker.mjs'
+import { measureJob, work } from '../worker.mjs'
+import { fixture as githubFixture } from './checks-fixture.mjs'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -94,24 +95,35 @@ test('Auditoria encontra remoção, skip, mocks e asserções mais fracas', asyn
   )
   assert.equal(result.high, 2)
 })
-test('Execução local sob demanda em cópias Git, erro, revogação e aprovação', async (t) => {
-  const { action, state, root } = await site(t)
+async function gitFixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'cp-work-'))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
   const repo = join(folder, 'repo')
   createRepo(repo)
   const sha = (branch) => git(repo, 'rev-parse', branch)
-  const r = await action('rule', rule)
-  await action('decide', { ruleId: r.id, status: 'approved' })
-  const { key } = await action('key')
-  const env = {
-    CP_URL: root,
-    CP_KEY: key,
+  const settings = {
     CP_MODE: process.env.CP_TEST_DOCKER === '1' ? 'docker' : 'local-trusted',
     CP_REPO: repo,
     CP_ADAPTER: fileURLToPath(new URL('../example/adapter.mjs', import.meta.url)),
     CP_REPEAT: '1',
   }
+  if (settings.CP_MODE === 'docker') {
+    const image = process.env.CP_DOCKER_IMAGE || 'node:24-alpine'
+    const { stdout } = await promisify(execFile)('docker', ['image', 'inspect', '--format', '{{.Id}}', image])
+    settings.CP_DOCKER_IMAGE = stdout.trim()
+    assert.match(settings.CP_DOCKER_IMAGE, /^sha256:[a-f0-9]{64}$/)
+    t.diagnostic('Adaptador Docker · ' + image + ' · ' + settings.CP_DOCKER_IMAGE)
+  }
+  return { sha, settings }
+}
+
+test('Execução local sob demanda em cópias Git, erro, revogação e aprovação', async (t) => {
+  const { action, state, root, owner, p } = await site(t)
+  const { sha, settings } = await gitFixture(t)
+  const r = await action('rule', rule)
+  await action('decide', { ruleId: r.id, status: 'approved' })
+  const { key } = await action('key')
+  const env = { ...settings, CP_URL: root, CP_KEY: key }
   let issueId
   for (const ledger of ['ledger', 'trace', 'ledger-fix']) {
     await action('job', {
@@ -134,6 +146,16 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
       issueId = analysis[0].id
       assert.deepEqual(runs[0].summary.minimal, ['A+B+C'])
       await action('regression', { action: 'protect', issueId })
+      // #2 · reimportar a falha real e uma cópia verde não substitui o executor.
+      const { report } = await owner.request('run?p=' + p.id + '&id=' + runs[0].id)
+      const red = await action('import', { ruleId: r.id, report })
+      assert.equal((await state()).analysis[0].lastRun, red.id)
+      const green = await action('import', {
+        ruleId: r.id,
+        report: { ...report, rows: report.rows.map(({ mask }) => ({ mask, value: rule.expected })) },
+      })
+      const denied = await action('regression', { action: 'resolve', issueId, runId: green.id }, 409)
+      assert.match(denied.error, /source_insufficient/)
     } else {
       const trace = ledger === 'trace'
       assert.equal(runs[0].summary.count, trace ? 2 : 8)
@@ -149,11 +171,42 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
     }
   }
   const s = await state()
-  assert.equal(s.runs.length, 3)
-  assert.equal(s.runs[0].summary.status, 'passed')
-  assert.equal(s.runs[2].summary.status, 'failed')
+  assert.equal(s.runs.length, 5)
+  assert.equal(s.analysis[0].resolution.source, 'worker')
+  assert.deepEqual(
+    s.runs.filter((row) => row.source === 'worker').map((row) => row.summary.status),
+    ['passed', 'passed', 'failed'],
+  )
   await action('key', { revoke: true })
   await assert.rejects(work(env, true), /401/)
+})
+test('Execução local · #3 · avanço da base sem webhook invalida o Check verde antes da publicação', async (t) => {
+  const { sha, settings } = await gitFixture(t)
+  const f = await githubFixture(t)
+  f.move(sha('main'))
+  f.prs[0].head.sha = sha('stream')
+  f.prs[1].head.sha = sha('router')
+  const complete = async (job) => {
+    const reports = measureJob(job, { ...settings, CP_GITHUB_REPO: 'org/fixture', CP_AUTHORS: 'teste' })
+    assert.equal(reports[0].rows.length, 4)
+    assert.ok(reports[0].rows.every((r) => r.value === rule.expected))
+    const result = await f.runner('complete', { id: job.id, lease: job.lease, reports })
+    assert.equal(result.status, 'passed')
+  }
+  await complete(await f.start())
+  f.move(sha('model'))
+  await f.drain()
+  assert.ok(f.checks.some((c) => c.id === 100 && c.conclusion === 'action_required'))
+  assert.ok(!f.checks.some((c) => c.conclusion === 'success'))
+  const fresh = await f.claim()
+  assert.equal(fresh.base, sha('model'))
+  await complete(fresh)
+  await f.drain()
+  assert.deepEqual(
+    f.checks.filter((c) => c.conclusion === 'success').map((c) => c.id),
+    [101],
+  )
+  assert.equal((await f.state()).usage, 2)
 })
 test('PostgreSQL embarcado executa esquema, transações, cota e rollback', async () => {
   const db = await openStore({}, new PGlite())

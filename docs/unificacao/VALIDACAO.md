@@ -22,6 +22,14 @@ Executar os [cenários completos](P0.md) antes de qualquer funcionalidade. Repet
 
 Usar o Contraprova em Node 24 ESM, um PostgreSQL real com pgvector e clientes independentes. Criar dois projetos com nomes de tarefas e conteúdos semelhantes. Não usar um emulador como única evidência de concorrência.
 
+Confira a busca em português no próprio banco de destino antes de importar os dados. No ensaio com PostgreSQL 17.12 em Linux, `C.UTF-8` encontrou o termo e `C` falhou mesmo com codificação UTF-8. A consulta abaixo deve devolver `true` na coluna `encontrou`. Se falhar, confira a localidade usada ao criar o banco e repita o [teste de busca](../../test/brain-memory.test.mjs).
+
+```sql
+SELECT datctype AS localidade,
+       to_tsvector('simple', 'Revisão semântica do cache') @@ plainto_tsquery('simple', 'SEMÂNTICA') AS encontrou
+FROM pg_database WHERE datname = current_database();
+```
+
 | Frente | Ensaio | Condição de aprovação |
 |---|---|---|
 | [#9](https://github.com/Personed/Contraprova/issues/9) · Instalação | Instalar e atualizar, repetir migração, reiniciar, restaurar backup. Simular ausência de `DATABASE_URL` e de extensão `vector` | Produção exige PostgreSQL mesmo com `ALLOW_SQLITE=1`. A extensão é conferida antes da liberação. Apenas um banco é usado |
@@ -46,7 +54,7 @@ Verificar que a aplicação usa diretamente as tabelas `brain_*` e `cp_items`. N
 
 ## 4. Stripe em BRL · [#25](https://github.com/Personed/Contraprova/issues/25)
 
-A suíte de [integrações](../../test/integrations.test.mjs) usa respostas controladas. Além dela, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
+Os [testes de integração](../../test/integrations.test.mjs) e de [cobrança](../../test/billing.test.mjs) usam respostas controladas. Os testes de concorrência e recuperação usam PostgreSQL real com `CP_TEST_POSTGRES`. Consulte o [registro do ensaio no sandbox e a conferência comercial pendente](STRIPE.md). Além dela, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
 
 | Etapa | Exercício | Condição de aprovação |
 |---|---|---|
@@ -78,4 +86,11 @@ npm run demo
 npm run smoke
 ```
 
-A [CI atual](../../.github/workflows/ci.yml) também executa um cenário Docker. Os ensaios específicos de PostgreSQL real, pgvector, MCP ampliado e Stripe em ambiente de teste devem ser anexados às respectivas issues. Os comandos acima, sozinhos, não encerram o marco.
+A [CI](../../.github/workflows/ci.yml) registra as versões de Node, PostgreSQL, pgvector e do esquema durante os testes com o banco real. A etapa Docker registra e usa o ID da imagem local. Para repetir os dois testes do adaptador no candidato, execute os comandos abaixo com o Docker disponível.
+
+```sh
+docker pull node:24-alpine
+CP_TEST_DOCKER=1 node --test --test-name-pattern="Execução local" test/platform.test.mjs
+```
+
+O primeiro teste protege a regressão de três mudanças, rejeita uma reimportação verde e a correção alheia e aceita a correção de oito estados. O segundo mede duas composições com Git e simula as respostas do GitHub. A base avança sem webhook após a primeira medição. Apenas o Check da base nova recebe sucesso. A suíte completa cobre as demais variações, a concorrência e a recuperação. Vincule os resultados ao SHA verificado e preserve a distinção entre os ensaios de Stripe e a configuração comercial.

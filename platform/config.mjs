@@ -1,3 +1,4 @@
+import { catalogErrors } from './stripe-catalog.mjs'
 import { createPrivateKey } from 'node:crypto'
 import { createSecureContext } from 'node:tls'
 import { plans } from './common.mjs'
@@ -63,9 +64,6 @@ export function validateConfig(e) {
     ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
     'Defina a chave do Stripe e o segredo do webhook juntos.',
   )
-  if (e.STRIPE_SECRET_KEY)
-    require(['DEVELOPER', 'PRO', 'TEAM'].some(
-      (k) => e['STRIPE_PRICE_' + k],
-    ), 'Configure pelo menos um preço no Stripe.')
+  errors.push(...catalogErrors(e))
   return errors
 }

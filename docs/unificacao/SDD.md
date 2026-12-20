@@ -4,7 +4,7 @@
 
 [Plano de execução](TASKS.md) · [Integridade](P0.md) · [Validação](VALIDACAO.md) · [Aceite comercial](https://github.com/Personed/Contraprova/issues/26)
 
-O [M0](https://github.com/Personed/Contraprova/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Contraprova/pull/27). O [M2](M2.md) foi encerrado após a [PR #28](https://github.com/Personed/Contraprova/pull/28). O [M3](M3.md) integra a memória ao MCP por projeto. Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
+O [M0](https://github.com/Personed/Contraprova/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Contraprova/pull/27). O [M2](M2.md) foi encerrado após a [PR #28](https://github.com/Personed/Contraprova/pull/28). O [M3](M3.md) foi encerrado após a [PR #29](https://github.com/Personed/Contraprova/pull/29). Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
 
 ## 1. O que a primeira venda precisa comprovar
 
@@ -107,7 +107,7 @@ Aproveitar o [fluxo de Stripe já existente](../INTEGRACOES.md#stripe) e o [test
 
 O retorno do Checkout apenas conduz ao painel. Validar o corpo original e a assinatura do [webhook](https://docs.stripe.com/webhooks), consultar a assinatura do cliente correspondente e aplicar o estado vigente ao espaço correto. Plano reconhecido em `active` ou `trialing` habilita o acesso pago. Tratar eventos repetidos, fora de ordem e concorrentes. Rejeitar atualização obsoleta e reconsultar em caso de conflito. Gravar evento, estado e auditoria juntos no PostgreSQL.
 
-O [aceite da cobrança](https://github.com/Personed/Contraprova/issues/25) inclui Checkout, portal, alteração, falha, recuperação e cancelamento no ambiente de teste. Conferir separadamente a configuração comercial. Proteger credenciais e não usar cobrança real como teste.
+O [aceite da cobrança](https://github.com/Personed/Contraprova/issues/25) inclui Checkout, portal, alteração, falha, recuperação e cancelamento no ambiente de teste. Seguir o [roteiro de teste e operação](STRIPE.md) e conferir separadamente a configuração comercial. Proteger credenciais e não usar cobrança real como teste.
 
 ## 7. Limite da entrega
 

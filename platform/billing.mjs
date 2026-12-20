@@ -1,133 +1,290 @@
 import Stripe from 'stripe'
-import { requireThat as check, choice, plans, may, log, now, context } from './common.mjs'
-export const enabled = (e) => Boolean(e.STRIPE_SECRET_KEY && e.STRIPE_WEBHOOK_SECRET)
-export const priceOf = (env, name) => env['STRIPE_PRICE_' + name.toUpperCase()]
-export function billing(
-  env,
-  store,
-  stripe = enabled(env) ? new Stripe(env.STRIPE_SECRET_KEY, { timeout: 13000, maxNetworkRetries: 1 }) : null,
-) {
-  const ready = () => check(stripe && enabled(env) && env.APP_URL, 'Configure o Stripe e a URL do app.', 409)
+import { globalAgent } from 'node:https'
+import { requireThat as check, choice, id, may, log, now, context, Problem } from './common.mjs'
+import { catalogErrors, checkOffer, enabled, events, matchPrice, mode, paused } from './stripe-catalog.mjs'
+
+export { enabled, priceOf } from './stripe-catalog.mjs'
+const closed = ['canceled', 'incomplete_expired']
+const entitled = ['active', 'trialing']
+const conflict = 'O estado da assinatura mudou. Tente novamente.'
+const unavailable = 'Stripe temporariamente indisponível. Tente novamente.'
+const revision = (ws) => ws.billingRevision ?? 0
+
+// Consultar todas as páginas sem manter um cliente de banco ocupado.
+// Uma resposta parcial ou incoerente deve permitir nova tentativa.
+async function subscription(stripe, env, ws) {
+  let cursor
+  const visited = new Set()
+  const candidates = []
+  for (;;) {
+    const page = await stripe.subscriptions.list({
+      customer: ws.customer,
+      status: 'all',
+      limit: 100,
+      ...(cursor && { starting_after: cursor }),
+    })
+    // Tanto o Checkout quanto o webhook precisam distinguir uma lista
+    // comprovadamente vazia de uma resposta truncada.
+    check(Array.isArray(page?.data) && typeof page.has_more === 'boolean', unavailable, 503)
+    for (const row of page.data) {
+      check(
+        row?.customer === ws.customer &&
+          row.livemode === mode(env) &&
+          typeof row.id === 'string' &&
+          row.id &&
+          !visited.has(row.id) &&
+          row.status,
+        unavailable,
+        503,
+      )
+      visited.add(row.id)
+      if (row.metadata?.workspace === ws.id && !closed.includes(row.status)) candidates.push(row)
+    }
+    if (!page.has_more) break
+    check(page.data.length > 0, unavailable, 503)
+    cursor = page.data.at(-1).id
+  }
+  // Não decidir o plano pela ordem de duas assinaturas elegíveis.
+  const current = candidates.filter((row) => entitled.includes(row.status))
+  check(current.length <= 1, unavailable, 503)
+  return current[0] || candidates[0]
+}
+
+function planFor(env, sub) {
+  if (!entitled.includes(sub?.status)) return 'free'
+  // Um mesmo preço pode ter opções em outras moedas.
+  check(typeof sub.currency === 'string' && /^[a-z]{3}$/.test(sub.currency), unavailable, 503)
+  if (sub.currency !== 'brl') return 'free'
+  const items = sub.items
+  check(Array.isArray(items?.data) && typeof items.has_more === 'boolean', unavailable, 503)
+  if (items.has_more || items.data.length !== 1 || items.data[0].quantity !== 1) return 'free'
+  return matchPrice(env, items.data[0].price) || 'free'
+}
+
+async function saveSpace(db, ws) {
+  ws.billingRevision = revision(ws) + 1
+  return db.put('space', '', ws.id, ws)
+}
+
+async function owner(db, auth, w) {
+  const ctx = await context(db, auth, w)
+  may(ctx, 'owner')
+  const { ws } = ctx
+  check(!ws.selfHosted, 'A conta inicial é administrada no servidor.', 409)
+  if (ws.customer) check((await db.get('customer', '', ws.customer))?.id === ws.id, 'Cliente inválido.', 409)
+  return ws
+}
+
+// Use a mesma configuração de transporte do Node (inclusive NODE_USE_ENV_PROXY) na API e na conferência.
+export function stripeClient(env) {
+  return new Stripe(env.STRIPE_SECRET_KEY, {
+    httpAgent: globalAgent,
+    timeout: 13000,
+    maxNetworkRetries: 1,
+  })
+}
+
+export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : null) {
+  const ready = () =>
+    check(stripe && enabled(env) && !catalogErrors(env).length, 'Confira a configuração do Stripe.', 409)
   async function start(auth, w, b) {
     ready()
-    const ws = await store.tx(async (db) => {
-      const ctx = await context(db, auth, w)
-      may(ctx, 'owner')
-      check(!ctx.ws.selfHosted, 'A conta inicial é administrada no servidor.', 409)
-      return ctx.ws
-    })
+    const ws = await store.tx((db) => owner(db, auth, w))
     const base = env.APP_URL + '/#planos'
     if (b.portal || ws.subscription) {
       check(ws.customer, 'Sem cadastro de cobrança.', 409)
-      const session = await stripe.billingPortal.sessions.create({ customer: ws.customer, return_url: base })
+      const session = await stripe.billingPortal.sessions.create({
+        customer: ws.customer,
+        return_url: base,
+        ...(env.STRIPE_PORTAL_CONFIGURATION && { configuration: env.STRIPE_PORTAL_CONFIGURATION }),
+      })
+      check(
+        session.customer === ws.customer && session.livemode === mode(env) && session.url,
+        unavailable,
+        503,
+      )
       return { url: session.url }
     }
+    check(!paused(env), 'Novas compras estão suspensas.', 409)
     const plan = choice(b.plan, ['developer', 'pro', 'team'])
-    const price = priceOf(env, plan)
-    check(price, 'Plano indisponível.', 409)
-    const info = await stripe.prices.retrieve(price)
-    check(
-      info.active &&
-        info.recurring?.interval === 'month' &&
-        info.recurring.interval_count === 1 &&
-        info.currency === 'brl' &&
-        info.unit_amount === plans[plan].brl,
-      'Preço do Stripe divergente da oferta exibida.',
-      409,
-    )
-    const cust =
-      ws.customer ||
-      (
-        await stripe.customers.create(
-          { metadata: { workspace: ws.id } },
-          { idempotencyKey: 'customer-' + ws.id },
-        )
-      ).id
-    const pending = await store.tx(async (db) => {
-      const row = await db.get('space', '', ws.id)
+    const price = await checkOffer(stripe, env, plan)
+    let cust = ws.customer
+    if (!cust) {
+      const customer = await stripe.customers.create(
+        { metadata: { workspace: ws.id } },
+        { idempotencyKey: 'customer-' + ws.id },
+      )
       check(
-        !row.subscription && (!row.customer || row.customer === cust),
-        'Reabra o portal de assinatura.',
+        customer.id && customer.metadata?.workspace === ws.id && customer.livemode === mode(env),
+        'Cliente inválido.',
         409,
       )
+      cust = customer.id
+    }
+    // O webhook de um Checkout concluído pode chegar depois do prazo local.
+    if (ws.customer && !(ws.pendingUntil > Date.now()))
+      check(!(await subscription(stripe, env, ws)), 'Há uma assinatura em andamento. Consulte o portal.', 409)
+
+    const pending = await store.tx(async (db) => {
+      const row = await owner(db, auth, w)
+      check(!row.subscription && (!row.customer || row.customer === cust), conflict, 409)
       if (row.pendingUntil > Date.now()) {
-        check(row.pendingPlan === plan, 'Há uma sessão em aberto. Aguarde sua expiração.', 409)
+        check(
+          row.pendingPlan === plan && (!row.pendingPrice || row.pendingPrice === price.id),
+          'Há uma sessão em aberto. Aguarde sua expiração.',
+          409,
+        )
         return row
       }
+      check(revision(row) === revision(ws), conflict, 409)
+      const bound = await db.get('customer', '', cust)
+      check(!bound || bound.id === row.id, 'Cliente já vinculado.', 409)
       row.customer = cust
       row.pendingPlan = plan
-      row.pendingKey = 'checkout-' + ws.id + '-' + plan + '-' + Date.now()
+      row.pendingPrice = price.id
+      row.pendingCurrency = price.currency
+      row.pendingKey = 'checkout-' + id()
       row.pendingUntil = (Math.floor(Date.now() / 1000) + 2100) * 1000
+      delete row.pendingSession
       await db.put('customer', '', cust, { id: ws.id })
-      return db.put('space', '', ws.id, row)
+      return saveSpace(db, row)
     })
-    const session = await stripe.checkout.sessions.create(
-      {
-        mode: 'subscription',
-        customer: cust,
-        client_reference_id: ws.id,
-        line_items: [{ price, quantity: 1 }],
-        success_url: base,
-        cancel_url: base,
-        subscription_data: { metadata: { workspace: ws.id } },
-        expires_at: pending.pendingUntil / 1000,
-      },
-      { idempotencyKey: pending.pendingKey },
+    const session = pending.pendingSession
+      ? await stripe.checkout.sessions.retrieve(pending.pendingSession)
+      : await stripe.checkout.sessions.create(
+          {
+            mode: 'subscription',
+            customer: cust,
+            client_reference_id: ws.id,
+            line_items: [{ price: price.id, quantity: 1 }],
+            success_url: base,
+            cancel_url: base,
+            subscription_data: { metadata: { workspace: ws.id } },
+            expires_at: pending.pendingUntil / 1000,
+            // Reenvios com a mesma chave precisam preservar o corpo da versão original.
+            ...(pending.pendingCurrency && {
+              currency: pending.pendingCurrency,
+              adaptive_pricing: { enabled: false },
+            }),
+            ...(pending.pendingPrice && { integration_identifier: 'contraprova_brl_jqvmhxta' }),
+          },
+          { idempotencyKey: pending.pendingKey },
+        )
+    check(
+      session.livemode === mode(env) &&
+        session.customer === cust &&
+        session.client_reference_id === ws.id &&
+        session.mode === 'subscription' &&
+        session.currency === price.currency &&
+        session.id &&
+        session.status === 'open' &&
+        session.url,
+      conflict,
+      409,
     )
+    await store.tx(async (db) => {
+      const row = await owner(db, auth, w)
+      check(
+        !row.subscription &&
+          row.customer === cust &&
+          row.pendingKey === pending.pendingKey &&
+          row.pendingUntil > Date.now() &&
+          (!row.pendingSession || row.pendingSession === session.id),
+        conflict,
+        409,
+      )
+      if (!row.pendingSession) {
+        row.pendingSession = session.id
+        await saveSpace(db, row)
+      }
+    })
     return { url: session.url }
   }
+
   async function hook(raw, signature) {
     ready()
     let event
     try {
       event = stripe.webhooks.constructEvent(raw, signature, env.STRIPE_WEBHOOK_SECRET)
     } catch {
-      check(false, 'Assinatura inválida.', 400)
+      throw new Problem(400, 'Assinatura inválida.')
     }
+    check(
+      event.livemode === mode(env) && typeof event.id === 'string' && event.id.length > 0,
+      'Evento inválido.',
+      400,
+    )
+    if (!events.includes(event.type)) return { ignored: true }
+    const object = event.data?.object
+    const customer = object?.customer
+    if (typeof customer !== 'string' || !customer) return { ignored: true }
     if (
-      ![
-        'customer.subscription.created',
-        'customer.subscription.updated',
-        'customer.subscription.deleted',
-        'customer.subscription.paused',
-        'customer.subscription.resumed',
-        'checkout.session.completed',
-        'invoice.paid',
-        'invoice.payment_failed',
-      ].includes(event.type)
+      event.type.startsWith('checkout.session.') &&
+      (object.mode !== 'subscription' ||
+        (event.type !== 'checkout.session.async_payment_failed' &&
+          !['paid', 'no_payment_required'].includes(object.payment_status)))
     )
       return { ignored: true }
-    const customer = event.data.object.customer
-    if (typeof customer !== 'string') return { ignored: true }
-    const bound = await store.tx(async (db) =>
-      (await db.get('stripeEvent', '', event.id)) ? null : db.get('customer', '', customer),
-    )
-    if (!bound) return { ignored: true }
-    // Reconsulta o estado canônico para eventos repetidos e fora de ordem.
-    const list = await stripe.subscriptions.list({ customer, status: 'all', limit: 100 })
-    const candidates = list.data.filter(
-      (s) =>
-        s.metadata?.workspace === bound.id && s.status !== 'canceled' && s.status !== 'incomplete_expired',
-    )
-    const sub = candidates.find((s) => ['active', 'trialing'].includes(s.status)) || candidates[0]
-    const plan = Object.keys(plans).find(
-      (k) => k !== 'free' && priceOf(env, k) && priceOf(env, k) === sub?.items?.data[0]?.price.id,
-    )
-    const paid = plan && ['active', 'trialing'].includes(sub?.status)
-    return store.tx(async (db) => {
-      if (await db.get('stripeEvent', '', event.id)) return { duplicate: true }
-      const ws = await db.get('space', '', bound.id)
-      check(ws && ws.customer === customer && !ws.selfHosted, 'Cliente inválido.', 400)
-      ws.subscription = sub?.id || null
-      ws.subscriptionStatus = sub?.status || 'canceled'
-      ws.plan = paid ? plan : 'free'
-      if (sub || event.type === 'customer.subscription.deleted') ws.pendingUntil = 0
-      await db.put('space', '', ws.id, ws)
-      await db.put('stripeEvent', '', event.id, { at: now() })
-      await db.clean('stripeEvent', Date.now() - 86400000 * 60)
-      await log(db, ws.id, 'Stripe', 'Atualizou assinatura', ws.plan + ' · ' + ws.subscriptionStatus)
-      return { ok: true }
-    })
+
+    // A resposta de uma leitura antiga nunca pode sobrescrever uma confirmação mais recente.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = await store.tx(async (db) => {
+        if (await db.get('stripeEvent', '', event.id)) return null
+        const bound = await db.get('customer', '', customer)
+        if (!bound) return null
+        const ws = await db.get('space', '', bound.id)
+        check(ws && ws.customer === customer && !ws.selfHosted, 'Cliente inválido.', 400)
+        if (event.type.startsWith('checkout.session.') && object.client_reference_id !== ws.id) return null
+        return ws
+      })
+      if (!before) return { ignored: true }
+      const sub = await subscription(stripe, env, before)
+      const plan = planFor(env, sub)
+      const result = await store.tx(async (db) => {
+        if (await db.get('stripeEvent', '', event.id)) return { ignored: true }
+        const ws = await db.get('space', '', before.id)
+        const bound = await db.get('customer', '', customer)
+        check(
+          ws && !ws.selfHosted && bound?.id === ws.id && ws.customer === customer,
+          'Cliente inválido.',
+          400,
+        )
+        if (revision(ws) !== revision(before)) return null
+        ws.subscription = sub?.id || null
+        ws.subscriptionStatus = sub?.status || 'canceled'
+        ws.plan = plan
+        if (sub) {
+          ws.pendingUntil = 0
+          delete ws.pendingSession
+          delete ws.pendingPrice
+          delete ws.pendingCurrency
+          delete ws.pendingKey
+          delete ws.pendingPlan
+        }
+        await saveSpace(db, ws)
+        await db.put('stripeEvent', '', event.id, {
+          at: now(),
+          workspace: ws.id,
+          type: event.type,
+          plan,
+          status: ws.subscriptionStatus,
+        })
+        await log(db, ws.id, 'Stripe', 'Atualizou assinatura', ws.plan + ' · ' + ws.subscriptionStatus)
+        return { ok: true }
+      })
+      if (result) return result
+    }
+    throw new Problem(503, conflict)
   }
-  return { start, hook }
+  const handle =
+    (fn) =>
+    async (...args) => {
+      try {
+        return await fn(...args)
+      } catch (err) {
+        if (err instanceof Stripe.errors.StripeError) throw new Problem(503, unavailable)
+        throw err
+      }
+    }
+  return { start: handle(start), hook: handle(hook) }
 }

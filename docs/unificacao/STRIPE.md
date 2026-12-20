@@ -1,0 +1,108 @@
+# Assinaturas em BRL · teste e operação
+
+[Issue #25](https://github.com/Personed/Contraprova/issues/25) · [Planos](../../platform/common.mjs) · [Integração](../../platform/billing.mjs) · [Validação comercial](VALIDACAO.md)
+
+## Conferência complementar de 19/12/2026
+
+Na [PR #30](https://github.com/Personed/Contraprova/pull/30), o teste de regressão reproduziu HTTP 200 ao recuperar uma sessão em USD para uma oferta em BRL. A [correção](https://github.com/Personed/Contraprova/commit/dfacec49eceff8896af671221a0278c32bcda40f) fixa a moeda em BRL e desativa a conversão automática em novos pedidos. O servidor confere a moeda da sessão e a da assinatura, além da moeda do preço. Uma sessão divergente recebe 409. Uma assinatura em outra moeda não concede acesso pago. Uma consulta incompleta, sem a moeda da assinatura ativa, recebe 503 para reentrega sem gravar a alteração.
+
+Usamos um segundo sandbox temporário, um espaço secundário, Node 24.24.0 e PostgreSQL 17.12 com pgvector 0.8.0. O catálogo tinha três preços e uma opção adicional em USD no Pro. A conferência pelo comando `npm run stripe:check -- --local-listener` aprovou o catálogo e o portal. Arquivar o produto Developer bloqueou a oferta no verificador e no Checkout. Reativamos o produto antes de terminar.
+
+| Etapa | Resultado observado |
+| --- | --- |
+| Checkout repetido | Os dois pedidos apontaram para …RMeEv em BRL, 7.990 centavos. Free manteve 30 análises. Expiramos essa sessão antes de criar a assinatura pela API |
+| Assinatura e portal | Uma assinatura …wXRYW passou de Pro (2.000) para Team (5.000). Duas solicitações de portal devolveram URLs distintas |
+| Pausa e renovação | Após reiniciar com a pausa ativa, nenhuma oferta apareceu e o portal continuou acessível. O primeiro ciclo acelerado gerou valor zero. Ao substituir o item por outro do mesmo preço Team, o novo ciclo gerou a fatura …Srqou de R$ 199,90 |
+| Falha e recuperação | O Stripe recusou o pagamento de teste. Free (30) durante o atraso. Quitamos a mesma fatura com um método de teste aprovado e o Team recuperou 5.000 |
+| Reentrega e cancelamento | O cancelamento agendado manteve o Team. A alteração de um byte no corpo recebeu 400. Dois reenvios assinados de …IBFxr foram ignorados. O cancelamento efetivo devolveu o espaço ao Free (30). A pausa impediu a recompra com 409 e preservou o portal |
+| Retomada | Um novo processo leu Free e as 17 auditorias. Após retirar a pausa, dois pedidos reutilizaram …UNNUo em BRL. Expiramos a sessão e conferimos que a única assinatura estava cancelada |
+
+A CLI encaminhou 17 eventos com HTTP 200. Uma consulta independente ao PostgreSQL confirmou 17 eventos e 17 auditorias. Os reenvios usaram a assinatura de teste do SDK. Os testes do verificador também cobriram uma origem HTTPS local com certificado de teste, catálogo real do sandbox e destino de webhook simulado.
+
+**Limites da evidência.** O navegador não alcançou o endereço local nesta rodada. A criação da assinatura, a troca e o cancelamento foram feitos pela API de teste. O percurso hospedado abaixo pertence à [revisão anterior](https://github.com/Personed/Contraprova/tree/6153a8e645895bb31361d218c572e94e3c152a52). Repetir o percurso hospedado no candidato final e validar o ambiente comercial antes do aceite. Não houve cobrança real.
+
+## Checkout hospedado de 19/12/2026
+
+O titular de um espaço secundário completou o Checkout hospedado e trocou o Pro pelo Team no portal de um sandbox temporário do Stripe. O cliente `…kceMG` teve uma única assinatura `…XqPK9`, cancelada ao final. Todos os objetos consultados eram de teste. O espaço inicial, administrado pelo servidor, recebeu HTTP 409 ao tentar comprar.
+
+O ensaio usou Node 24.24.0 ESM, PostgreSQL 17 com pgvector, SDK Stripe 23.4.0 e Stripe CLI 1.57.0. O verificador consultou os três preços mensais em BRL e o portal `…sHnpg`. O portal permitia alterar o preço entre as três ofertas, atualizar o pagamento e agendar o cancelamento.
+
+| Oferta | Final do ID | Centavos por mês | Análises por mês |
+| --- | --- | ---: | ---: |
+| Developer | …TcCJb | 2.990 | 500 |
+| Pro | …UMbwR | 7.990 | 2.000 |
+| Team | …RLAQj | 19.990 | 5.000 |
+
+| Etapa | Evidência de teste | Plano e limite observados |
+| --- | --- | --- |
+| Pedido repetido | Mesma sessão aberta …VJTmT nas duas solicitações. Antes dos eventos, nenhum acesso pago | Free · 30 |
+| Compra aprovada | Checkout completo, fatura …x3zmw de R$ 79,90 paga, evento …xNXkU | Pro · 2.000 |
+| Troca pelo portal | Duas sessões de portal distintas, mudança confirmada pelo titular, evento …Bs4GN | Team · 5.000 |
+| Renovação acelerada | Estado `trialing` seguido de `active`. A fatura de ciclo …X6rXx transferiu R$ 0,02 de ajuste para o ciclo seguinte | Team · 5.000 |
+| Pagamento recusado | Fatura de ciclo …q6qfi em aberto, `card_declined`, evento …druQf e assinatura `past_due`. Segundo projeto recusado com 409 | Free · 30 |
+| Recuperação | A mesma fatura passou a paga por R$ 199,92, com R$ 199,90 do Team e R$ 0,02 do saldo anterior. Eventos …fGwVH e …fPn3F | Team · 5.000 |
+| Cancelamento agendado | `cancel_at_period_end=true`, assinatura ainda ativa. Reenvio de …0otPL manteve 20 eventos e 20 registros de auditoria | Team · 5.000 |
+| Cancelamento efetivo | Assinatura encerrada pela API de teste, evento …q29P0. Após reabrir o servidor, o limite de um projeto continuou em vigor | Free · 30 |
+
+**Como o ciclo foi acelerado.** A chave temporária não permitia usar Test Clocks. Mudar a âncora de cobrança gerou uma fatura de atualização zerada. Para exercitar a renovação, usamos períodos curtos de teste na mesma assinatura. No último, substituímos o item pelo mesmo preço Team, com quantidade um e sem rateio. Aguardamos o Stripe criar a fatura `subscription_cycle`, adiantamos a finalização e solicitamos o pagamento pela API de teste. O Stripe registrou a recusa e a quitação posterior. O ensaio não mediu o prazo das retentativas automáticas.
+
+**Entregas e reinício.** A CLI encaminhou os eventos ao servidor local e obteve 20 respostas HTTP 200. Uma conexão caiu durante o reinício da API. Recuperamos o evento …0otPL pela API do sandbox e o reenviamos duas vezes com assinatura local do SDK. A primeira entrega recuperou a atualização e a outra foi ignorada. O PostgreSQL terminou com **21 eventos distintos e 21 auditorias**. Em bases descartáveis separadas, reaplicamos eventos do sandbox com o vínculo de cliente e espaço, reconsultamos o Stripe e lemos o resultado em outro processo Node. As leituras confirmaram Team ativo, Free por atraso, Team recuperado e Free após cancelamento.
+
+O retorno HTTPS usou um endereço de exemplo. A conferência do plano ocorreu pela API do Contraprova. O destino público, o redirecionamento ao domínio definitivo e a configuração comercial seguem pendentes. Nenhuma cobrança real foi efetuada.
+
+## Reproduzir em teste
+
+1. Instale as dependências com `npm ci --ignore-scripts`. Prepare um PostgreSQL descartável com a extensão `vector` e configure o servidor conforme o [guia de instalação](../VERTRACLOUD.md). Separe banco, credenciais e domínio dos usados em produção.
+2. No sandbox, crie os preços da tabela com cobrança recorrente mensal, valor fixo por unidade e quantidade um. Configure produtos, preços e portal conforme o [guia de integrações](../INTEGRACOES.md#stripe). Guarde os segredos em variáveis privadas. Use dados fictícios e [métodos de pagamento de teste](https://docs.stripe.com/testing).
+3. Em ambiente público de teste, confira o destino abaixo e execute `npm run stripe:check` na mesma revisão implantada. Localmente, use a CLI autenticada no mesmo sandbox, ajuste a porta e guarde o segredo do listener em `STRIPE_WEBHOOK_SECRET` antes de iniciar o servidor.
+
+```sh
+stripe listen --forward-to http://127.0.0.1:3000/api/hooks/stripe
+```
+
+Em outro terminal com a configuração de teste, execute os comandos abaixo. O modo local verifica catálogo e portal, dispensando apenas a busca do destino público.
+
+```sh
+npm run check
+npm run stripe:check -- --local-listener
+npm run dev
+```
+
+4. Mantenha a conta inicial como controle. Crie um segundo titular em um espaço Free e registre um projeto. Repita o pedido antes de pagar, compare a sessão e confirme que o painel continua Free. Complete o Checkout, aguarde as entregas e atualize **Planos**. Abra o portal, saia, reabra e troque o preço. O editor do Team deve receber 403 ao solicitar compra ou portal.
+5. Para [ensaiar ciclos](https://docs.stripe.com/billing/testing/test-clocks), use um cliente de teste compatível com simulação ou reproduza o ciclo acelerado descrito acima. Atribua à assinatura de teste um método que possa ser anexado e falhe ao cobrar. Após a recusa, verifique a cota e o bloqueio de novos projetos. Restaure o método aprovado e pague a fatura aberta. Agende e depois efetive o cancelamento. Confira o histórico e o estado em um novo processo.
+6. Registre apenas sufixos dos IDs, ambientes, valores, contagens, plano e limites. Nunca anexe chaves, cabeçalhos de assinatura, URLs de sessões, dados pessoais ou de cartão. Encerre a assinatura e o listener e descarte os segredos temporários.
+
+## Webhook e testes automatizados
+
+Registre o caminho exato `/api/hooks/stripe` para estes eventos do mesmo ambiente da chave. A [lista usada pelo servidor](../../platform/stripe-catalog.mjs) também alimenta a verificação de configuração.
+
+- `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`
+- `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`
+- `invoice.paid`, `invoice.payment_failed`
+
+O servidor valida a assinatura sobre o corpo original, confere o ambiente e resolve o cliente pelo vínculo salvo. Consulta as páginas das assinaturas fora da transação e exige o espaço correto nos metadados. Só uma assinatura `active` ou `trialing` com um item de preço reconhecido e quantidade um libera a oferta. Se outra entrega alterar a revisão durante a consulta, o servidor lê o Stripe novamente. Depois de três conflitos, devolve 503 para permitir reentrega. A transação registra plano, evento e auditoria juntos. Os identificadores de eventos processados permanecem no banco para deduplicação, sem armazenar o corpo bruto.
+
+Com `CP_TEST_POSTGRES` apontando para um banco de testes com pgvector, execute os comandos abaixo. A suíte usa respostas controladas para reproduzir atrasos, falhas de rede, rollback de auditoria, duplicatas entre réplicas, retomada em outro processo, isolamento e preservação do histórico. A CI dispensa credenciais Stripe.
+
+```sh
+node --test test/integrations.test.mjs
+node --test --test-concurrency=1 test/billing*.test.mjs
+npm test
+npm run smoke
+```
+
+### Consulta incompleta ou ambígua
+
+O Checkout exige uma resposta completa antes de oferecer outra sessão a um cliente já vinculado cuja reserva expirou. O webhook confere o campo `has_more` das assinaturas e dos itens antes de aplicar uma oferta. Confira o [formato de paginação](https://docs.stripe.com/api/pagination).
+
+Se faltar o indicador de continuação, uma assinatura se repetir na leitura ou duas assinaturas do mesmo espaço estiverem simultaneamente `active` ou `trialing`, o servidor devolve 503. A cota anterior fica preservada e o evento permanece disponível para reentrega. Se a ambiguidade persistir, confira no Stripe o cliente, os vínculos do espaço e as assinaturas vigentes. Após resolver a divergência, reenvie o evento e confirme uma única atualização na auditoria.
+
+## Operação comercial
+
+**Conferência pendente da #25.** Em ambiente comercial autorizado, execute `npm run check` e depois `npm run stripe:check -- --live` com as variáveis da implantação. O segundo comando só faz leituras. Ele confere a origem HTTPS, o modo da chave, cada oferta configurada, os produtos e as opções do portal e a existência de um destino HTTPS habilitado com os eventos necessários. Compare o conjunto de ofertas com o catálogo que será publicado. O comando recusa o listener local nesse modo.
+
+**Como conferir a implantação.** Execute o comando no diretório da revisão implantada. A chave precisa permitir a leitura dos produtos associados aos preços. O verificador faz GET sem credenciais em `/healthz`, `/` e `/console.mjs`. Exige HTTPS com validação TLS, resposta 200 sem redirecionamento, saúde positiva e conteúdo do HTML e do módulo idêntico ao dos arquivos locais. Se a CDN reescrever esses arquivos, a comparação falha. O listener local de teste dispensa essas leituras e a listagem de destinos. O servidor e o verificador usam o mesmo agente HTTPS do Node.
+
+Confira separadamente o domínio escolhido, o SHA implantado do servidor, o retorno a `/#planos` no navegador e a correspondência entre o segredo guardado e o do destino. A listagem de destinos e os arquivos públicos não comprovam o recebimento de um evento assinado. Registre uma entrega válida, o ambiente, a revisão e o resultado sem expor segredos. Não use um pagamento real para fazer essa verificação.
+
+**Suspender novas compras.** Defina `STRIPE_CHECKOUT_PAUSED=1` em todas as réplicas e reinicie. Confira se o painel oculta as opções de compra e se uma tentativa de novo Checkout retorna 409. Sessões já emitidas continuam válidas até o vencimento de 35 minutos. Se a interrupção tiver de ser imediata, expire no Stripe as sessões abertas desta instalação. Preserve preços, chaves, portal, webhooks e assinaturas. Confira uma abertura do portal e uma entrega assinada. Para retomar, valide o catálogo, restaure `STRIPE_CHECKOUT_PAUSED=0` e reinicie as réplicas.

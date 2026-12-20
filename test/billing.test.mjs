@@ -1,0 +1,531 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import Stripe from 'stripe'
+import { site, rule, sample } from './helpers.mjs'
+import { pgOnly, isolatedPostgres } from './postgres.mjs'
+import { failAudit } from './brain-helpers.mjs'
+import { billing } from '../platform/billing.mjs'
+import { plans } from '../platform/common.mjs'
+import { matchPrice, catalogErrors } from '../platform/stripe-catalog.mjs'
+
+const config = {
+  APP_URL: 'https://app.example',
+  STRIPE_SECRET_KEY: 'sk_test_local',
+  STRIPE_WEBHOOK_SECRET: 'whsec_local',
+  STRIPE_PRICE_DEVELOPER: 'price_developer',
+  STRIPE_PRICE_PRO: 'price_pro',
+  STRIPE_PRICE_TEAM: 'price_team',
+  STRIPE_PORTAL_CONFIGURATION: 'bpc_local',
+}
+const price = (plan) => ({
+  id: 'price_' + plan,
+  product: { id: 'prod_' + plan, active: true, livemode: false },
+  active: true,
+  livemode: false,
+  type: 'recurring',
+  currency: 'brl',
+  billing_scheme: 'per_unit',
+  unit_amount: plans[plan].brl,
+  recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' },
+})
+const customer = 'cus_assinante'
+const sdk = new Stripe(config.STRIPE_SECRET_KEY)
+const signed = (event) => {
+  const raw = JSON.stringify(event, null, 2) + '\n'
+  const sig = sdk.webhooks.generateTestHeaderString({ payload: raw, secret: config.STRIPE_WEBHOOK_SECRET })
+  return [raw, sig]
+}
+const event = (id, type = 'invoice.paid', object = {}) => ({
+  id,
+  type,
+  livemode: false,
+  data: { object: { customer, ...object } },
+})
+const offline = () => new Stripe.errors.StripeConnectionError({ message: 'erro externo confidencial' })
+
+async function setup(t, env = {}) {
+  const calls = [],
+    sessions = new Map(),
+    portals = []
+  const stripe = {
+    webhooks: sdk.webhooks,
+    customers: {
+      create: async ({ metadata }, opts) => {
+        assert.equal(opts.idempotencyKey, 'customer-' + metadata.workspace)
+        return { id: customer, metadata, livemode: false }
+      },
+    },
+    prices: { retrieve: async (id) => price(id.slice(6)) },
+    checkout: {
+      sessions: {
+        create: async (body, { idempotencyKey: key }) => {
+          calls.push({ body, key })
+          if (!sessions.has(key))
+            sessions.set(key, {
+              id: 'cs_test_' + key,
+              url: 'https://checkout.stripe.com/' + key,
+              customer: body.customer,
+              client_reference_id: body.client_reference_id,
+              livemode: false,
+              currency: 'brl',
+              status: 'open',
+              mode: body.mode,
+            })
+          return sessions.get(key)
+        },
+        retrieve: async (id) => [...sessions.values()].find((s) => s.id === id),
+      },
+    },
+    billingPortal: {
+      sessions: {
+        create: async (body) => {
+          portals.push(body)
+          return {
+            customer: body.customer,
+            livemode: false,
+            url: 'https://billing.stripe.com/' + portals.length,
+          }
+        },
+      },
+    },
+    subscriptions: { list: async () => ({ data: [], has_more: false }) },
+  }
+  const f = await site(t, { stripe, env: { ...config, ...env } })
+  const user = f.browser()
+  await user.signup('assinante')
+  const w = user.workspace
+  const sub = (status = 'active', plan = 'team') => ({
+    id: 'sub_team',
+    customer,
+    currency: 'brl',
+    livemode: false,
+    status,
+    metadata: { workspace: w },
+    items: { data: [{ price: price(plan), quantity: 1 }], has_more: false },
+  })
+  const publish = (...rows) => {
+    stripe.subscriptions.list = async (params) => {
+      assert.equal(params.customer, customer)
+      assert.equal(params.status, 'all')
+      return { data: rows, has_more: false }
+    }
+  }
+  const hook = async (ev, expected = 200, mutate = (s) => s) => {
+    const [raw, sig] = signed(ev)
+    const resp = await fetch(f.root + '/api/hooks/stripe', {
+      method: 'POST',
+      body: mutate(raw),
+      headers: { 'stripe-signature': sig },
+    })
+    const value = await resp.json()
+    assert.equal(resp.status, expected, JSON.stringify(value))
+    return value
+  }
+  const state = () => user.request('state')
+  const checkout = (status = 200, plan = 'team') => user.request('billing', { plan }, status)
+  const space = () => f.api.store.tx((db) => db.get('space', '', w))
+  return { ...f, user, w, stripe, sub, publish, hook, checkout, state, space, calls, sessions, portals }
+}
+
+test('Catálogo em centavos, um preço ativo por oferta e por ambiente', async (t) => {
+  for (const name of ['developer', 'pro', 'team']) assert.equal(matchPrice(config, price(name)), name)
+  assert.ok(catalogErrors({ ...config, STRIPE_PRICE_TEAM: 'price_pro' }).length)
+  assert.ok(catalogErrors({ ...config, STRIPE_CHECKOUT_PAUSED: 'true' }).length)
+  const f = await setup(t)
+  const good = price('team')
+  for (const patch of [
+    { id: 'price_other' },
+    { product: { ...good.product, active: false } },
+    { product: 'prod_team' },
+    { livemode: true },
+    { active: false },
+    { currency: 'usd' },
+    { unit_amount: 1999 },
+    { unit_amount_decimal: '19990.5' },
+    { type: 'one_time' },
+    { billing_scheme: 'tiered' },
+    { transform_quantity: { divide_by: 2 } },
+    ...[{ interval: 'year' }, { interval_count: 2 }, { usage_type: 'metered' }].map((p) => ({
+      recurring: { ...good.recurring, ...p },
+    })),
+  ]) {
+    f.stripe.prices.retrieve = async () => ({ ...good, ...patch })
+    await f.checkout(409)
+  }
+  assert.equal((await f.space()).customer, undefined)
+  assert.equal(f.calls.length, 0)
+})
+
+test('#25 · a moeda do preço não substitui a moeda do Checkout nem a da assinatura', async (t) => {
+  const f = await setup(t)
+  const { url } = await f.checkout()
+  const [session] = f.sessions.values()
+  session.currency = 'usd'
+  await f.checkout(409)
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.calls[0].body.currency, 'brl')
+  assert.equal(f.calls[0].body.adaptive_pricing.enabled, false)
+  session.currency = 'brl'
+  assert.deepEqual(await f.checkout(), { url })
+
+  for (const status of ['active', 'trialing']) {
+    f.publish({ ...f.sub(status), currency: 'usd' })
+    assert.ok((await f.hook(event('moeda-' + status))).ok)
+    assert.equal((await f.state()).workspace.plan, 'free')
+  }
+  f.publish(f.sub())
+  await f.hook(event('brl'))
+  assert.equal((await f.state()).workspace.plan, 'team')
+  assert.equal((await f.space()).pendingCurrency, undefined)
+  f.publish({ ...f.sub(), currency: undefined })
+  await f.hook(event('parcial'), 503)
+  assert.equal((await f.state()).workspace.plan, 'team')
+  f.publish(f.sub('active', 'pro'))
+  assert.ok((await f.hook(event('parcial'))).ok)
+  assert.equal((await f.state()).workspace.plan, 'pro')
+})
+
+test('#25 · retomar pedido anterior à atualização mantém parâmetros e chave idempotente', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const { body, key } = f.calls[0]
+  const { currency, adaptive_pricing, ...legacy } = body
+  await f.api.store.tx(async (db) => {
+    const ws = await db.get('space', '', f.w)
+    delete ws.pendingSession
+    delete ws.pendingCurrency
+    await db.put('space', '', f.w, ws)
+  })
+  await f.checkout()
+  assert.deepEqual(f.calls[1], { body: legacy, key })
+  assert.equal(f.sessions.size, 1)
+})
+
+test('Checkout repetido após falha, duplo clique, sessão concluída e atraso do webhook', async (t) => {
+  const f = await setup(t)
+  await f.owner.request('billing', { plan: 'pro' }, 409)
+  const create = f.stripe.checkout.sessions.create
+  f.stripe.checkout.sessions.create = async (...args) => {
+    await create(...args)
+    throw offline()
+  }
+  assert.doesNotMatch((await f.checkout(503)).error, /confidencial/)
+  f.stripe.checkout.sessions.create = create
+  const [a, b] = await Promise.all([f.checkout(), f.checkout()])
+  assert.deepEqual(a, b)
+  assert.deepEqual(await f.checkout(), a)
+  assert.equal(f.sessions.size, 1)
+  assert.ok(f.calls.length >= 2)
+  for (const call of f.calls) assert.deepEqual(call, f.calls[0])
+  const { body } = f.calls[0]
+  assert.equal(body.subscription_data.metadata.workspace, f.w)
+  assert.equal(body.client_reference_id, f.w)
+  assert.equal(body.success_url, config.APP_URL + '/#planos')
+  assert.equal(body.cancel_url, body.success_url)
+  assert.deepEqual(body.line_items, [{ price: 'price_team', quantity: 1 }])
+  await f.checkout(409, 'pro')
+  const other = f.browser()
+  await other.signup('outro')
+  await other.request('billing', { plan: 'team' }, 409)
+  assert.equal((await f.state()).workspace.plan, 'free')
+  const [session] = f.sessions.values()
+  session.status = 'complete'
+  await f.checkout(409)
+  await f.api.store.tx(async (db) => {
+    const ws = await db.get('space', '', f.w)
+    await db.put('space', '', f.w, { ...ws, pendingUntil: 0 })
+  })
+  f.publish(f.sub())
+  await f.checkout(409)
+  assert.equal(f.sessions.size, 1)
+  assert.equal((await f.state()).workspace.plan, 'free')
+  assert.ok(
+    (await f.hook(event('complete', 'checkout.session.completed', { ...session, payment_status: 'paid' })))
+      .ok,
+  )
+  assert.equal((await f.state()).workspace.plan, 'team')
+  assert.equal((await other.request('state')).workspace.plan, 'free')
+})
+
+test('Corpo original, remetente, modo, paginação e vínculo com o cliente correto', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const e = event('normal')
+  await f.hook(e, 400, (s) => s.trim())
+  await f.hook({ ...e, livemode: true }, 400)
+  assert.ok((await f.hook(event('externo', 'invoice.paid', { customer: 'cus_other' }))).ignored)
+  assert.ok((await f.hook(event('desconhecido', 'customer.updated'))).ignored)
+  for (const data of [{ payment_status: 'unpaid' }, { client_reference_id: f.owner.workspace }]) {
+    const obj = { mode: 'subscription', client_reference_id: f.w, payment_status: 'paid', ...data }
+    assert.ok((await f.hook(event('ignorado', 'checkout.session.completed', obj))).ignored)
+  }
+  f.publish({ ...f.sub(), customer: 'cus_other' })
+  await f.hook(e, 503)
+  f.publish({ ...f.sub(), livemode: true })
+  await f.hook(e, 503)
+  assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 0)
+  const other = { ...f.sub(), metadata: { workspace: f.owner.workspace } }
+  f.publish(other)
+  await f.hook(event('foreign'))
+  assert.equal((await f.state()).workspace.plan, 'free')
+  f.stripe.subscriptions.list = async ({ starting_after }) =>
+    starting_after === 'sub_old'
+      ? { data: [f.sub('active', 'developer')], has_more: false }
+      : { data: [{ ...other, id: 'sub_old' }], has_more: true }
+  await f.hook(e)
+  assert.equal((await f.state()).workspace.plan, 'developer')
+  for (const [i, item] of [
+    { price: price('team'), quantity: 2 },
+    { price: { ...price('team'), id: 'price_other' }, quantity: 1 },
+    { price: { ...price('team'), currency: 'usd' }, quantity: 1 },
+  ].entries()) {
+    f.publish({ ...f.sub(), items: { data: [item], has_more: false } })
+    await f.hook(event('invalid-' + i))
+    assert.equal((await f.state()).workspace.plan, 'free')
+  }
+})
+
+test('Pagamento assíncrono e cancelamento programado seguem o estado atual da assinatura', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const [session] = f.sessions.values()
+  const unpaid = { ...session, payment_status: 'unpaid' }
+  f.publish(f.sub('past_due'))
+  await f.hook(event('not-paid', 'checkout.session.async_payment_failed', unpaid))
+  assert.equal((await f.state()).workspace.plan, 'free')
+  f.publish({ ...f.sub(), cancel_at_period_end: true })
+  await f.hook(
+    event('paid', 'checkout.session.async_payment_succeeded', { ...session, payment_status: 'paid' }),
+  )
+  await f.hook(event('scheduled', 'customer.subscription.updated', { cancel_at_period_end: true }))
+  await f.hook(event('stale', 'checkout.session.async_payment_failed', unpaid))
+  assert.equal((await f.state()).workspace.plan, 'team')
+  f.publish(f.sub('canceled'))
+  await f.hook(event('canceled', 'customer.subscription.deleted'))
+  assert.equal((await f.state()).workspace.plan, 'free')
+})
+
+test('Portal, limites, falha, recuperação, pausa de vendas e cancelamento preservam o histórico', async (t) => {
+  const f = await setup(t)
+  const { user, publish, sub, state } = f
+  const change = async (id, type, status, plan, runs) => {
+    publish(sub(status))
+    assert.ok((await f.hook(event(id, type))).ok)
+    const s = await state()
+    assert.equal(s.workspace.plan, plan)
+    assert.equal(s.plans[plan].runs, runs)
+  }
+  const { id: project } = await user.request('project', { name: 'Histórico' })
+  f.env.STRIPE_CHECKOUT_PAUSED = '1'
+  await f.checkout(409)
+  assert.deepEqual((await state()).config.prices, [])
+  f.env.STRIPE_CHECKOUT_PAUSED = '0'
+  await f.checkout()
+  await change('start', 'customer.subscription.created', 'trialing', 'team', 5000)
+  const { code } = await user.request('invite', { role: 'editor' })
+  const editor = f.browser()
+  await editor.signup('editor', code)
+  assert.equal((await editor.request('state')).role, 'editor')
+  for (const body of [{ plan: 'team' }, { portal: true }]) await editor.request('billing', body, 403)
+  const draft = await user.request('rule', { project, ...rule })
+  await user.request('decide', { project, status: 'approved', ruleId: draft.id })
+  const run = await user.request('import', {
+    project,
+    ruleId: draft.id,
+    report: sample(),
+    agents: ['A', 'B', 'C'],
+    totalCents: 3,
+    repairCents: 0,
+  })
+  f.env.STRIPE_CHECKOUT_PAUSED = '1'
+  await change('renew', 'invoice.paid', 'active', 'team', 5000)
+  await change('fail', 'invoice.payment_failed', 'past_due', 'free', 30)
+  await editor.request('state', null, 403)
+  await user.request('project', { name: 'Segundo' }, 409)
+  const portal = () => user.request('billing', { portal: true })
+  assert.notEqual((await portal()).url, (await portal()).url)
+  for (const p of f.portals)
+    assert.deepEqual(p, {
+      customer,
+      configuration: config.STRIPE_PORTAL_CONFIGURATION,
+      return_url: config.APP_URL + '/#planos',
+    })
+  await change('recovered', 'invoice.paid', 'active', 'team', 5000)
+  await editor.request('state')
+  for (const status of ['paused', 'unpaid', 'incomplete']) {
+    await change(status, 'customer.subscription.updated', status, 'free', 30)
+  }
+  await change('end', 'customer.subscription.deleted', 'canceled', 'free', 30)
+  await editor.request('state', null, 403)
+  const final = await state()
+  assert.equal(final.workspace.hasSubscription, false)
+  assert.equal(final.workspace.billing, true)
+  assert.equal(final.historyTotal, 1)
+  assert.equal(final.runs[0].id, run.id)
+  assert.equal(final.usage, 1)
+  assert.equal((await f.owner.request('state')).usage, 0)
+  await f.checkout(409)
+  f.env.STRIPE_CHECKOUT_PAUSED = '0'
+  await f.checkout()
+  assert.equal(f.sessions.size, 2)
+})
+
+test('PostgreSQL · falha de leitura ou auditoria permite reentrega sem efeito parcial', pgOnly, async (t) => {
+  const pg = await isolatedPostgres(t)
+  const f = await setup(t, pg.env)
+  await f.checkout()
+  const e = event('evt_retry')
+  const saved = () =>
+    f.api.store.tx(async (db) => [
+      (await db.get('space', '', f.w)).plan,
+      (await db.get('stripeEvent', '', e.id))?.plan,
+      (await db.list('activity', f.w)).filter((a) => a.actor === 'Stripe').length,
+    ])
+  f.stripe.subscriptions.list = async () => {
+    throw offline()
+  }
+  assert.doesNotMatch((await f.hook(e, 503)).error, /confidencial/)
+  assert.deepEqual(await saved(), ['free', undefined, 0])
+  f.publish(f.sub('active', 'pro'))
+  await failAudit(pg.admin, () => f.hook(e, 500))
+  assert.deepEqual(await saved(), ['free', undefined, 0])
+  const replica = billing(f.env, await pg.connect(), f.stripe)
+  const results = await Promise.all([f.hook(e), replica.hook(...signed(e)), f.hook(e)])
+  assert.equal(results.filter((v) => v.ok).length, 1)
+  assert.deepEqual(await saved(), ['pro', 'pro', 1])
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import {createApi} from './platform/api.mjs'
+    import {makeServer} from './server.js'
+    import {once} from 'node:events'
+    const api=await createApi(process.env,{noTimer:true})
+    const server=makeServer({api}).listen(0,'127.0.0.1')
+    await once(server,'listening')
+    try {
+      const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/state',{
+        headers:{cookie:process.env.COOKIE,'x-workspace':process.env.WORKSPACE}
+      })
+      const s=await r.json()
+      const e=await api.store.tx(db=>db.get('stripeEvent','','evt_retry'))
+      console.log(JSON.stringify([s.workspace.plan,s.plans[s.workspace.plan].runs,s.workspace.subscription,
+        s.activity.filter(a=>a.actor==='Stripe').length,e.workspace===s.workspace.id,e.plan]))
+    } finally {
+      server.close()
+      server.closeAllConnections()
+      await api.close()
+    }`,
+    ],
+    { env: { ...f.env, COOKIE: f.user.cookie, WORKSPACE: f.w } },
+  )
+  assert.deepEqual(JSON.parse(stdout), ['pro', 2000, 'active', 1, true, 'pro'])
+})
+
+test(
+  'PostgreSQL · duas réplicas, resposta atrasada não desfaz o cancelamento',
+  { ...pgOnly, timeout: 15000 },
+  async (t) => {
+    const pg = await isolatedPostgres(t)
+    const f = await setup(t, pg.env)
+    await f.checkout()
+    f.publish(f.sub())
+    await f.hook(event('start'))
+    const replica = billing(f.env, await pg.connect(), f.stripe)
+    const reading = Promise.withResolvers(),
+      release = Promise.withResolvers()
+    let reads = 0
+    f.stripe.subscriptions.list = async () => {
+      if (++reads === 1) {
+        reading.resolve()
+        await release.promise
+        return { data: [f.sub()], has_more: false }
+      }
+      return { data: [f.sub('canceled')], has_more: false }
+    }
+    const slow = f.hook(event('late'))
+    await reading.promise
+    // Outra réplica deve conseguir gravar antes de a primeira terminar de consultar o Stripe.
+    const timer = setTimeout(() => release.resolve(), 5000)
+    try {
+      assert.ok((await replica.hook(...signed(event('end', 'customer.subscription.deleted')))).ok)
+    } finally {
+      clearTimeout(timer)
+      release.resolve()
+    }
+    assert.ok((await slow).ok)
+    assert.equal(reads, 3)
+    assert.ok((await f.hook(event('late'))).ignored)
+    assert.ok((await f.hook(event('earlier', 'customer.subscription.created', { status: 'active' }))).ok)
+    const ws = await f.space()
+    assert.equal(ws.subscription, null)
+    assert.equal(ws.plan, 'free')
+    assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 4)
+    for (const id of ['end', 'late', 'earlier']) {
+      const row = await f.api.store.tx((db) => db.get('stripeEvent', '', id))
+      assert.deepEqual([row.workspace, row.plan, row.status], [f.w, 'free', 'canceled'])
+    }
+  },
+)
+
+test('#25 · página incompleta não autoriza uma nova compra após expirar a reserva local', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const expired = { ...(await f.space()), pendingUntil: 0 }
+  await f.api.store.tx((db) => db.put('space', '', f.w, expired))
+  f.stripe.subscriptions.list = async () => ({ data: [] })
+  await f.checkout(503)
+  assert.equal(f.sessions.size, 1)
+  assert.deepEqual(await f.space(), expired)
+  f.publish(f.sub())
+  await f.checkout(409)
+  assert.equal(f.sessions.size, 1)
+})
+
+for (const [name, incomplete] of [
+  ['página sem indicador de continuação', () => ({ data: [] })],
+  [
+    'itens sem indicador de continuação',
+    (sub) => ({
+      data: [{ ...sub, items: { data: sub.items.data } }],
+      has_more: false,
+    }),
+  ],
+  [
+    'assinatura repetida em páginas diferentes',
+    (sub, cursor) => ({
+      data: [cursor ? { ...sub, status: 'canceled' } : sub],
+      has_more: !cursor,
+    }),
+  ],
+  [
+    'duas assinaturas ativas para o mesmo espaço',
+    (sub) => ({
+      data: [sub, { ...sub, id: 'sub_other' }],
+      has_more: false,
+    }),
+  ],
+]) {
+  test('#25 · ' + name + ' preserva a cota e permite reentrega', async (t) => {
+    const f = await setup(t)
+    await f.checkout()
+    f.publish(f.sub('active', 'pro'))
+    await f.hook(event('ativar'))
+    const before = await f.space()
+    const delivery = event('reconciliar')
+    f.stripe.subscriptions.list = async ({ starting_after }) => incomplete(f.sub(), starting_after)
+    await f.hook(delivery, 503)
+    assert.deepEqual(await f.space(), before)
+    assert.equal(await f.api.store.tx((db) => db.get('stripeEvent', '', delivery.id)), null)
+    assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 1)
+    f.publish(f.sub())
+    assert.ok((await f.hook(delivery)).ok)
+    assert.ok((await f.hook(delivery)).ignored)
+    assert.equal((await f.space()).plan, 'team')
+    assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 2)
+  })
+}

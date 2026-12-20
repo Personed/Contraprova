@@ -132,40 +132,66 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
     STRIPE_PRICE_PRO: 'price_pro',
   }
   const sessions = []
+  const price = {
+    id: 'price_pro',
+    product: { id: 'prod_pro', active: true, livemode: false },
+    type: 'recurring',
+    billing_scheme: 'per_unit',
+    livemode: false,
+    currency: 'brl',
+    unit_amount: 7990,
+    active: true,
+    recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' },
+  }
+  let checkout
   let subs = []
   const stripe = {
     webhooks: sdk.webhooks,
-    customers: { create: async () => ({ id: 'cus_1' }) },
-    prices: {
-      retrieve: async () => ({
-        currency: 'brl',
-        unit_amount: 7990,
-        active: true,
-        recurring: { interval: 'month', interval_count: 1 },
-      }),
-    },
+    customers: { create: async ({ metadata }) => ({ id: 'cus_1', livemode: false, metadata }) },
+    prices: { retrieve: async () => price },
     checkout: {
       sessions: {
         create: async (b, opts) => {
           sessions.push([b, opts])
-          return { url: 'https://checkout.stripe.com/' + b.customer }
+          checkout = {
+            id: 'cs_test_1',
+            mode: 'subscription',
+            currency: 'brl',
+            livemode: false,
+            status: 'open',
+            customer: b.customer,
+            client_reference_id: b.client_reference_id,
+            url: 'https://checkout.stripe.com/' + b.customer,
+          }
+          return checkout
+        },
+        retrieve: async (id) => {
+          assert.equal(id, checkout.id)
+          return checkout
         },
       },
     },
     billingPortal: {
-      sessions: { create: async (b) => ({ url: 'https://billing.stripe.com/' + b.customer }) },
+      sessions: {
+        create: async (b) => ({
+          livemode: false,
+          customer: b.customer,
+          url: 'https://billing.stripe.com/' + b.customer,
+        }),
+      },
     },
-    subscriptions: { list: async () => ({ data: subs }) },
+    subscriptions: { list: async () => ({ data: subs, has_more: false }) },
   }
   const { browser } = await site(t, { stripe, env })
   const usr = browser()
   await usr.signup('cliente')
   const purchase = await usr.request('billing', { plan: 'pro' })
   assert.match(purchase.url, /checkout.stripe.com/)
-  await usr.request('billing', { plan: 'pro' })
-  assert.deepEqual(sessions[1], sessions[0])
+  assert.deepEqual(await usr.request('billing', { plan: 'pro' }), purchase)
+  assert.equal(sessions.length, 1)
   const event = {
     id: 'evt_1',
+    livemode: false,
     type: 'customer.subscription.created',
     data: { object: { customer: 'cus_1' } },
   }
@@ -176,9 +202,12 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
   subs = [
     {
       id: 'sub1',
+      customer: 'cus_1',
+      currency: 'brl',
+      livemode: false,
       status: 'active',
       metadata: { workspace: usr.workspace },
-      items: { data: [{ price: { id: 'price_pro' } }] },
+      items: { data: [{ price, quantity: 1 }], has_more: false },
     },
   ]
   await usr.request('hooks/stripe', event, 200, sign())

@@ -592,7 +592,7 @@ function billing() {
   const prices = Object.entries(data.plans)
     .map(
       ([k, v]) =>
-        `<div class="card stack"><div class="between"><h3>${v.name}</h3>${w.plan === k ? tag('Atual', 'good') : ''}</div><div class="price">${money(v.brl)} <small>por mês</small></div><p>${v.projects} projeto(s) · ${v.runs} análises · ${v.members} pessoa(s)</p>${owner && c.stripe && !w.subscription && !w.selfHosted && c.prices.includes(k) ? btn('pay', 'Escolher ' + v.name, 'alt', k) : ''}</div>`,
+        `<div class="card stack"><div class="between"><h3>${v.name}</h3>${w.plan === k ? tag('Atual', 'good') : ''}</div><div class="price">${money(v.brl)} <small>por mês</small></div><p>${v.projects} projeto(s) · ${v.runs} análises · ${v.members} pessoa(s)</p>${owner && c.stripe && !w.hasSubscription && !w.selfHosted && c.prices.includes(k) ? btn('pay', 'Escolher ' + v.name, 'alt', k) : ''}</div>`,
     )
     .join('')
   return [
@@ -607,7 +607,11 @@ function billing() {
           ? 'O espaço inicial usa o plano definido pelo operador.'
           : !c.stripe
             ? 'A cobrança ainda não foi configurada.'
-            : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
+            : ['past_due', 'unpaid'].includes(w.subscription)
+              ? 'Pagamento pendente. O plano Free vale até a confirmação do pagamento pelo Stripe. Confira a fatura no portal.'
+              : c.checkoutPaused
+                ? 'Novas compras estão suspensas. Assinaturas existentes continuam disponíveis no portal.'
+                : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
     ) + `<div class="grid">${prices}</div>`,
     owner && w.billing ? btn('portal', 'Abrir portal de cobrança') : '',
   ]

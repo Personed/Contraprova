@@ -31,6 +31,14 @@ test(
     await assert.rejects(withoutVector(), /CREATE EXTENSION vector/)
     const [a, b] = await Promise.all([connect(), connect()])
     assert.equal((await admin.query('SELECT version FROM cp_version')).rows[0].version, 4)
+    const {
+      rows: [versions],
+    } = await admin.query(
+      "SELECT current_setting('server_version') AS pg, extversion FROM pg_extension WHERE extname='vector'",
+    )
+    t.diagnostic(
+      `Node ${process.version} · PostgreSQL ${versions.pg} · pgvector ${versions.extversion} · esquema 4`,
+    )
     assert.equal((await a.tx((db) => db.get('project', 'space', 'a'))).w, 'space')
     assert.equal((await call(b, 'search', { text: 'inicial' })).items.length, 0)
     await assert.rejects(withoutVector(), /CREATE EXTENSION vector/)
