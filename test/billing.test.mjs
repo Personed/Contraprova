@@ -579,3 +579,34 @@ for (const [name, incomplete] of [
     assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 2)
   })
 }
+
+test('Checkout com webhook atrasado atualiza o mesmo painel aberto', pgOnly, async (t) => {
+  const pg = await isolatedPostgres(t)
+  const f = await setup(t, pg.env)
+  await f.checkout(200, 'developer')
+  const { success_url } = f.calls[0].body
+  const { w, q } = await openPanel(t, f.root, f.user, success_url)
+  const document = w.document
+  assert.equal(q('#view h1').textContent, 'Planos')
+  assert.equal(q('#workspace').value, f.w)
+  assert.equal(q('.balance strong').textContent, 'Free')
+  assert.equal(q('.balance progress').max, 30)
+
+  f.publish(f.sub('active', 'developer'))
+  assert.equal((await f.state()).workspace.plan, 'free')
+  assert.ok((await f.hook(event('evt_atraso'))).ok)
+  assert.equal((await f.state()).workspace.plan, 'developer')
+
+  // Aguardar a atualização do documento original sem disparar eventos de interface.
+  const deadline = Date.now() + 20000
+  while (Date.now() < deadline && q('.balance strong')?.textContent !== 'Developer') {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.equal(w.document, document)
+  assert.equal(w.location.href, success_url)
+  assert.equal(q('#workspace').value, f.w)
+  assert.equal(q('.balance strong').textContent, 'Developer')
+  assert.equal(q('.balance progress').max, 500)
+  assert.equal(q('[data-act="pay"][data-id="developer"]'), null)
+  assert.ok(q('[data-act="portal"]'))
+})
