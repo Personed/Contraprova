@@ -1,45 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { JSDOM } from 'jsdom'
-import { readFileSync } from 'node:fs'
 import { pgOnly, isolatedPostgres } from './postgres.mjs'
 import { site, rule, sample } from './helpers.mjs'
-import * as matrix from '../lib/matrix.mjs'
-import { setTimeout as delay } from 'node:timers/promises'
-async function until(cb) {
-  for (let i = 0; i < 100; i++) {
-    if (cb()) return
-    await delay(20)
-  }
-  assert.fail('Estado esperado ausente · ' + String(cb))
-}
+import { openPanel, until } from './panel-helpers.mjs'
 async function panel(t, options) {
   const fixture = await site(t, options)
   const { root } = fixture
   const owner = options?.secondary ? fixture.browser() : fixture.owner
   if (options?.secondary) await owner.signup('assinante')
-  const data = await fetch(root).then((r) => r.text())
-  const dom = new JSDOM(data, { url: root, runScripts: 'outside-only' })
-  const w = dom.window,
-    doc = w.document,
-    q = (s) => doc.querySelector(s)
-  t.after(() => w.close())
-  w.scrollTo = () => {}
-  w.HTMLDialogElement.prototype.showModal = function () {
-    this.open = true
-  }
-  w.HTMLDialogElement.prototype.close = function () {
-    this.open = false
-  }
-  w.fetch = (path, opts) =>
-    fetch(root + path, { ...opts, headers: { ...opts.headers, cookie: owner.cookie } })
-  Object.assign(w, matrix)
-  const code = readFileSync(new URL('../client/console.mjs', import.meta.url), 'utf8').replace(
-    /^import [^\n]+/m,
-    '',
-  )
-  w.eval(code)
-  await until(() => q('#view'))
+  const { w, q } = await openPanel(t, root, owner)
   return { ...fixture, owner, w, q }
 }
 
