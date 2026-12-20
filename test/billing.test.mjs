@@ -90,7 +90,7 @@ async function setup(t, env = {}) {
         },
       },
     },
-    subscriptions: { list: async () => ({ data: [] }) },
+    subscriptions: { list: async () => ({ data: [], has_more: false }) },
   }
   const f = await site(t, { stripe, env: { ...config, ...env } })
   const user = f.browser()
@@ -103,13 +103,13 @@ async function setup(t, env = {}) {
     livemode: false,
     status,
     metadata: { workspace: w },
-    items: { data: [{ price: price(plan), quantity: 1 }] },
+    items: { data: [{ price: price(plan), quantity: 1 }], has_more: false },
   })
   const publish = (...rows) => {
     stripe.subscriptions.list = async (params) => {
       assert.equal(params.customer, customer)
       assert.equal(params.status, 'all')
-      return { data: rows }
+      return { data: rows, has_more: false }
     }
   }
   const hook = async (ev, expected = 200, mutate = (s) => s) => {
@@ -272,7 +272,7 @@ test('Corpo original, remetente, modo, paginação e vínculo com o cliente corr
   assert.equal((await f.state()).workspace.plan, 'free')
   f.stripe.subscriptions.list = async ({ starting_after }) =>
     starting_after === 'sub_old'
-      ? { data: [f.sub('active', 'developer')] }
+      ? { data: [f.sub('active', 'developer')], has_more: false }
       : { data: [{ ...other, id: 'sub_old' }], has_more: true }
   await f.hook(e)
   assert.equal((await f.state()).workspace.plan, 'developer')
@@ -281,7 +281,7 @@ test('Corpo original, remetente, modo, paginação e vínculo com o cliente corr
     { price: { ...price('team'), id: 'price_other' }, quantity: 1 },
     { price: { ...price('team'), currency: 'usd' }, quantity: 1 },
   ].entries()) {
-    f.publish({ ...f.sub(), items: { data: [item] } })
+    f.publish({ ...f.sub(), items: { data: [item], has_more: false } })
     await f.hook(event('invalid-' + i))
     assert.equal((await f.state()).workspace.plan, 'free')
   }
@@ -443,9 +443,9 @@ test(
       if (++reads === 1) {
         reading.resolve()
         await release.promise
-        return { data: [f.sub()] }
+        return { data: [f.sub()], has_more: false }
       }
-      return { data: [f.sub('canceled')] }
+      return { data: [f.sub('canceled')], has_more: false }
     }
     const slow = f.hook(event('late'))
     await reading.promise
@@ -471,3 +471,61 @@ test(
     }
   },
 )
+
+test('#25 · página incompleta não autoriza uma nova compra após expirar a reserva local', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const expired = { ...(await f.space()), pendingUntil: 0 }
+  await f.api.store.tx((db) => db.put('space', '', f.w, expired))
+  f.stripe.subscriptions.list = async () => ({ data: [] })
+  await f.checkout(503)
+  assert.equal(f.sessions.size, 1)
+  assert.deepEqual(await f.space(), expired)
+  f.publish(f.sub())
+  await f.checkout(409)
+  assert.equal(f.sessions.size, 1)
+})
+
+for (const [name, incomplete] of [
+  ['página sem indicador de continuação', () => ({ data: [] })],
+  [
+    'itens sem indicador de continuação',
+    (sub) => ({
+      data: [{ ...sub, items: { data: sub.items.data } }],
+      has_more: false,
+    }),
+  ],
+  [
+    'assinatura repetida em páginas diferentes',
+    (sub, cursor) => ({
+      data: [cursor ? { ...sub, status: 'canceled' } : sub],
+      has_more: !cursor,
+    }),
+  ],
+  [
+    'duas assinaturas ativas para o mesmo espaço',
+    (sub) => ({
+      data: [sub, { ...sub, id: 'sub_other' }],
+      has_more: false,
+    }),
+  ],
+]) {
+  test('#25 · ' + name + ' preserva a cota e permite reentrega', async (t) => {
+    const f = await setup(t)
+    await f.checkout()
+    f.publish(f.sub('active', 'pro'))
+    await f.hook(event('ativar'))
+    const before = await f.space()
+    const delivery = event('reconciliar')
+    f.stripe.subscriptions.list = async ({ starting_after }) => incomplete(f.sub(), starting_after)
+    await f.hook(delivery, 503)
+    assert.deepEqual(await f.space(), before)
+    assert.equal(await f.api.store.tx((db) => db.get('stripeEvent', '', delivery.id)), null)
+    assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 1)
+    f.publish(f.sub())
+    assert.ok((await f.hook(delivery)).ok)
+    assert.ok((await f.hook(delivery)).ignored)
+    assert.equal((await f.space()).plan, 'team')
+    assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 2)
+  })
+}

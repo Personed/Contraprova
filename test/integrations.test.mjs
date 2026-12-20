@@ -180,7 +180,7 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
         }),
       },
     },
-    subscriptions: { list: async () => ({ data: subs }) },
+    subscriptions: { list: async () => ({ data: subs, has_more: false }) },
   }
   const { browser } = await site(t, { stripe, env })
   const usr = browser()
@@ -207,7 +207,7 @@ test('Stripe Checkout e portal com eventos assinados, repetidos e cancelamento',
       livemode: false,
       status: 'active',
       metadata: { workspace: usr.workspace },
-      items: { data: [{ price, quantity: 1 }] },
+      items: { data: [{ price, quantity: 1 }], has_more: false },
     },
   ]
   await usr.request('hooks/stripe', event, 200, sign())
