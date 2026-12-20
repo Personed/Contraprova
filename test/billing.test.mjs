@@ -280,6 +280,25 @@ test('#25 · voltar a /#planos com sessão autenticada exibe apenas a cota confi
   assert.equal(await f.api.store.tx((db) => db.count('stripeEvent', '')), 2)
 })
 
+test('#25 · o webhook valida a assinatura e o modo antes de ignorar uma alteração do Portal', async () => {
+  const store = { tx: () => assert.fail('Evento de configuração não deve acessar o banco.') }
+  const { hook } = billing({ ...config, STRIPE_CHECKOUT_PAUSED: '1' }, store, { webhooks: sdk.webhooks })
+  const update = {
+    id: 'evt_config',
+    type: 'billing_portal.configuration.updated',
+    livemode: false,
+    data: { object: { id: config.STRIPE_PORTAL_CONFIGURATION, object: 'billing_portal.configuration' } },
+  }
+  const [raw, signature] = signed(update)
+  await assert.rejects(hook(raw + ' ', signature), { status: 400, message: 'Assinatura inválida.' })
+  await assert.rejects(hook(...signed({ ...update, livemode: true })), {
+    status: 400,
+    message: 'Evento inválido.',
+  })
+  for (let attempt = 0; attempt < 2; attempt++)
+    assert.deepEqual(await hook(raw, signature), { ignored: true })
+})
+
 test('Corpo original, remetente, modo, paginação e vínculo com o cliente correto', async (t) => {
   const f = await setup(t)
   await f.checkout()

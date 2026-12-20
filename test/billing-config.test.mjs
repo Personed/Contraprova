@@ -200,7 +200,7 @@ test('#25 · diagnóstico público detecta o receptor sem credenciais mesmo com 
     assert.doesNotMatch(JSON.stringify(opts), /whsec|rk_test|stripe-signature/i)
     return fetch(ready.root + new URL(url).pathname, opts)
   })
-  assert.match(lines.join(' '), /400.*entrega/i)
+  assert.match(lines.join(' '), /400.*histórico de entregas/i)
   for (const status of [200, 400, 403, 500]) {
     await assert.rejects(
       checkStripe(env, ['--public'], {}, (url, opts) =>

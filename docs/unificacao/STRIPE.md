@@ -4,7 +4,11 @@
 
 ## Candidato comercial de 20/12/2026
 
-O [ensaio de `5a9eb6f`](https://github.com/Personed/Contraprova/issues/25#ensaio-na-main-em-20-de-dezembro-de-2026) confirmou o Checkout e a troca de plano no Portal hospedado em modo de teste. Os eventos foram consultados na API do sandbox e assinados localmente para o envio ao receptor. A [conferência comercial](https://github.com/Personed/Contraprova/issues/25#conferência-comercial-em-20-de-dezembro-de-2026) registra separadamente as verificações do ambiente de produção. Mantenha as compras pausadas durante o aceite da [#26](https://github.com/Personed/Contraprova/issues/26).
+O [ensaio de `5a9eb6f`](https://github.com/Personed/Contraprova/issues/25#ensaio-na-main-em-20-de-dezembro-de-2026) confirmou o Checkout e a troca de plano no Portal hospedado em modo de teste. Os eventos foram consultados na API do sandbox e assinados localmente para o envio ao receptor. A conferência do banco identificou 13 eventos distintos e 13 registros de auditoria. O ciclo terminou em Free após o cancelamento efetivo.
+
+Na [conferência comercial](https://github.com/Personed/Contraprova/issues/25#issuecomment-7890348345), a própria implantação validou os preços em BRL, o Portal, o destino e os arquivos públicos. A Stripe entregou dois eventos assinados de configuração do Portal. O receptor confirmou o ambiente e a assinatura e retornou HTTP 200 com `ignored: true`. Esse tipo de evento não altera cotas. Depois da verificação, o destino voltou aos dez eventos de cobrança e o comando de início voltou a `npm start`. O teste sem assinatura recebeu 400.
+
+O navegador preservou `/#planos` e pediu o primeiro acesso. O [retorno autenticado](../../test/billing.test.mjs) foi verificado em ambiente isolado, com sessão de titular secundário, PostgreSQL descartável e Stripe simulada. A chave de leitura usada para conferir a configuração não cria sessões de Checkout ou Portal. Mantenha as compras pausadas até autorizar a operação comercial e conferir as permissões necessárias.
 
 ## Conferência complementar de 19/12/2026
 
@@ -23,7 +27,7 @@ Usamos um segundo sandbox temporário, um espaço secundário, Node 24.24.0 e Po
 
 A CLI encaminhou 17 eventos com HTTP 200. Uma consulta independente ao PostgreSQL confirmou 17 eventos e 17 auditorias. Os reenvios usaram a assinatura de teste do SDK. Os testes do verificador também cobriram uma origem HTTPS local com certificado de teste, catálogo real do sandbox e destino de webhook simulado.
 
-**Limites da evidência.** O navegador não alcançou o endereço local nesta rodada. A criação da assinatura, a troca e o cancelamento foram feitos pela API de teste. O percurso hospedado abaixo pertence à [revisão anterior](https://github.com/Personed/Contraprova/tree/6153a8e645895bb31361d218c572e94e3c152a52). Repetir o percurso hospedado no candidato final e validar o ambiente comercial antes do aceite. Não houve cobrança real.
+**Limites da evidência.** O navegador não alcançou o endereço local nesta rodada. A criação da assinatura, a troca e o cancelamento foram feitos pela API de teste. O percurso hospedado abaixo pertence à [revisão anterior](https://github.com/Personed/Contraprova/tree/6153a8e645895bb31361d218c572e94e3c152a52). O [ensaio de 20/12](#candidato-comercial-de-20122026) cobre o percurso hospedado no candidato final. Não houve cobrança real.
 
 ## Checkout hospedado de 19/12/2026
 
@@ -52,7 +56,7 @@ O ensaio usou Node 24.24.0 ESM, PostgreSQL 17 com pgvector, SDK Stripe 23.4.0 e 
 
 **Entregas e reinício.** A CLI encaminhou os eventos ao servidor local e obteve 20 respostas HTTP 200. Uma conexão caiu durante o reinício da API. Recuperamos o evento …0otPL pela API do sandbox e o reenviamos duas vezes com assinatura local do SDK. A primeira entrega recuperou a atualização e a outra foi ignorada. O PostgreSQL terminou com **21 eventos distintos e 21 auditorias**. Em bases descartáveis separadas, reaplicamos eventos do sandbox com o vínculo de cliente e espaço, reconsultamos o Stripe e lemos o resultado em outro processo Node. As leituras confirmaram Team ativo, Free por atraso, Team recuperado e Free após cancelamento.
 
-O retorno HTTPS usou um endereço de exemplo. A conferência do plano ocorreu pela API do Contraprova. O destino público, o redirecionamento ao domínio definitivo e a configuração comercial seguem pendentes. Nenhuma cobrança real foi efetuada.
+O retorno HTTPS usou um endereço de exemplo. A conferência do plano ocorreu pela API do Contraprova. Essa rodada não verificou o destino público, o redirecionamento ao domínio definitivo nem a configuração comercial. Nenhuma cobrança real foi efetuada.
 
 ## Reproduzir em teste
 
@@ -103,7 +107,7 @@ Se faltar o indicador de continuação, uma assinatura se repetir na leitura ou 
 
 ## Operação comercial
 
-**Conferência pendente da #25.** Em ambiente comercial autorizado, execute `npm run check` e depois `npm run stripe:check -- --live` com as variáveis da implantação. O segundo comando só faz leituras. Ele confere a origem HTTPS, o modo da chave, cada oferta configurada, os produtos e as opções do portal e a existência de um destino HTTPS habilitado com os eventos necessários. Compare o conjunto de ofertas com o catálogo que será publicado. O comando recusa o listener local nesse modo.
+**Conferência por implantação.** Em ambiente comercial autorizado, execute `npm run check` e depois `npm run stripe:check -- --live` com as variáveis da implantação. O segundo comando só faz leituras. Ele confere a origem HTTPS, o modo da chave, cada oferta configurada, os produtos e as opções do portal e a existência de um destino HTTPS habilitado com os eventos necessários. Compare o conjunto de ofertas com o catálogo que será publicado. O comando recusa o listener local nesse modo.
 
 **Como conferir a implantação.** Execute o comando no diretório da revisão implantada. A chave precisa permitir a leitura dos produtos associados aos preços. O verificador faz GET sem credenciais em `/healthz`, `/` e `/console.mjs`. Exige HTTPS com validação TLS, resposta 200 sem redirecionamento, saúde positiva e conteúdo do HTML e do módulo idêntico ao dos arquivos locais. Se a CDN reescrever esses arquivos, a comparação falha. O listener local de teste dispensa essas leituras e a listagem de destinos. O servidor e o verificador usam o mesmo agente HTTPS do Node.
 

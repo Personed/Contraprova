@@ -123,7 +123,7 @@ export async function checkStripe(env, args = [], client, request = fetch) {
   if (publicOnly) {
     await checkDeployment(env.APP_URL, request)
     await probeReceiver(request, destination)
-    return [https, 'Receptor · 400 sem assinatura. Falta comprovar a entrega assinada pela Stripe.']
+    return [https, 'Receptor · 400 sem assinatura. Confira o histórico de entregas assinadas na Stripe.']
   }
   check(mode(env) === live, 'A chave não corresponde ao ambiente solicitado.')
   const errors = catalogErrors(env)
