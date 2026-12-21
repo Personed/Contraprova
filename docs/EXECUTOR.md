@@ -4,6 +4,8 @@ O servidor web mantém regras e trabalhos. Em uma máquina de confiança separad
 
 Em **Agendar ensaio**, confira o [plano de cobertura e a estimativa de custo](v1.3/COBERTURA.md). Atualize o executor antes de habilitar pares ou trios no projeto. Com `--once`, uma amostra incompleta resulta no código de saída 1.
 
+A [execução distribuída por estado](v1.3/EXECUCAO-DISTRIBUIDA.md) permite dividir um ensaio entre processos. Por padrão, um processo mede a matriz inteira. A distribuição e o cache local são opcionais e independentes.
+
 ## Provar a correção do mesmo caso
 
 Atualize o servidor e o executor juntos. O executor envia a impressão digital do adaptador e do modo de execução, além do pai direto de cada commit quando ele é único. Cada relatório do executor exige `adapter` com o SHA-256 em 64 caracteres hexadecimais minúsculos. Um relatório sem essa identificação ou com valor e erro simultâneos recebe HTTP 422 e pode ser reenviado enquanto a reserva estiver válida. Use a mesma imagem, o mesmo adaptador e ao menos o número de repetições da falha original. Para tornar a imagem reproduzível, fixe seu digest em `CP_DOCKER_IMAGE`.
@@ -41,6 +43,9 @@ git -C demo-git rev-parse main stream router ledger-fix batch model
 | `CP_REPEAT` | 1 a 5 repetições por estado. Padrão 2 |
 | `CP_DOCKER_IMAGE` | Imagem local, padrão `node:24-alpine`. Para uso contínuo, fixe uma imagem revisada por digest |
 | `CP_GITHUB_REPO` | Para trabalhos de PR, nome exato do repositório autorizado no formato `proprietário/repositório` |
+| `CP_DISTRIBUTE` | Use `1` em todos os executores do projeto para reservar um estado de cada vez |
+| `CP_ARTIFACT_DIR` | Diretório privado fora do clone. Sem esse caminho o cache fica desligado |
+| `CP_ARTIFACT_TTL_SECONDS`, `CP_ARTIFACT_MAX_BYTES` | Validade e teto dos pacotes Git por projeto e servidor. Padrões de uma hora e 128 MiB |
 | `CP_AUTHORS` | Para PRs, logins confiáveis separados por vírgula. Qualquer autor do lote fora da lista interrompe o trabalho |
 | `CP_FETCH` | `0` usa apenas commits já disponíveis. `1` permite buscar hashes no `origin` do GitHub conferido contra o repositório vinculado |
 | `CP_MODE` | Docker por padrão. `local-trusted` executa código diretamente na máquina. Reserve esse modo para dados e código sintéticos ou totalmente revisados |

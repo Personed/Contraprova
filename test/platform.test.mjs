@@ -464,3 +464,44 @@ test('Execução local · #42 · um lote injeta atraso e deslocamento e remove p
     assert.equal(result.metrics[1].value, report.contract.type === 'visual' ? 4 : 14)
   }
 })
+
+test('Execução local · #48 · o pacote do executor reaproveita objetos Git sem pular estados', async (t) => {
+  const { settings, sha } = await gitFixture(t)
+  const home = mkdtempSync(join(tmpdir(), 'counter-48-package-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  let cwd = process.cwd()
+  if (settings.CP_MODE === 'docker') {
+    const { distributions } = await import('../scripts/dist.mjs')
+    const { worker } = distributions(home)
+    cwd = join(home, 'worker')
+    await promisify(execFile)('unzip', ['-q', worker.file, '-d', cwd])
+  }
+  const f = await site(t)
+  const { id: ruleId } = await f.action('rule', rule)
+  await f.action('decide', { ruleId, status: 'approved' })
+  const { key } = await f.action('key')
+  const env = {
+    ...process.env,
+    ...settings,
+    CP_URL: f.root,
+    CP_KEY: key,
+    CP_DISTRIBUTE: '1',
+    CP_ARTIFACT_DIR: join(home, 'cache'),
+    CP_REUSE_TREE: '1',
+  }
+  for (const hits of [0, 1]) {
+    const { id } = await f.action('job', { base: sha('main'), heads: [{ sha: sha('stream') }] })
+    await promisify(execFile)(process.execPath, ['worker.mjs', '--once'], { cwd, env, timeout: 60000 })
+    const state = await f.state(),
+      j = state.jobs.find((job) => job.id === id)
+    assert.equal(j.status, 'passed')
+    assert.equal(j.progress?.completed, 2)
+    assert.equal(j.timing.cacheHits, hits)
+    const row = await f.owner.request('run?p=' + f.p.id + '&id=' + j.runs[0])
+    assert.deepEqual(row.report.rows, [
+      { mask: 0, value: 1200 },
+      { mask: 1, value: 1200 },
+    ])
+  }
+  assert.equal((await f.state()).usage, 2)
+})
