@@ -23,6 +23,15 @@ function measurement(report) {
 }
 // Os dados são discretos. Um estado sem medição interrompe o traçado.
 function trend({ path, labels, summary }, expected) {
+  if (typeof expected !== 'number') {
+    const steps = path.map(({ mask, value }, i) => {
+      const verdict = value === null ? 'Inconclusivo' : summary.failed.includes(mask) ? 'Divergiu' : 'Passou'
+      return '<li>' + labels[i] + ' · ' + verdict + '</li>'
+    })
+    return (
+      '<figure class="trend"><figcaption>Ordem simulada</figcaption><ol>' + steps.join('') + '</ol></figure>'
+    )
+  }
   const values = [expected, ...path.map((x) => x.value).filter((x) => x !== null)]
   const min = Math.min(...values),
     max = Math.max(...values)
@@ -33,7 +42,9 @@ function trend({ path, labels, summary }, expected) {
     value,
     label: labels[i],
   }))
-  const aria = points.map((p) => p.label + ' ' + (p.value === null ? 'sem medição' : number(p.value))).join(', ')
+  const aria = points
+    .map((p) => p.label + ' ' + (p.value === null ? 'sem medição' : number(p.value)))
+    .join(', ')
   const segments = points
     .map((p, i) => {
       const a = points[i - 1]

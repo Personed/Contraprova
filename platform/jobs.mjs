@@ -1,7 +1,7 @@
 import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
 import { judgeCheck, resultDescription, scopeDescription } from './check-results.mjs'
 import { currentJob } from './checks.mjs'
-import { nextSequence } from './evidence.mjs'
+import { nextSequence, matchesRule } from './evidence.mjs'
 import { record, reportOf, approved } from './projects.mjs'
 import { analyze } from '../lib/matrix.mjs'
 import { ref } from './ref.mjs'
@@ -32,7 +32,14 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     heads,
     checks: details.checks || null,
     rules: rules.map((r) => r.id),
-    request: rules.map(({ id, name, unit, input, expected }) => ({ id, name, unit, input, expected })),
+    request: rules.map(({ id, name, unit, input, expected, contract, ruleRevision }) => ({
+      id,
+      name,
+      unit,
+      input,
+      expected,
+      ...(contract && { contract, ruleRevision }),
+    })),
   }
   await db.put('job', p.id, job.id, job)
   await db.put('queue', p.id, job.id, { id: job.id })
@@ -103,6 +110,14 @@ export async function runner(db, key, action, b) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
       }
+      if (
+        j.request.some(
+          (r) => r.contract && !(Array.isArray(b.contracts) && b.contracts.includes(r.contract.version)),
+        )
+      ) {
+        await db.put('workerStatus', p.id, 'last', { at: Date.now(), status: 'incompatible' })
+        return { idle: true, incompatible: true }
+      }
       j.status = 'running'
       j.timing ??= { waitMs: item.waitMs }
       j.timing.selectMs = item.selectMs
@@ -163,10 +178,7 @@ export async function runner(db, key, action, b) {
       422,
     )
     check(
-      JSON.stringify(report.commits) === JSON.stringify(refs) &&
-        report.rule === rule.name &&
-        report.expected === rule.expected &&
-        report.unit === rule.unit,
+      JSON.stringify(report.commits) === JSON.stringify(refs) && matchesRule(report, rule),
       'Resultado de outra execução.',
       409,
     )

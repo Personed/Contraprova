@@ -36,7 +36,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 
 | Entrega | Depende de |
 | --- | --- |
-| [#40](https://github.com/Personed/Counter/issues/40) Versionar contratos de regra e o formato das medições | [#20](https://github.com/Personed/Counter/issues/20) |
+| [#40](https://github.com/Personed/Counter/issues/40) Versionar contratos de regra e o formato das medições · [Especificação](v1.2/CONTRATOS.md) | [#20](https://github.com/Personed/Counter/issues/20) |
 | [#41](https://github.com/Personed/Counter/issues/41) Comparar eventos, transições de estado e restrições temporais | [#40](https://github.com/Personed/Counter/issues/40) |
 | [#42](https://github.com/Personed/Counter/issues/42) Medir regressões de desempenho e diferenças visuais | [#40](https://github.com/Personed/Counter/issues/40) |
 | [#43](https://github.com/Personed/Counter/issues/43) Distribuir adaptadores de referência para Node.js, Python, Go e Rust | [#40](https://github.com/Personed/Counter/issues/40), [#19](https://github.com/Personed/Counter/issues/19) |

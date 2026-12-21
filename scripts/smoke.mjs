@@ -69,7 +69,15 @@ try {
     await sleep(75)
   }
   await checkDeployment(root, fetch, revision)
-  for (const path of ['/', '/lab', '/console.mjs', '/lib/matrix.mjs', '/demo.json', '/style.css'])
+  for (const path of [
+    '/',
+    '/lab',
+    '/console.mjs',
+    '/lib/measurement.mjs',
+    '/lib/matrix.mjs',
+    '/demo.json',
+    '/style.css',
+  ])
     assert.equal((await fetch(root + path)).status, 200)
   for (const path of ['/.env', '/.env.example', '/worker.mjs', '/platform/common.mjs'])
     assert.equal((await fetch(root + path)).status, 404)

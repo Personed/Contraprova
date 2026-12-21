@@ -1,4 +1,5 @@
 import { hash, id, line, log, now, requireThat as check, may } from './common.mjs'
+import { canonical, revisionContent, STRUCTURED } from '../lib/measurement.mjs'
 import { analyze, code } from '../lib/matrix.mjs'
 
 // Ordem lógica dentro da mesma transação que agenda, importa ou conclui o trabalho.
@@ -9,7 +10,31 @@ export async function nextSequence(db, project) {
   return seq + 1
 }
 
-export const contractOf = (rule) => hash(JSON.stringify([rule.name, rule.input, rule.unit, rule.expected]))
+export const contractOf = (rule) => hash(revisionContent(rule))
+
+// Não basta ecoar o hash. Conferir também os parâmetros usados para julgar a matriz.
+export function matchesRule(report, rule) {
+  if (!report || !rule || report.rule !== rule.name || report.unit !== rule.unit) return false
+  if (rule.contract === undefined)
+    return (
+      report.format !== STRUCTURED &&
+      report.contract === undefined &&
+      report.ruleRevision === undefined &&
+      report.expected === rule.expected
+    )
+  try {
+    return (
+      report.format === STRUCTURED &&
+      rule.contract?.version === 2 &&
+      rule.ruleRevision === contractOf(rule) &&
+      report.ruleRevision === rule.ruleRevision &&
+      canonical(report.contract) === canonical(rule.contract) &&
+      canonical(report.expected) === canonical(rule.expected)
+    )
+  } catch {
+    return false
+  }
+}
 
 export function scopeFor(p, rule, report, job, adapter, parents) {
   const refs = report.commits
@@ -43,7 +68,7 @@ function identity(row, failed, byCommit = false) {
       row.ruleId,
       row.title,
       row.report.unit,
-      row.report.expected,
+      row.report.contract ? canonical(row.report.expected) : row.report.expected,
       contract,
       spec,
       repo,
@@ -178,10 +203,9 @@ export function eligibility(issue, proof, rule, mapping) {
     return 'source_insufficient'
   const r = proof.report
   if (
-    !r ||
-    r.expected !== rule.expected ||
-    r.unit !== rule.unit ||
-    r.rule !== rule.name ||
+    !matchesRule(r, rule) ||
+    (rule.contract &&
+      (proof.scope.contract !== rule.ruleRevision || issue.scope.contract !== rule.ruleRevision)) ||
     (issue.scope.contract && issue.scope.contract !== contractOf(rule))
   )
     return 'rule_mismatch'

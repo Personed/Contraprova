@@ -569,6 +569,16 @@ kbd {
 .big-value code {
   font-size: 1.05rem;
 }
+code.structured-value {
+  display: block;
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
 .signal .minimal {
   margin: 16px 0 20px;
 }
@@ -953,7 +963,17 @@ td .link {
   .big-value strong {
     font-size: 2.58rem;
   }
-  .signal .minimal {
+  code.structured-value {
+  display: block;
+  max-height: 10rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  letter-spacing: normal;
+}
+.signal .minimal {
     margin: 14px 0 18px;
   }
   .investigation {

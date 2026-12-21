@@ -1,5 +1,5 @@
 import { integer, requireThat as check } from '../common.mjs'
-import { contractOf } from '../evidence.mjs'
+import { publicRule } from '../reader.mjs'
 
 // Cada coleção é ordenada e limitada no banco. Nunca devolvemos linhas inteiras ao cliente.
 const rules = `SELECT i.body FROM cp_items i
@@ -70,11 +70,7 @@ export async function getProjectContext(
     truncated[name] = items.length > limit
     result[name] = items.slice(0, limit).map(select)
   }
-  await page('rules', rules, ({ body }) => {
-    const rule = JSON.parse(body)
-    const { id, name, input, expected, description, unit } = rule
-    return { id, name, input, expected, description, unit, ruleRevision: contractOf(rule) }
-  })
+  await page('rules', rules, ({ body }) => publicRule(JSON.parse(body)))
   await page('cases', cases, ({ body }) => {
     const {
       id,
