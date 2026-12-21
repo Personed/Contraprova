@@ -385,7 +385,9 @@ const reads = (f, path) => f.calls.filter(([method, url]) => method === 'GET' &&
 
 test('#46 · fixada fora da página conserva a vaga e o risco decide a vaga restante em qualquer ordem', async (t) => {
   const f = await fullPage(t, { excluded: [8] })
-  change(f, 2, 'src/1.js')
+  // A #2 compartilha um arquivo, mas só a #99 elegível compartilha o evento.
+  change(f, 1, 'src/1.js', 'src/shared.js')
+  change(f, 2, 'src/shared.js')
   await index(f, oldBase, {
     'src/1.js': [['emit', 'pay.done', 4]],
     'src/99.js': [['listen', 'pay.done', 7]],
@@ -400,6 +402,8 @@ test('#46 · fixada fora da página conserva a vaga e o risco decide a vaga rest
   assert.deepEqual(checks.selection.unavailable, [])
   assert.equal(detail(checks.selection, 101).decision, 'pinned')
   assert.equal(detail(checks.selection, 99).resources, 1)
+  assert.equal(detail(checks.selection, 2).resources, 0)
+  assert.equal(detail(checks.selection, 2).files, 1)
   assert.equal(detail(checks.selection, 8).decision, 'excluded')
   assert.equal(checks.excluded.length, 98)
   assert.equal(reads(f, '/pulls/101/files'), 0)
@@ -536,4 +540,37 @@ test('#46 · lista de arquivos incompleta do alvo fica explícita na decisão de
   assert.match(f.checks[0].output.summary, /arquivos do alvo.*parcial/i)
   const { q } = await openPanel(t, f.root, f.owner, f.root + '/#auditoria')
   assert.match(q('#view').textContent, /arquivos do alvo.*parcial/i)
+})
+
+test('#46 · o alvo e as quatro fixadas podem estar fora da página sem ampliar o orçamento da amostra', async (t) => {
+  const f = await fullPage(t, { budget: 5, pinned: [105, 103, 102, 104] })
+  f.remote.list = f.prs.slice(1, 101)
+  change(f, 105, 'src/1.js')
+  await f.action('settings', { coverage: { mode: 'pairs', limit: 8, seed: 1 } })
+  await f.pull()
+  await f.drain()
+  const job = await f.runner('claim', { protocol: 1, coverage: 1 })
+  assert.deepEqual(numbers(job), [1, 102, 103, 104, 105])
+  assert.equal(job.coverage.initial.length, 8)
+  assert.equal(job.coverage.initial.at(-1), 17) // alvo + #105
+  const { checks } = (await f.state()).jobs[0]
+  assert.equal(checks.excluded.length, 100)
+  assert.equal(detail(checks.selection, 105).files, 1)
+  assert.equal(f.calls.filter(([, path]) => path.endsWith('/files')).length, 5)
+  for (const n of numbers(job)) assert.equal(reads(f, '/pulls/' + n), 2)
+})
+
+test('#46 · base divergente da fixada fora da página exige nova leitura antes do consumo', async (t) => {
+  const f = await fullPage(t, { budget: 2 })
+  f.prs[100].base.sha = newBase
+  await f.pull()
+  await f.api.github.tick()
+  assert.equal(f.checks.length, 0)
+  assert.equal((await f.state()).usage, 0)
+  f.prs[100].base.sha = oldBase
+  await f.api.github.tick(Date.now() + 90000)
+  const job = await f.claim()
+  assert.deepEqual(numbers(job), [1, 101])
+  assert.equal(job.base, oldBase)
+  assert.equal((await f.state()).usage, 1)
 })
