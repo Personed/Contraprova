@@ -1,7 +1,7 @@
 {
   "name": "counter",
   "description": "Ensaios de integração entre branches, com um teste externo ao código sob avaliação",
-  "version": "1.1.0-dev.0",
+  "version": "1.1.0-rc.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -17,8 +17,12 @@
     "check": "node --env-file-if-exists=.env scripts/preflight.mjs",
     "stripe:check": "node --env-file-if-exists=.env scripts/check-stripe.mjs",
     "setup": "node scripts/setup.mjs",
+    "bench:upgrade": "node scripts/bench-upgrade.mjs",
     "bench:trees": "node scripts/bench-trees.mjs",
+    "check:browser": "node scripts/browser-check.cjs",
     "check:deployment": "node scripts/check-deployment.mjs",
+    "dist": "node scripts/dist.mjs",
+    "smoke:dist": "node scripts/smoke.mjs --dist",
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {

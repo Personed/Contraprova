@@ -34,7 +34,7 @@ const iconPaths = {
 }
 const icon = (name, w = 18) =>
   `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`
-const edition = 'Counter · v1.1.0-dev.0'
+const edition = 'Counter · v1.1.0-rc.1'
 const brand = `<div class="brand" title="${edition}"><svg viewBox="0 0 36 36" width="28" height="28" fill="#ff7529" aria-hidden="true"><path d="M18 1.8 35 10.5 18 19.2 1 10.5zM1 18l4.8-2.45L18 21.8l12.2-6.25L35 18l-17 8.7zM1 25.5l4.8-2.45L18 29.3l12.2-6.25L35 25.5l-17 8.7z"/></svg>Counter</div>`
 const art = `<figure class="login-chart"><figcaption class="between">Cobrança por geração <small>Exemplo</small></figcaption><svg viewBox="0 0 440 174" role="img" aria-label="Exemplo. A cobrança sobe de 1.200 para 2.500 tokens e volta a 1.200 na versão final.">
 <defs><linearGradient id="peak" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff7529" stop-opacity=".4"/><stop offset="1" stop-color="#ff7529" stop-opacity="0"/></linearGradient></defs>
@@ -160,6 +160,7 @@ function modal(t, body, wide = false) {
   dlg.className = wide ? 'wide' : ''
   dlg.innerHTML = `<div class="stack"><div class="between"><h2 id="modal-title">${h(t)}</h2><button type="button" aria-label="Fechar" class="icon-btn" data-act="close">${icon('x')}</button></div>${body}<p id="modal-error" role="alert" class="form-error"></p></div>`
   if (!dlg.open) dlg.showModal()
+  else dlg.querySelector('[data-act="close"]').focus()
 }
 async function api(path, obj, signal) {
   const r = await fetch('/api/' + path, {
@@ -321,7 +322,7 @@ function draw() {
           <button class="avatar" data-act="account" aria-label="Conta de ${h(data.username)}">${h(data.username.slice(0, 1).toUpperCase())}</button>
           <button class="icon-btn signout" data-act="logout" aria-label="Sair" title="Sair">${icon('exit')}</button>
         </div>
-      </header><div class="content" id="view"></div>
+      </header><div class="content" id="view" tabindex="-1"></div>
     </section></div>`
   const view = el('view')
   if (tab === 'laboratorio') {
@@ -974,7 +975,7 @@ function settings() {
   const c = data.config
   const gh = `<div class="stack">${tag(p.github?.repo || 'Sem vínculo', p.github ? 'good' : '')}${
     p.github
-      ? `<p>PRs internos para <b>${h(p.base)}</b> são verificados por webhook.</p>${owner ? btn('disconnect', 'Desconectar GitHub', 'danger') : ''}`
+      ? `<p>PRs internos para <b>${h(p.base)}</b> são verificados por webhook.</p>${owner ? '<div class="flex">' + btn('githubCheck', 'Conferir permissões e base', 'alt') + btn('disconnect', 'Desconectar GitHub', 'danger') + '</div><p role="status" id="github-diagnostic"></p>' : ''}`
       : !c.github
         ? note(
             'Configure o GitHub App no servidor. O guia de implantação contém as permissões e eventos.',
@@ -1227,6 +1228,7 @@ function reviewContext(r, s) {
     ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
     ${decisions || '<small>Sem decisão vinculada a esta medição.</small>'}
     <small>${participants}</small>
+    <small>Sem replay de eventos neste perfil. A prova registra valores por combinação.</small>
     <p>${s.count - s.unknown.length}/${s.count} combinações medidas · ${s.rollout.failed}/${s.rollout.total} ordens simuladas com divergência · ${s.rollout.unknown} inconclusivas</p>
     ${masked.size ? note([...masked].join(' · ') + '. O efeito foi observado nas combinações medidas.', 'warn') : ''}
   </section>`
@@ -1292,7 +1294,7 @@ function showRun(r) {
    <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
    ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + ' com ' + number(o.firstBad.value), 'bad') : ''}
    ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
-   <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents[i]))).join('')}</details>`,
+   <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents?.[i] || 'Sem identificação'))).join('')}</details>`,
     true,
   )
   dlg.classList.add('evidence')
@@ -1572,6 +1574,23 @@ function confirmAction(action, id, text) {
   modal('Confirmar alteração', form(action, '<p>' + h(text) + '</p>', 'Confirmar', id))
 }
 async function change(action, id) {
+  if (action === 'githubCheck') {
+    const target = el('github-diagnostic')
+    target.textContent = 'Conferindo o vínculo com o GitHub…'
+    try {
+      const result = await api('github-check', { project: pid })
+      target.textContent =
+        'Instalação, permissões e eventos conferidos · ' +
+        result.repo +
+        ' · ' +
+        result.base +
+        ' · ' +
+        result.sha.slice(0, 12)
+    } catch (error) {
+      target.textContent = error.message
+    }
+    return
+  }
   if (action === 'toggleCases') return browse('findings', action)
   if (action === 'pageNext' || action === 'pageBack')
     return id === 'proofs' ? browseProofs(action) : browse(id, action)
@@ -1719,7 +1738,7 @@ async function change(action, id) {
     f.elements.base.value = r.report.commits[0]
     f.elements.heads.value = r.report.commits
       .slice(1)
-      .map((sha, i) => sha + ' ' + r.agents[i])
+      .map((sha, i) => sha + ' ' + (r.agents?.[i] || ''))
       .join('\n')
     f.elements.ruleId.value = r.ruleId
     f.elements.heads.focus()
@@ -2090,6 +2109,7 @@ dlg.addEventListener('close', () => {
     if (activeRun && detail()?.[1] === 'execucoes') history.replaceState(null, '', '#execucoes')
     activeRun = null
     dlg.replaceChildren()
+    if (document.activeElement === document.body) el('view')?.focus({ preventScroll: true })
   }
 })
 document.addEventListener('click', async (ev) => {

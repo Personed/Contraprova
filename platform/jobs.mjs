@@ -4,12 +4,9 @@ import { currentJob } from './checks.mjs'
 import { nextSequence } from './evidence.mjs'
 import { record, reportOf, approved } from './projects.mjs'
 import { analyze } from '../lib/matrix.mjs'
+import { ref } from './ref.mjs'
+export { ref }
 const leaseMs = 30 * 60 * 1000
-export function ref(v) {
-  const s = line(v, 64)
-  check(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s), 'Use o SHA completo do commit.')
-  return s
-}
 export async function enqueue(db, p, actor, details, ruleIds = null) {
   const { heads, base } = details
   ref(base)
@@ -80,12 +77,15 @@ export async function cancel(db, p, ctx, b) {
   await log(db, p.w, ctx.actor, 'Cancelou trabalho', j.id)
   return { ok: true }
 }
-export async function runner(db, key, action, b) {
+export async function runnerProject(db, key) {
   const handle = await db.get('runner', '', hash(key || ''))
   check(handle, 'Chave de executor inválida.', 401)
   const p = await db.get('project', handle.w, handle.p)
   check(p?.workerHash === hash(key), 'Credencial expirada.', 403)
-  if (action === 'inspect') return { protocol: 1, base: p.base, repo: p.github?.repo ?? null, project: p.id }
+  return p
+}
+export async function runner(db, key, action, b) {
+  const p = await runnerProject(db, key)
   if (action === 'claim') {
     const compatible = b.protocol === undefined || b.protocol === 1
     const status = !compatible ? 'incompatible' : b.protocol === undefined ? 'legacy' : 'ready'

@@ -5,7 +5,7 @@ import { realpathSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
-import { ref } from './platform/jobs.mjs'
+import { ref } from './platform/ref.mjs'
 const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-trusted'
 export function measureJob(job, env, timing = { probeMs: 0 }) {
   const started = performance.now()
@@ -196,6 +196,14 @@ export function inspectWorker(env, project) {
       throw Error('A branch de referência não está no clone. Atualize o clone e confira a base.')
     }
   }
+  if (project.sha && env.CP_FETCH !== '1') {
+    try {
+      const sha = ref(project.sha)
+      if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha) throw Error()
+    } catch {
+      throw Error('O clone está sem a base atual do GitHub. Atualize a referência e repita o diagnóstico.')
+    }
+  }
   if (!/^[1-5]$/.test(env.CP_REPEAT || '2')) throw Error('Use CP_REPEAT de 1 a 5.')
   if (env.CP_MODE !== 'local-trusted') {
     try {
@@ -239,9 +247,18 @@ export async function work(env, once = false, inspect = false) {
           body: JSON.stringify(payload),
         })
         if (!response.ok)
-          throw Object.assign(new Error('Resposta do servidor ' + response.status), {
-            status: response.status,
-          })
+          throw Object.assign(
+            new Error(
+              'Resposta do servidor ' +
+                response.status +
+                (method === 'inspect'
+                  ? ' · Confira a chave e use Integrações para verificar as permissões e a base no GitHub.'
+                  : ''),
+            ),
+            {
+              status: response.status,
+            },
+          )
         return await response.json()
       } catch (e) {
         if (attempt >= retries || e.status < 500) throw e

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { site, rule, sample, password } from './helpers.mjs'
 import { openStore, pgOptions } from '../platform/store.mjs'
 import { PGlite } from '@electric-sql/pglite'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRepo } from '../example/build.mjs'
@@ -247,8 +247,31 @@ test('Execução local · #22 · duas regras preservam todas as medições nos d
     heads: [{ sha: sha('stream') }],
     rules: [rule, { ...rule, name: 'Segundo total', expected: 900, input: { total: 900 } }],
   }
+  const start = performance.now()
   const standard = measureJob(job, env)
+  const middle = performance.now()
   const batch = measureJob(job, { ...env, CP_REUSE_TREE: '1' })
+  t.diagnostic(
+    'Duas regras em ms · ' +
+      JSON.stringify({ standard: Math.round(middle - start), batch: Math.round(performance.now() - middle) }),
+  )
   assert.deepEqual(batch, standard)
   for (const r of batch) assert.ok(r.rows.every((x) => x.value === r.expected))
+  if (settings.CP_MODE === 'docker') {
+    const home = mkdtempSync(join(tmpdir(), 'cp-isolation-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const adapter = join(home, 'check.mjs')
+    writeFileSync(
+      adapter,
+      `import {readFileSync,writeFileSync,existsSync} from 'node:fs'
+      if (existsSync('/tmp/marker')) throw Error('resíduo')
+      writeFileSync('/tmp/marker','local')
+      let blocked=false
+      try{writeFileSync('marker','local')}catch(e){blocked=e.code==='EROFS'||e.code==='EACCES'}
+      if(!blocked) throw Error('árvore gravável')
+      console.log(JSON.parse(readFileSync(0,'utf8')).total)`,
+    )
+    const isolated = measureJob(job, { ...env, CP_ADAPTER: adapter, CP_REUSE_TREE: '1' })
+    for (const r of isolated) assert.ok(r.rows.every((x) => x.value === r.expected))
+  }
 })

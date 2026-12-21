@@ -25,7 +25,7 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 
 ## Atualizar uma instalação
 
-Nesta revisão, o pacote e o [servidor MCP](docs/unificacao/M3.md#contrato-http) identificam o Counter como `counter@1.1.0-dev.0`. A tela de acesso exibe **Counter · v1.1.0-dev.0**. A versão em desenvolvimento não foi publicada como release. No painel, passe o ponteiro sobre a marca Counter para conferir a versão.
+Nesta revisão, o pacote e o [servidor MCP](docs/unificacao/M3.md#contrato-http) identificam o Counter como `counter@1.1.0-rc.1`. A tela de acesso exibe **Counter · v1.1.0-rc.1**. A versão em desenvolvimento não foi publicada como release. No painel, passe o ponteiro sobre a marca Counter para conferir a versão.
 
 O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github.com/Personed/Counter/releases/tag/v1.0.1) preserva o [commit `dc2333f`](https://github.com/Personed/Counter/commit/dc2333fb59a10419b8cd530f256522b2462ce96d), cujo pacote ainda indica `1.0.0`. A tag [v1.0](https://github.com/Personed/Counter/releases/tag/v1.0) preserva a revisão anterior à mudança de nome.
 

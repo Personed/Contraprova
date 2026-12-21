@@ -30,6 +30,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | [#22](https://github.com/Personed/Counter/issues/22) Reduzir preparações repetidas sem perder cobertura ou detecção de instabilidade | [#21](https://github.com/Personed/Counter/issues/21) |
 | [#23](https://github.com/Personed/Counter/issues/23) Ensaiar atualização, restauração e reversão das integrações | [#4](https://github.com/Personed/Counter/issues/4), [#9](https://github.com/Personed/Counter/issues/9), [#11](https://github.com/Personed/Counter/issues/11), [#19](https://github.com/Personed/Counter/issues/19), [#21](https://github.com/Personed/Counter/issues/21) |
 | [#39](https://github.com/Personed/Counter/issues/39) Validar o candidato, a paridade da publicação e o piloto com adaptador externo | [#19](https://github.com/Personed/Counter/issues/19), [#20](https://github.com/Personed/Counter/issues/20), [#21](https://github.com/Personed/Counter/issues/21), [#22](https://github.com/Personed/Counter/issues/22), [#23](https://github.com/Personed/Counter/issues/23) |
+| [#71](https://github.com/Personed/Counter/issues/71) Medir a compreensão com cinco revisores e decidir a publicação | [#39](https://github.com/Personed/Counter/issues/39) e [roteiro](v1.1/PILOTO.md) |
 
 ## [v1.2 · Regras estruturadas e adaptadores](https://github.com/Personed/Counter/milestone/8)
 

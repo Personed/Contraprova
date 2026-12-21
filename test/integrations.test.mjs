@@ -61,7 +61,12 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   }))
   const fetcher = async (url, options) => {
     const path = new URL(url).pathname
-    if (path.endsWith('/installation')) return reply({ id: 2 })
+    if (path.endsWith('/installation'))
+      return reply({
+        id: 2,
+        permissions: { checks: 'write', metadata: 'read', contents: 'read', pull_requests: 'read' },
+        events: ['push', 'pull_request'],
+      })
     if (path.endsWith('/access_tokens')) return reply({ token: 'issued' })
     if (path === '/repos/org/fixture')
       return reply({ id: 3, full_name: 'Org/fixture', default_branch: 'main' })

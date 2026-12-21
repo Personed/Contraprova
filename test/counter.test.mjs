@@ -15,10 +15,10 @@ import { openPanel, until } from './panel-helpers.mjs'
 
 const file = (name) => fileURLToPath(new URL('../' + name, import.meta.url))
 const json = (name) => JSON.parse(readFileSync(file(name), 'utf8'))
-const identity = { name: 'counter', version: '1.1.0-dev.0' }
+const identity = { name: 'counter', version: '1.1.0-rc.1' }
 const edition = `Counter · v${identity.version}`
 
-test('O pacote e as duas entradas do lockfile identificam a versão de desenvolvimento', () => {
+test('O pacote e as duas entradas do lockfile identificam a versão candidata', () => {
   const pkg = json('package.json')
   const lock = json('package-lock.json')
   for (const { name, version } of [pkg, lock, lock.packages['']])

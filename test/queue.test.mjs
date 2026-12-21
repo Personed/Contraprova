@@ -24,6 +24,9 @@ async function add(db, p, i, stamp, extra = {}) {
   await db.put('queue', p, job.id, { id: job.id }, stamp)
 }
 async function exercise(first, second, t, admin) {
+  const stress = admin && process.env.CP_STRESS === '1'
+  const count = stress ? 5000 : 1050,
+    rounds = stress ? 500 : 25
   const now = Date.now()
   await first.tx(async (db) => {
     await db.put('runner', '', hash(key), { w: 'lab', p: 'p' })
@@ -33,9 +36,9 @@ async function exercise(first, second, t, admin) {
     await add(db, 'p', 1, now - 7000, { status: 'running', attempts: 3, until: now - 1 })
     await add(db, 'p', 3, now - 6000)
     await add(db, 'p', 2, now - 6000, { status: 'running', attempts: 1, until: now - 1, lease: hash('old') })
-    for (let i = 4; i < 1050; i++) await add(db, 'p', i, now - 1050 + i)
+    for (let i = 4; i < count; i++) await add(db, 'p', i, now - count + i)
     const legacy = (await db.list('queue', 'p', 1000)).reverse()
-    assert.equal(legacy[0].id, id(50))
+    assert.equal(legacy[0].id, id(count - 1000))
   })
   if (admin) {
     await admin.query('ANALYZE cp_items')
@@ -71,7 +74,7 @@ async function exercise(first, second, t, admin) {
   const seen = new Set(),
     waits = [],
     latencies = []
-  for (let round = 0; round < 25; round++) {
+  for (let round = 0; round < rounds; round++) {
     const start = performance.now()
     const pair = await Promise.all([claim(first), claim(second)])
     latencies.push(performance.now() - start)
@@ -85,14 +88,22 @@ async function exercise(first, second, t, admin) {
         assert.ok(row.timing.selectMs >= 0)
         waits.push(row.timing.waitMs)
       }
-      await add(db, 'p', 1050 + round, Date.now())
+      if (stress) {
+        for (const { id } of pair) {
+          await db.remove('queue', 'p', id)
+          const job = await db.get('job', 'p', id)
+          await db.put('job', 'p', id, { ...job, status: 'done', lease: null })
+        }
+        await add(db, 'p', count + 2 * round, Date.now())
+        await add(db, 'p', count + 2 * round + 1, Date.now())
+      } else await add(db, 'p', count + round, Date.now())
     })
   }
   await first.tx(async (db) => {
     assert.equal((await db.get('job', 'p', id(1))).status, 'error')
     assert.equal((await db.get('job', 'p', id(2))).attempts, 2)
     assert.equal((await db.nextQueued('other', Date.now())).job.id, id(0))
-    assert.equal((await db.nextQueued('p', Date.now())).job.id, id(52))
+    assert.equal((await db.nextQueued('p', Date.now())).job.id, id(2 + 2 * rounds))
   })
   await assert.rejects(
     first.tx((db) => runner(db, key, 'extend', { id: id(2), lease: 'old' })),
@@ -102,7 +113,9 @@ async function exercise(first, second, t, admin) {
     values.sort((a, b) => a - b)
     return [0.5, 0.95, 1].map((p) => Number(values[Math.ceil(p * values.length) - 1].toFixed(2)))
   }
-  t.diagnostic(JSON.stringify({ waitMs: stats(waits), twoClaimsMs: stats(latencies) }))
+  t.diagnostic(
+    JSON.stringify({ count, rounds, unique: seen.size, waitMs: stats(waits), twoClaimsMs: stats(latencies) }),
+  )
 }
 
 test('#21 · fila antiga, reservas e desempate em SQLite', async (t) => {

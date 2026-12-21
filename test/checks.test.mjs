@@ -426,3 +426,63 @@ test('#5 · cinco participantes com lista parcial e diff incompleto não recebem
   assert.match(check.output.summary, /Mínimos com o alvo · #1\+#2\+#3/)
   assert.match(check.output.summary, /31\/32/)
 })
+
+test('#19 · diagnóstico da instalação confere autorizações e base sem reservar trabalho', async (t) => {
+  const f = await fixture(t)
+  const link = await f.action('github-check')
+  assert.equal(link.sha, oldBase)
+  assert.equal((await f.runner('inspect', {})).sha, oldBase)
+  const { code } = await f.action('invite', { role: 'viewer' })
+  const reader = f.browser()
+  await reader.signup('observador', code)
+  await reader.request('github-check', { project: f.p.id }, 403)
+  for (const installation of [
+    { permissions: { checks: 'read' } },
+    { events: ['push'] },
+    { suspended_at: '2026-12-01' },
+    { id: 7 },
+  ]) {
+    f.remote.installation = installation
+    await f.action('github-check', {}, 409)
+    await f.runner('inspect', {}, 409)
+  }
+  f.remote.installation = {}
+  f.move()
+  assert.equal((await f.action('github-check')).sha, newBase)
+  assert.equal((await f.state()).usage, 0)
+  assert.equal(f.checks.length, 0)
+})
+
+test(
+  '#23 · retenção limpa sessões, convites e eventos antigos sem apagar casos ou provas',
+  pgOnly,
+  async (t) => {
+    const pg = await isolatedPostgres(t)
+    const store = await pg.connect()
+    const f = await fixture(t, store)
+    const days = 86400000
+    const kinds = [
+      ['session', 7],
+      ['invite', 1],
+      ['githubEvent', 30],
+    ]
+    await store.tx(async (db) => {
+      for (const [kind, limit] of kinds) {
+        await db.put(kind, '', 'old', { test: true }, Date.now() - (limit + 1) * days)
+        await db.put(kind, '', 'recent', { test: true }, Date.now() - (limit - 0.5) * days)
+      }
+      for (const k of ['finding', 'run'])
+        await db.put(k, 'archive', 'saved', { id: 'saved' }, Date.now() - 365 * days)
+    })
+    await f.action('invite', { role: 'viewer' })
+    await f.browser().signup('temporario')
+    await f.pull()
+    await store.tx(async (db) => {
+      for (const [kind] of kinds) {
+        assert.equal(await db.get(kind, '', 'old'), null, kind)
+        assert.ok(await db.get(kind, '', 'recent'), kind)
+      }
+      for (const k of ['finding', 'run']) assert.ok(await db.get(k, 'archive', 'saved'))
+    })
+  },
+)

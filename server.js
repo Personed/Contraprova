@@ -1,6 +1,6 @@
-import pkg from './package.json' with {type: 'json'}
+import pkg from './package.json' with { type: 'json' }
 import { createServer } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
 import { validateConfig } from './platform/config.mjs'
@@ -9,10 +9,26 @@ import { Problem } from './platform/common.mjs'
 import { projectRequest } from './platform/mcp.mjs'
 import { dispatch, versions } from './lib/agent.mjs'
 const load = (path) => readFileSync(new URL(path, import.meta.url))
+const manifest = new URL('./counter-build.json', import.meta.url)
+function buildRevision() {
+  if (!existsSync(manifest)) return process.env.CP_REVISION
+  const { version, revision, role } = JSON.parse(readFileSync(manifest, 'utf8'))
+  if (
+    version !== pkg.version ||
+    role !== 'web' ||
+    !/^[0-9a-f]{40}$/.test(revision) ||
+    (process.env.CP_REVISION && process.env.CP_REVISION !== revision)
+  )
+    throw Error('Revisão ou versão incompatível com o pacote web.')
+  return revision
+}
 const examples = JSON.parse(load('./web/demo.json'))
 const fonts = ['inter-latin-400-normal', 'inter-latin-700-normal', 'dm-mono-latin-400-normal']
 const pages = new Map([
-  ...fonts.map((name) => ['/fonts/' + name + '.woff2', ['font/woff2', load('./client/fonts/' + name + '.woff2')]]),
+  ...fonts.map((name) => [
+    '/fonts/' + name + '.woff2',
+    ['font/woff2', load('./client/fonts/' + name + '.woff2')],
+  ]),
   ['/theme.css', ['text/css', load('./client/theme.css')]],
   ['/results.mjs', ['text/javascript', load('./client/results.mjs')]],
   ['/', ['text/html', load('./client/index.html')]],
@@ -25,7 +41,12 @@ const pages = new Map([
   ['/style.css', ['text/css', load('./web/style.css')]],
   ['/demo.json', ['application/json', load('./web/demo.json')]],
 ])
-export function makeServer({ api, revision = process.env.CP_REVISION, token = process.env.MCP_TOKEN, origin = process.env.MCP_ORIGIN } = {}) {
+export function makeServer({
+  api,
+  revision = buildRevision(),
+  token = process.env.MCP_TOKEN,
+  origin = process.env.MCP_ORIGIN,
+} = {}) {
   const active = Boolean(token && token.length >= 32)
   return createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -63,8 +84,12 @@ export function makeServer({ api, revision = process.env.CP_REVISION, token = pr
       if (path === '/healthz') {
         try {
           if (api) await api.store.tx((db) => db.count('user', ''))
-          return send(200, { ok: true, mcp: active, version: pkg.version,
-            revision: /^[0-9a-f]{40}$/.test(revision) ? revision : null })
+          return send(200, {
+            ok: true,
+            mcp: active,
+            version: pkg.version,
+            revision: /^[0-9a-f]{40}$/.test(revision) ? revision : null,
+          })
         } catch {
           return send(503, { ok: false })
         }
@@ -128,9 +153,12 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const errors = validateConfig(process.env)
   if (errors.length) throw Error(errors.join(' '))
   const port = Number(process.env.PORT || 80)
+  const revision = buildRevision()
   const api = await createApi(process.env)
-  const server = makeServer({ api }).listen(port, '0.0.0.0', () =>
-    console.log('Counter na porta ' + port + ' · ' + api.store.driver),
+  const server = makeServer({ api, revision }).listen(
+    port,
+    process.env.CP_LOOPBACK === '1' ? '127.0.0.1' : '0.0.0.0',
+    () => console.log('Counter na porta ' + port + ' · ' + api.store.driver),
   )
   for (const sig of ['SIGTERM', 'SIGINT'])
     process.once(sig, () =>

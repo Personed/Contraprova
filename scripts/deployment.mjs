@@ -15,6 +15,15 @@ export async function readBody(res, max) {
 
 // O fragmento #planos fica no navegador. Confira o HTML e o módulo que roteia a volta.
 export async function checkDeployment(origin, get, revision = undefined) {
+  const failures = await auditDeployment(origin, get, revision)
+  if (failures.length)
+    throw new Problem(
+      409,
+      'Confira o HTTPS, o estado e a versão da aplicação em ' + failures.join(', ') + '.',
+    )
+}
+export async function auditDeployment(origin, get, revision) {
+  const failures = []
   if (revision !== undefined) check(/^[a-f0-9]{40}$/.test(revision), 'Informe o SHA completo da revisão.')
   for (const [path, file, types] of [
     ['/healthz', null, ['application/json']],
@@ -63,7 +72,9 @@ export async function checkDeployment(origin, get, revision = undefined) {
       }
     } catch {
       // Nunca reproduzir a resposta do servidor nem detalhes privados da conexão.
-      throw new Problem(409, error)
+      failures.push(path)
+      if (!revision) break
     }
   }
+  return failures
 }

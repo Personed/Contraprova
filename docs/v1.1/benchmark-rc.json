@@ -1,0 +1,1328 @@
+{
+  "node": "v24.24.0",
+  "platform": "linux",
+  "arch": "x64",
+  "git": "git version 2.56.1",
+  "results": [
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 0,
+      "single": {
+        "cold": {
+          "ms": 140,
+          "gitMs": 35,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 125,
+          "gitMs": 31,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 126,
+          "gitMs": 34,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167104,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 115,
+          "gitMs": 27,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167104,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 167,
+          "gitMs": 68,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 166976,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 113,
+          "gitMs": 25,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 166976,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 1,
+      "batch": {
+        "cold": {
+          "ms": 122,
+          "gitMs": 32,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167252,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 117,
+          "gitMs": 26,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167252,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 120,
+          "gitMs": 31,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 118,
+          "gitMs": 23,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 125,
+          "gitMs": 33,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 117,
+          "gitMs": 28,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 2,
+      "compiled": {
+        "cold": {
+          "ms": 160,
+          "gitMs": 32,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 116,
+          "gitMs": 26,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      },
+      "advised": true,
+      "single": {
+        "cold": {
+          "ms": 142,
+          "gitMs": 34,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 134,
+          "gitMs": 26,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "batch": {
+        "cold": {
+          "ms": 127,
+          "gitMs": 34,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 166856,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 117,
+          "gitMs": 26,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 166856,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 3,
+      "single": {
+        "cold": {
+          "ms": 135,
+          "gitMs": 32,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167496,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 140,
+          "gitMs": 27,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167496,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 129,
+          "gitMs": 36,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 164,
+          "gitMs": 49,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 139,
+          "gitMs": 39,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 124,
+          "gitMs": 29,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 4,
+      "batch": {
+        "cold": {
+          "ms": 135,
+          "gitMs": 39,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 118,
+          "gitMs": 29,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 122,
+          "gitMs": 33,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 117,
+          "gitMs": 26,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 129,
+          "gitMs": 37,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 140,
+          "gitMs": 26,
+          "calls": 4,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 0,
+      "single": {
+        "cold": {
+          "ms": 372,
+          "gitMs": 98,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167496,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 348,
+          "gitMs": 80,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167496,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 308,
+          "gitMs": 36,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 304,
+          "gitMs": 29,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 325,
+          "gitMs": 59,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 286,
+          "gitMs": 25,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 1,
+      "batch": {
+        "cold": {
+          "ms": 306,
+          "gitMs": 36,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 288,
+          "gitMs": 25,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 296,
+          "gitMs": 35,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 373,
+          "gitMs": 29,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 367,
+          "gitMs": 95,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 348,
+          "gitMs": 81,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 2,
+      "compiled": {
+        "cold": {
+          "ms": 308,
+          "gitMs": 35,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 297,
+          "gitMs": 27,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      },
+      "advised": true,
+      "single": {
+        "cold": {
+          "ms": 373,
+          "gitMs": 96,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 348,
+          "gitMs": 82,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "batch": {
+        "cold": {
+          "ms": 331,
+          "gitMs": 43,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 313,
+          "gitMs": 30,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 3,
+      "single": {
+        "cold": {
+          "ms": 425,
+          "gitMs": 94,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 350,
+          "gitMs": 80,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 342,
+          "gitMs": 37,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 321,
+          "gitMs": 42,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 166984,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 490,
+          "gitMs": 47,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 296,
+          "gitMs": 28,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 4,
+      "batch": {
+        "cold": {
+          "ms": 304,
+          "gitMs": 35,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 308,
+          "gitMs": 28,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167112,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 310,
+          "gitMs": 39,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        },
+        "warm": {
+          "ms": 355,
+          "gitMs": 28,
+          "calls": 12,
+          "trees": 2,
+          "maxRssKiB": 167368,
+          "scratchBytes": 31556,
+          "compileBytes": 12056
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 359,
+          "gitMs": 89,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 346,
+          "gitMs": 80,
+          "calls": 12,
+          "trees": 6,
+          "maxRssKiB": 167240,
+          "scratchBytes": 31556,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 0,
+      "single": {
+        "cold": {
+          "ms": 1422,
+          "gitMs": 281,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1301,
+          "gitMs": 261,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 1239,
+          "gitMs": 113,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167240,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1226,
+          "gitMs": 97,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167240,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 1183,
+          "gitMs": 108,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167496,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        },
+        "warm": {
+          "ms": 1301,
+          "gitMs": 132,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167496,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        }
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 1,
+      "batch": {
+        "cold": {
+          "ms": 1304,
+          "gitMs": 116,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167240,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1266,
+          "gitMs": 109,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167240,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 1251,
+          "gitMs": 104,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167368,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        },
+        "warm": {
+          "ms": 1271,
+          "gitMs": 127,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167368,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 1403,
+          "gitMs": 296,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167368,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1433,
+          "gitMs": 283,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167368,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 2,
+      "compiled": {
+        "cold": {
+          "ms": 1278,
+          "gitMs": 113,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        },
+        "warm": {
+          "ms": 1169,
+          "gitMs": 97,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        }
+      },
+      "advised": true,
+      "single": {
+        "cold": {
+          "ms": 1409,
+          "gitMs": 295,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167240,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1429,
+          "gitMs": 280,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167240,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "batch": {
+        "cold": {
+          "ms": 1226,
+          "gitMs": 97,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1164,
+          "gitMs": 89,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 3,
+      "single": {
+        "cold": {
+          "ms": 1414,
+          "gitMs": 282,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1385,
+          "gitMs": 266,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 1389,
+          "gitMs": 120,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167368,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1190,
+          "gitMs": 103,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167368,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 1306,
+          "gitMs": 114,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167236,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        },
+        "warm": {
+          "ms": 1335,
+          "gitMs": 103,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167236,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        }
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 4,
+      "batch": {
+        "cold": {
+          "ms": 1365,
+          "gitMs": 131,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1231,
+          "gitMs": 103,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 1295,
+          "gitMs": 112,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167244,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        },
+        "warm": {
+          "ms": 1206,
+          "gitMs": 109,
+          "calls": 48,
+          "trees": 8,
+          "maxRssKiB": 167244,
+          "scratchBytes": 41609,
+          "compileBytes": 48224
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 1497,
+          "gitMs": 308,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 1511,
+          "gitMs": 319,
+          "calls": 48,
+          "trees": 24,
+          "maxRssKiB": 167112,
+          "scratchBytes": 41609,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 0,
+      "single": {
+        "cold": {
+          "ms": 6000,
+          "gitMs": 1514,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 5992,
+          "gitMs": 1352,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 4870,
+          "gitMs": 502,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 5086,
+          "gitMs": 469,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 4849,
+          "gitMs": 453,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        },
+        "warm": {
+          "ms": 4868,
+          "gitMs": 472,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        }
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 1,
+      "batch": {
+        "cold": {
+          "ms": 4835,
+          "gitMs": 445,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167496,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 4755,
+          "gitMs": 426,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167496,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 4634,
+          "gitMs": 429,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167108,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        },
+        "warm": {
+          "ms": 4583,
+          "gitMs": 419,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167108,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 5488,
+          "gitMs": 1275,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 5523,
+          "gitMs": 1254,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167368,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 2,
+      "compiled": {
+        "cold": {
+          "ms": 4587,
+          "gitMs": 427,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167112,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        },
+        "warm": {
+          "ms": 4581,
+          "gitMs": 449,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167112,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        }
+      },
+      "advised": true,
+      "single": {
+        "cold": {
+          "ms": 5511,
+          "gitMs": 1263,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 166984,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 5509,
+          "gitMs": 1259,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 166984,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "batch": {
+        "cold": {
+          "ms": 4619,
+          "gitMs": 431,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 166984,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 4728,
+          "gitMs": 440,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 166984,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 3,
+      "single": {
+        "cold": {
+          "ms": 5581,
+          "gitMs": 1266,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 5496,
+          "gitMs": 1247,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "batch": {
+        "cold": {
+          "ms": 4709,
+          "gitMs": 463,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 4606,
+          "gitMs": 416,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "compiled": {
+        "cold": {
+          "ms": 4690,
+          "gitMs": 444,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        },
+        "warm": {
+          "ms": 4658,
+          "gitMs": 427,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        }
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 4,
+      "batch": {
+        "cold": {
+          "ms": 4577,
+          "gitMs": 429,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 4653,
+          "gitMs": 420,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167240,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      },
+      "advised": true,
+      "compiled": {
+        "cold": {
+          "ms": 4756,
+          "gitMs": 464,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167112,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        },
+        "warm": {
+          "ms": 4610,
+          "gitMs": 426,
+          "calls": 192,
+          "trees": 32,
+          "maxRssKiB": 167112,
+          "scratchBytes": 85186,
+          "compileBytes": 193072
+        }
+      },
+      "single": {
+        "cold": {
+          "ms": 5628,
+          "gitMs": 1303,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167112,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        },
+        "warm": {
+          "ms": 5444,
+          "gitMs": 1221,
+          "calls": 192,
+          "trees": 96,
+          "maxRssKiB": 167112,
+          "scratchBytes": 85186,
+          "compileBytes": 0
+        }
+      }
+    }
+  ]
+}

@@ -46,6 +46,10 @@ test('#19 · diagnóstico confere o projeto antes de reservar e distingue protoc
       ),
     /origin/,
   )
+  assert.throws(
+    () => inspectWorker(env, { project: p.id, protocol: 1, base: 'main', sha: 'f'.repeat(40) }),
+    /base atual/,
+  )
   const headers = { authorization: 'Bearer ' + key }
   await owner.request('runner/inspect', {}, 401, {})
   const unsupported = await owner.request('runner/claim', { protocol: 2 }, 200, headers)
@@ -80,11 +84,32 @@ test('#20 · revisão por link reconhece a falha mascarada e protege ações de 
     const { q } = await openPanel(t, root, actor, root + '/#execucoes/' + p.id + '/' + id)
     await until(() => q('.review-context'))
     const context = q('.review-context')
+    assert.match(context.textContent, /Sem decisão vinculada/)
+    assert.match(context.textContent, /Sem replay de eventos/)
     assert.match(context.textContent, /D oculta a divergência em A\+B\+C/)
     assert.match(context.textContent, /32\/32 combinações medidas · 30\/120 ordens simuladas/)
     assert.equal(!!context.querySelector('[data-act="protect"]'), actor === owner)
     assert.equal(context.querySelector('[data-act="repeatRun"]'), null)
   }
+})
+test('#20 · registro antigo permanece legível sem participantes identificados nem vínculos', async (t) => {
+  const { root, owner, action, p } = await site(t)
+  const { id } = await action('import', { report: sample() })
+  const { q } = await openPanel(t, root, owner, root + '/#execucoes/' + p.id + '/' + id, (w) => {
+    const request = w.fetch
+    w.fetch = async (path, opts) => {
+      const res = await request(path, opts)
+      if (!path.startsWith('/api/run?')) return res
+      const data = await res.json()
+      for (const field of ['agents', 'decisions', 'finding']) delete data[field]
+      return Response.json(data)
+    }
+  })
+  await until(() => q('.review-context'))
+  assert.match(q('dialog').textContent, /Sem identificação/)
+  assert.match(q('dialog').textContent, /Sem regra vinculada/)
+  assert.match(q('dialog').textContent, /Combinações mínimas · A\+B\+C/)
+  assert.equal(q('.review-context button'), null)
 })
 test('#20 · quatro combinações comparadas pela máscara antes do fechamento', async (t) => {
   const { root, owner, p, action, state } = await site(t)
@@ -148,7 +173,7 @@ test('#39 · paridade recusa SHA ausente, versão divergente e ativo alterado, s
   await assert.rejects(checkDeployment(root, fetch, 'e'.repeat(40)), /healthz/)
   for (const replacement of [
     { ok: true, revision, version: '0.1.0' },
-    { ok: true, revision: null, version: '1.1.0-dev.0' },
+    { ok: true, revision: null, version: '1.1.0-rc.1' },
   ]) {
     await assert.rejects(
       checkDeployment(root, async () => Response.json(replacement), revision),
@@ -251,3 +276,14 @@ test(
     t.diagnostic('Piloto sintético em ms até a prova vinculada · ' + Math.round(performance.now() - begin))
   },
 )
+
+test('#39 · valida somente a contagem do instrumento, sem simular aceite humano', async () => {
+  const { summarize } = await import('../scripts/pilot.mjs')
+  const rows = Array.from({ length: 5 }, (_, i) => ({ correct: i !== 0, seconds: 30 }))
+  assert.deepEqual(summarize(rows), { sample: 5, correct: 4, within30s: 4, meetsTarget: true })
+  rows[1].seconds = 30.001
+  assert.equal(summarize(rows).meetsTarget, false)
+  assert.throws(() => summarize(rows.slice(1)))
+  for (const invalid of [{ seconds: -1 }, { seconds: 0 }, { correct: 'false' }, { id: 'privado' }])
+    assert.throws(() => summarize([...rows.slice(1), { ...rows[0], ...invalid }]))
+})

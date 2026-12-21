@@ -58,16 +58,9 @@ Faça backup e teste a restauração em uma base descartável com a extensão ha
 
 **Instalação existente.** O valor `NAME=counter` identifica novas instalações. Para atualizar um app em uso, selecione a aplicação existente e preserve o domínio, as variáveis privadas e o destino do webhook. Confira se `APP_URL` e `MCP_ORIGIN` continuam apontando para a origem configurada.
 
-Para publicar uma revisão específica por ZIP, rode o comando abaixo na raiz do repositório com o commit revisado em `HEAD`. O pacote inclui os arquivos rastreados necessários ao serviço web e às verificações. O executor Docker permanece no host isolado.
+Para gerar os dois ZIPs de uma revisão, confirme o commit revisado com `git rev-parse HEAD` e rode `npm run dist` na raiz do checkout com Node 24 e Git com suporte a `--add-virtual-file`. O comando imprime os SHA-256 e grava os arquivos em `dist/`. O manifesto de cada ZIP inclui a versão, a função e o SHA de origem. Somente o ZIP `counter-web` vai para o host web. O ZIP `counter-worker` vai para o executor Docker isolado.
 
-```sh
-git rev-parse HEAD
-git archive --format=zip -9 -o ../counter.zip HEAD -- \
-  vertracloud.config package.json package-lock.json server.js client/ web/ \
-  lib/agent.mjs lib/audit.mjs lib/audit-context.mjs lib/matrix.mjs platform/ \
-  scripts/preflight.mjs scripts/check-stripe.mjs scripts/setup.mjs
-```
-
+O pacote web recusa uma variável `CP_REVISION` conflitante. Ao usar uma branch sem manifesto, configure essa variável com o SHA completo realmente entregue. Compare os hashes dos pacotes com os da origem confiável. Valide antes de promover seguindo [o guia da v1.1](v1.1/README.md).
 
 No painel da [Vertra Cloud](https://vertracloud.app/), crie uma aplicação e importe a branch `main` de `Personed/Counter`, ou envie o ZIP. Confira os valores sugeridos.
 
