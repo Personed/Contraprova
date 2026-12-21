@@ -41,6 +41,7 @@ const pages = new Map([
   ['/lib/events.mjs', ['text/javascript', load('./lib/events.mjs')]],
   ['/lib/measurement.mjs', ['text/javascript', load('./lib/measurement.mjs')]],
   ['/lib/matrix.mjs', ['text/javascript', load('./lib/matrix.mjs')]],
+  ['/lib/sequences.mjs', ['text/javascript', load('./lib/sequences.mjs')]],
   ['/lib/agent.mjs', ['text/javascript', load('./lib/agent.mjs')]],
   ['/style.css', ['text/css', load('./web/style.css')]],
   ['/demo.json', ['application/json', load('./web/demo.json')]],

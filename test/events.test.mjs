@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom'
 import { mountLab } from '../web/app.mjs'
 import { createRepo } from '../example/build.mjs'
 import { scanBatch } from '../lib/runner.mjs'
-import { analyze, validate } from '../lib/matrix.mjs'
+import { analyze, orderAnalysis, validate } from '../lib/matrix.mjs'
 import { matches, readMeasurement, validateContract } from '../lib/measurement.mjs'
 import { judgeCheck } from '../platform/check-results.mjs'
 import { contractOf, eligibility } from '../platform/evidence.mjs'
@@ -74,6 +74,22 @@ function failure(value, reason, positions, expected = policy) {
   assert.doesNotMatch(JSON.stringify(result), /SECRET|payload/)
   return first
 }
+
+test('#49 · sequências de eventos removem dados privados e aplicam o prazo ao prefixo medido', () => {
+  const commits = ['a'.repeat(40), 'b'.repeat(40)]
+  const steps = [reference, late].map((value, mask) => ({
+    mask, value, source: commits[mask], commit: commits[mask], tree: 'c'.repeat(40),
+  }))
+  const report = reportOf({
+    ...matrix(reference), commits, sequences: [{ order: 'A', elapsedMs: 2, steps }],
+  })
+  assert.doesNotMatch(JSON.stringify(report.sequences), /SECRET|payload/)
+  assert.deepEqual(reportOf(report), report)
+  const [sequence] = orderAnalysis(report).executed
+  assert.equal(sequence.simulated, 'passed')
+  assert.equal(sequence.status, 'failed')
+  assert.equal(sequence.steps[1].different, true)
+})
 
 test('#41 · o relógio é relativo, os IDs são locais e somente a ordem aprovada pode variar', () => {
   const r = reportOf(matrix(trace(audit, start, done)))

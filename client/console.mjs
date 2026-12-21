@@ -1,7 +1,7 @@
 import { inspectFolder, runtimeLabels, explainOrigin, discoveryTarget } from '/lib/discovery.mjs'
 import { usesProfile, profileMetric, pixelChange } from '/lib/profiles.mjs'
 import { mountLab } from '/app.mjs'
-import { code, size, FORMAT, validate } from '/lib/matrix.mjs'
+import { code, size, FORMAT, validate, orderAnalysis } from '/lib/matrix.mjs'
 import { canonical, matches, validateContract } from '/lib/measurement.mjs'
 import { number, difference, measurement, trend } from '/results.mjs'
 const el = (id) => document.getElementById(id)
@@ -1717,6 +1717,32 @@ function reviewContext(r, s) {
     ${masked.size ? note([...masked].join(' · ') + '. O efeito foi observado nas combinações medidas.', 'warn') : ''}
   </section>`
 }
+function mergeResults(run) {
+  if (!run.report.sequences) return ''
+  const {executed} = orderAnalysis(run.report)
+  const rows = executed.map(sequence => {
+    const blocking = sequence.steps.find(step => step.status !== 'passed')
+    const mask = sequence.steps.find(step => step.maskedBy)
+    const notes = [
+      blocking && code(blocking.mask) + (blocking.reason === 'conflict' ? ' · conflito' : ''),
+      mask && mask.maskedBy + ' mascarou a divergência',
+      sequence.steps.some(step => step.dependency) && 'Diferenças entre ordens',
+      sequence.steps.some(step => step.different) && 'Diferença em relação à matriz',
+    ].filter(Boolean)
+    return [
+      h([...sequence.order].join(' → ')),
+      status(sequence.status),
+      number(sequence.elapsedMs) + ' ms',
+      h(notes.join(' · ') || 'Todas as etapas passaram'),
+    ]
+  })
+  return `<section class="stack merge-results">
+    <h3>Sequências executadas no Git</h3>
+    <p>Resultados declarados no relatório, por risco e tempo local. Cada etapa testa uma cópia do commit integrado. A aprovação da matriz permanece independente.</p>
+    ${table(['Ordem', 'Resultado', 'Tempo', 'Observação'], rows)}
+    <a class="link" href="#laboratorio/${pid}/${h(run.id)}">Conferir etapas e commits no laboratório</a>
+  </section>`
+}
 function profileLimit({ contract, expected: p }) {
   return contract.type === 'performance'
     ? 'p' + p.percentile + ' ≤ ' + number(p.budgetMs) + ' ms'
@@ -1926,9 +1952,10 @@ function showRun(r) {
        status(outcome(x)),
      ]),
    )}</section>
-   <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
+   <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas consultam cada conjunto ativo na matriz, que usa uma ordem fixa de merge.</p>
    ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + (events || s.metrics ? '' : ' com ' + valueText(o.firstBad.value)), 'bad') : ''}
    ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
+   ${mergeResults(r)}
    <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents?.[i] || 'Sem identificação'))).join('')}</details>`,
     true,
   )

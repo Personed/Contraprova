@@ -38,7 +38,7 @@ O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github
 1. Crie um projeto e defina o contrato do seu adaptador em **Integrações** na aba **IA e políticas**.
 2. Em **Regras**, escreva um exemplo, [analise os testes de uma pasta local](docs/v1.2/DESCOBERTA.md) ou peça uma sugestão à IA. Revise a entrada, o contrato e o resultado esperado. O titular aprova cada versão.
 3. Importe uma medição da CLI em **Execuções** ou agende o teste sobre os commits pelo **Executor**. A conexão com o GitHub App permite iniciar o processo pelos eventos de PR.
-4. Em **Visão geral**, abra **Investigar** ou **Ver medição**. Em **Execuções**, use os filtros de origem e resultado na página atual e abra **Detalhes**. Consulte as divergências, os estados inconclusivos ou toda a matriz. O Git usa uma ordem fixa em cada subconjunto. As ordens de ativação são simulações que consultam os estados medidos.
+4. Em **Visão geral**, abra **Investigar** ou **Ver medição**. Em **Execuções**, use os filtros de origem e resultado na página atual e abra **Detalhes**. Consulte as divergências, os estados inconclusivos ou toda a matriz. Confira separadamente as ordens simuladas e as sequências executadas no Git, quando o relatório as incluir.
 5. Em **Execuções**, proteja o caso e use **Validar correção**. Filtre por versão, origem, prefixo de commit ou data em UTC. A prova deve ser posterior à última ocorrência, com a matriz completa aprovada, na mesma base e ordem de mudanças. Se alguma ocorrência veio do executor, a prova também precisa vir dele. Consulte o [roteiro de integridade](docs/unificacao/P0.md).
 6. Acompanhe auditorias de testes, uso por modelo, despesas de geração e custos declarados de retrabalho. A participação de um agente em uma combinação divergente indica onde investigar. A atribuição de responsabilidade exige revisão humana.
 
@@ -51,6 +51,8 @@ Antes de substituir ou arquivar uma regra, o titular vê os casos afetados. Para
 ### Investigar no laboratório
 
 Use **Testar no laboratório** para explorar a matriz da execução sem repetir o ensaio. O valor muda conforme as branches selecionadas. Para comparar o cálculo original com a correção do exemplo, escolha **Voltar ao exemplo**. A página pública `/lab` e o arquivo `Counter.html` também funcionam sem sessão. Um JSON aberto pelo botão **Importar JSON** do laboratório permanece no navegador. A opção **Importar relatório** do painel envia a medição ao projeto.
+
+Use `--order auto` na CLI para conferir a previsão da matriz com merges sucessivos em cópias descartáveis. No exemplo, **A → B → C → D → E** chega a 2.500 tokens e volta a 1.200 com D. **A → B → D → C → E** mantém 1.200 em cada etapa. Selecione um prefixo em **Sequências executadas no Git** para conferir valor, commit e árvore.
 
 A tecla `/` abre a busca de telas e regras fora dos campos de texto. No celular, o menu reúne a navegação e a troca de espaço.
 
@@ -74,6 +76,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Impacto por revisão](docs/v1.3/IMPACTO.md) | Siga um arquivo até testes, regras e integrações pelo painel ou MCP |
 | [Adaptadores de referência](adapters/README.md) | Kit de conformidade do protocolo v2 em Node.js, Python, Go e Rust |
 | [Laboratório e CLI](docs/LABORATORIO.md) | Experimento, formatos, limites e interpretação da análise |
+| [Sequências de merge](docs/v1.4/SEQUENCIAS.md) | Executar ordens específicas, localizar falhas mascaradas e comparar o custo observado |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação
