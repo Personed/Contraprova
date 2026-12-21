@@ -167,6 +167,7 @@ test('#25 · a moeda do preço não substitui a moeda do Checkout nem a da assin
   await f.checkout(409)
   assert.equal(f.calls.length, 1)
   assert.equal(f.calls[0].body.currency, 'brl')
+  assert.equal(f.calls[0].body.integration_identifier, 'contraprova_brl_jqvmhxta')
   assert.equal(f.calls[0].body.adaptive_pricing.enabled, false)
   session.currency = 'brl'
   assert.deepEqual(await f.checkout(), { url })

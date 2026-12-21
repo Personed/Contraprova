@@ -86,7 +86,7 @@ async function probeSigned(stripe, env, price, request, destination) {
   } catch {
     throw new Problem(409, 'Falha na leitura de assinaturas. Confira a conexão e a permissão da chave.')
   }
-  const payload = JSON.stringify({ id: 'probe_' + id(), type: 'contraprova.probe', livemode: mode(env) })
+  const payload = JSON.stringify({ id: 'probe_' + id(), type: 'counter.probe', livemode: mode(env) })
   const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret: env.STRIPE_WEBHOOK_SECRET })
   await probeReceiver(request, destination, { body: payload + ' ', signature })
   await probeReceiver(request, destination, { body: payload, signature, expectIgnored: true })

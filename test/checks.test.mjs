@@ -208,6 +208,19 @@ test('#3 · indisponibilidade da leitura nunca autoriza sucesso, nem após reten
   assert.ok(state.activity.some((a) => a.event.includes('3 tentativas')))
 })
 
+test('#3 · uma retentativa após a atualização recupera o Check com o nome anterior', async (t) => {
+  const f = await fixture(t)
+  f.remote.loseCreate = true
+  await f.pull()
+  await f.api.github.tick()
+  assert.equal(f.checks[0].name, 'Counter')
+  f.checks[0].name = 'Contraprova'
+  await f.api.github.tick(Date.now() + 300000)
+  assert.equal(f.checks.filter((c) => c.head_sha).length, 1)
+  assert.ok((await f.claim()).id)
+  assert.equal((await f.state()).usage, 1)
+})
+
 test('#3 · recuperar resposta perdida do POST sem recriar Check ou cobrar outra vez', async (t) => {
   const f = await fixture(t)
   f.remote.loseCreate = true

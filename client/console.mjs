@@ -1,4 +1,4 @@
-import { analyze, code, size } from '/lib/matrix.mjs'
+import { analyze, code, size, FORMAT } from '/lib/matrix.mjs'
 const el = (id) => document.getElementById(id)
 const app = el('app'),
   dlg = el('dialog')
@@ -24,7 +24,7 @@ const iconPaths = {
 }
 const icon = (name, w = 18) =>
   `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`
-const brand = `<div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c3f696"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#153a31" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Contraprova</div>`
+const brand = `<div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c3f696"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#153a31" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Counter</div>`
 const art = `<svg class="hero-art" viewBox="0 0 490 180" fill="none" role="img" aria-label="Três mudanças convergem. Uma etapa diverge e outra mantém a regra."><g stroke-width="2.8" stroke-linecap="round"><path stroke="#619a85" d="M18 92H452M42 92Q66 92 93 48T151 12H194Q224 12 246 52T292 92"/><path stroke="#bbef8f" d="M18 92H54C108 92 92 162 154 162H312C368 162 363 92 412 92H472"/><path stroke="#ff976b" d="M194 12Q224 12 246 52T292 92H339" stroke-dasharray="6 6"/></g><g stroke="#bff28d" stroke-width="3" fill="#153833">${[
   [18, 92],
   [153, 162],
@@ -147,7 +147,7 @@ async function api(path, obj, signal) {
     signal,
     method: obj ? 'POST' : 'GET',
     headers: {
-      'x-contraprova': '1',
+      'x-counter': '1',
       'content-type': 'application/json',
       ...(ws ? { 'x-workspace': ws } : {}),
     },
@@ -208,7 +208,7 @@ function access(create) {
                 : ''),
           first ? 'Configurar meu espaço' : create ? 'Criar conta' : 'Entrar',
         )
-  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>Contraprova · 1.1</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
+  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>Counter · v1.0 Comercial</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
 }
 async function boot() {
   session = await api('session')
@@ -250,7 +250,7 @@ function draw() {
   }</select>${owner ? btn('project', 'Novo', 'alt tiny', '', 'new') : ''}</div><div class="flex"><button type="button" class="icon-btn" data-act="refresh" aria-label="Atualizar">${icon('sync')}</button><span class="avatar">${h(data.username.slice(0, 1).toUpperCase())}</span><button class="link hideSm" data-act="password">${h(data.username)}</button><button class="icon-btn" data-act="logout" aria-label="Sair">${icon('exit')}</button></div></header><div class="content" id="view"></div></section></div>`
   if (!p && !['equipe', 'planos'].includes(tab)) {
     el('view').innerHTML =
-      `<article class="welcome"><div class="stack"><h2>Comece com uma regra do seu produto</h2><p>Escolha o que precisa continuar funcionando depois de cada entrega. A Contraprova mede essa regra entre versões e identifica a menor combinação que falha.</p><div class="flex">${actionNew()}<a class="btn" href="/lab">Testar exemplo</a></div></div>${art}</article>`
+      `<article class="welcome"><div class="stack"><h2>Comece com uma regra do seu produto</h2><p>Escolha o que precisa continuar funcionando depois de cada entrega. O Counter mede essa regra entre versões e identifica a menor combinação que falha.</p><div class="flex">${actionNew()}<a class="btn" href="/lab">Testar exemplo</a></div></div>${art}</article>`
     return
   }
   const [subtitle, body, actions] = {
@@ -521,7 +521,7 @@ function settings() {
             'warn',
           )
         : owner
-          ? `<p>Instale o aplicativo e grave o código abaixo em <code>.contraprova/connect.txt</code> na branch padrão. O arquivo confirma o controle do repositório.</p>${c.app ? `<a class="link" href="https://github.com/apps/${encodeURIComponent(c.app)}/installations/new" target="_blank" rel="noopener">Instalar GitHub App ↗</a>` : ''}<pre>${h(data.proof)}</pre>${form('connect', field('repo', 'Proprietário/repositório'), 'Verificar e conectar')}`
+          ? `<p>Instale o aplicativo e grave o código abaixo em <code>.counter/connect.txt</code> na branch padrão. O arquivo confirma o controle do repositório.</p>${c.app ? `<a class="link" href="https://github.com/apps/${encodeURIComponent(c.app)}/installations/new" target="_blank" rel="noopener">Instalar GitHub App ↗</a>` : ''}<pre>${h(data.proof)}</pre>${form('connect', field('repo', 'Proprietário/repositório'), 'Verificar e conectar')}`
           : ''
   }</div>`
   const config = `<div class="stack"><p>As tarifas são em reais por milhão de tokens. Para usar sua chave, informe-a uma vez. Ela permanece cifrada no servidor.</p><div class="flex">${tag(p.hasKey ? 'Chave própria salva' : c[p.provider] ? 'Chave do servidor' : 'Sem chave de IA', p.hasKey || c[p.provider] ? 'good' : 'warn')}${tag(c.byok ? 'BYOK disponível' : 'BYOK desabilitado')}</div>${
@@ -846,9 +846,9 @@ async function change(action, id) {
   if (action === 'download') {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(
-      new Blob([JSON.stringify(activeRun.report, null, 2)], { type: 'application/json' }),
+      new Blob([JSON.stringify({ ...activeRun.report, format: FORMAT }, null, 2)], { type: 'application/json' }),
     )
-    a.download = 'contraprova-' + activeRun.id + '.json'
+    a.download = 'counter-' + activeRun.id + '.json'
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1500)
     return

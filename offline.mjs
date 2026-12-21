@@ -7,4 +7,4 @@ const js=[load('lib/matrix.mjs'),load('lib/agent.mjs').split('export function co
   .replace(/^import .*$/gm,'').replace(/^export /gm,'').replace("await fetch('/demo.json').then(response=>response.json())",()=>data)
 const bundled=html.replace('<link rel="stylesheet" href="/style.css">',()=>'<style>'+css+'</style>')
   .replace('<script type="module" src="/app.mjs"></script>',()=>'<script>\n(()=>{\n"use strict"\n'+js.replaceAll('</script','<\\/script')+'\n})()\n</script>')
-writeFileSync(process.argv[2]||'Contraprova.html',bundled)
+writeFileSync(process.argv[2]||'Counter.html',bundled)

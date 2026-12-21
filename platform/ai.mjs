@@ -68,7 +68,7 @@ export async function generate(env, p, context, fetcher = fetch) {
         max_output_tokens: 1700,
         instructions: system,
         input,
-        text: { format: { type: 'json_schema', name: 'contraprova', strict: true, schema } },
+        text: { format: { type: 'json_schema', name: 'counter', strict: true, schema } },
       }
   const res = await remote(fetcher, url, { method: 'POST', headers, body: JSON.stringify(payload) }, 55000)
   check(res.ok, 'Provedor de IA retornou ' + res.status + '. Confira modelo, saldo e credenciais.', 502)

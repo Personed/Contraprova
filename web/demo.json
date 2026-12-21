@@ -1,6 +1,6 @@
 [
   {
-    "format": "contraprova/1",
+    "format": "counter/1",
     "rule": "Uma geração deve debitar apenas o total final",
     "unit": "tokens",
     "expected": 1200,
@@ -152,7 +152,7 @@
     ]
   },
   {
-    "format": "contraprova/1",
+    "format": "counter/1",
     "rule": "Uma geração deve debitar apenas o total final",
     "unit": "tokens",
     "expected": 1200,
@@ -304,7 +304,7 @@
     ]
   },
   {
-    "format": "contraprova/1",
+    "format": "counter/1",
     "rule": "Uma geração deve debitar apenas o total final",
     "unit": "tokens",
     "expected": 1200,
@@ -456,7 +456,7 @@
     ]
   },
   {
-    "format": "contraprova/1",
+    "format": "counter/1",
     "rule": "Uma geração deve debitar apenas o total final",
     "unit": "tokens",
     "expected": 1200,

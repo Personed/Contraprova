@@ -21,7 +21,7 @@ import {
   object,
   requireThat as check,
 } from './common.mjs'
-import { analyze, code, indices } from '../lib/matrix.mjs'
+import { analyze, code, indices, FORMAT } from '../lib/matrix.mjs'
 import { audit, parseDiff } from '../lib/audit.mjs'
 import { validateRule, generate, modelName } from './ai.mjs'
 
@@ -204,6 +204,7 @@ export function reportOf(value) {
       }),
     }
     analyze(r)
+    r.format = FORMAT
     if (commits) {
       check(
         Array.isArray(commits) &&
@@ -216,7 +217,7 @@ export function reportOf(value) {
     if (repeat !== undefined) r.repeat = integer(repeat, 1, 5)
     return r
   } catch {
-    check(false, 'Relatório contraprova/1 inválido. Confira a regra e os subconjuntos.', 422)
+    check(false, 'Relatório ' + FORMAT + ' inválido. Confira a regra e os subconjuntos.', 422)
   }
 }
 async function metric(db, p, name, delta) {

@@ -50,7 +50,11 @@ export async function createApi(env, options = {}) {
     stripe = billing(env, store, options.stripe)
   const origin = env.APP_URL ? new URL(env.APP_URL).origin : null,
     secure = origin?.startsWith('https:')
-  const cookie = secure ? '__Host-contraprova' : 'contraprova'
+  const prefix = secure ? '__Host-' : ''
+  const cookie = prefix + 'counter'
+  const previousCookie = prefix + 'contraprova'
+  const attributes = 'Path=/; HttpOnly; SameSite=Lax' + (secure ? '; Secure' : '')
+  const sessionCookie = (name, value) => `${name}=${value}; ${attributes}; Max-Age=${value ? 604800 : 0}`
   const limits = new Map()
   const rate = (key, max) => {
     const t = Date.now(),
@@ -70,11 +74,10 @@ export async function createApi(env, options = {}) {
     const action = url.pathname.slice(5)
     const post = req.method === 'POST'
     check(post || req.method === 'GET', 'Método inválido.', 405)
-    const auth =
-      (req.headers.cookie || '')
-        .split(/;\s*/)
-        .find((s) => s.startsWith(cookie + '='))
-        ?.slice(cookie.length + 1) || ''
+    const cookies = (req.headers.cookie || '').split(/;\s*/)
+    const readCookie = (name) => cookies.find((s) => s.startsWith(name + '='))?.slice(name.length + 1)
+    const previous = readCookie(previousCookie)
+    const auth = readCookie(cookie) ?? previous ?? ''
     const w = req.headers['x-workspace']
     if (w) line(w, 24, 24)
     if (post && action === 'hooks/github') return gh.hook(await body(req, 2500000), req.headers)
@@ -84,7 +87,9 @@ export async function createApi(env, options = {}) {
     if (post) {
       check(/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''), 'Envie JSON.', 415)
       if (!worker) {
-        check(req.headers['x-contraprova'] === '1', 'Cabeçalho de confirmação ausente.', 403)
+        // Abas abertas antes da atualização ainda enviam o cabeçalho anterior.
+        const confirmation = req.headers['x-counter'] ?? req.headers['x-contraprova']
+        check(confirmation === '1', 'Cabeçalho de confirmação ausente.', 403)
         check(
           !req.headers.origin || req.headers.origin === (origin || 'http://' + req.headers.host),
           'Origem não permitida.',
@@ -137,15 +142,9 @@ export async function createApi(env, options = {}) {
         rate('account:' + hash(String(b.name).toLowerCase()), 10)
       }
       const result = await authenticate(store, env, action, b, auth)
-      res.setHeader(
-        'Set-Cookie',
-        cookie +
-          '=' +
-          result.cookie +
-          '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
-          (result.cookie ? 604800 : 0) +
-          (secure ? '; Secure' : ''),
-      )
+      const updated = [sessionCookie(cookie, result.cookie)]
+      if (previous !== undefined) updated.push(sessionCookie(previousCookie, ''))
+      res.setHeader('Set-Cookie', updated)
       return result.body
     }
     rate(hash(auth), 180)

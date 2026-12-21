@@ -1,31 +1,31 @@
-# SDD · Contraprova v1.0 Comercial
+# SDD · Counter v1.0 Comercial
 
 **Revisão 2 · 19 de dezembro de 2026 · Escopo fechado para implementação**
 
-[Plano de execução](TASKS.md) · [Integridade](P0.md) · [Validação](VALIDACAO.md) · [Aceite comercial](https://github.com/Personed/Contraprova/issues/26)
+[Plano de execução](TASKS.md) · [Integridade](P0.md) · [Validação](VALIDACAO.md) · [Aceite comercial](https://github.com/Personed/Counter/issues/26)
 
-O [M0](https://github.com/Personed/Contraprova/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Contraprova/pull/27). O [M2](M2.md) foi encerrado após a [PR #28](https://github.com/Personed/Contraprova/pull/28). O [M3](M3.md) foi encerrado após a [PR #29](https://github.com/Personed/Contraprova/pull/29). Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
+O [M0](https://github.com/Personed/Counter/milestone/1) foi encerrado após a [PR #27](https://github.com/Personed/Counter/pull/27). O [M2](M2.md) foi encerrado após a [PR #28](https://github.com/Personed/Counter/pull/28). O [M3](M3.md) foi encerrado após a [PR #29](https://github.com/Personed/Counter/pull/29). Reabrir um P0 suspende a entrega e exige nova validação das três garantias.
 
 ## 1. O que a primeira venda precisa comprovar
 
-O titular cria um projeto no Contraprova e configura o adaptador Docker. Com uma credencial do projeto, um agente consulta regras e casos, registra uma decisão, assume uma tarefa e salva um checkpoint. Outro retoma o trabalho com os mesmos dados confirmados. O titular consulta a prova da correção e gerencia a assinatura em reais.
+O titular cria um projeto no Counter e configura o adaptador Docker. Com uma credencial do projeto, um agente consulta regras e casos, registra uma decisão, assume uma tarefa e salva um checkpoint. Outro retoma o trabalho com os mesmos dados confirmados. O titular consulta a prova da correção e gerencia a assinatura em reais.
 
-| Requisito do [marco comercial](https://github.com/Personed/Contraprova/milestone/7) | Evidência de saída |
+| Requisito do [marco comercial](https://github.com/Personed/Counter/milestone/7) | Evidência de saída |
 |---|---|
 | Integridade · M0 | Prova da regressão original, origem suficiente e Check da geração vigente |
 | Brain embutido · M2 | Memória, busca e coordenação no mesmo PostgreSQL com reserva exclusiva e rollback |
 | MCP unificado · M3 | Um `POST /mcp` autenticado por projeto, com leitura e escrita autorizadas no mesmo domínio |
 | Stripe BRL | Checkout, portal e webhook de teste alteram o plano e as cotas corretas, inclusive em falhas e cancelamento |
 
-O nome **v1.0 Comercial** identifica o marco de produto. O [pacote de referência](../../package.json) já está na versão 1.1.0. Este plano mantém o versionamento técnico e não publica uma release.
+A [v1.0 Comercial](https://github.com/Personed/Counter/releases/tag/v1.0) identifica o marco do produto. O [pacote](../../package.json) e o servidor MCP usam o nome interno `counter` e a versão semântica `1.0.0`.
 
 ## 2. Arquitetura de produção
 
-Um processo de aplicação Node.js 24 ESM reúne API, MCP, autorização, domínio do Brain e cobrança. O executor do Contraprova continua isolado da aplicação web e usa **apenas o adaptador via Docker**. O PostgreSQL apontado por `DATABASE_URL` é a única fonte de verdade interna.
+Um processo de aplicação Node.js 24 ESM reúne API, MCP, autorização, domínio do Brain e cobrança. O executor do Counter continua isolado da aplicação web e usa **apenas o adaptador via Docker**. O PostgreSQL apontado por `DATABASE_URL` é a única fonte de verdade interna.
 
 ```mermaid
 flowchart TD
-    UI["Painel do titular"] --> APP["Contraprova · Node 24 ESM"]
+    UI["Painel do titular"] --> APP["Counter · Node 24 ESM"]
     AG["Agente com Bearer"] --> MCP["POST /mcp"]
     MCP --> APP
     GH["GitHub App"] --> APP
@@ -33,11 +33,11 @@ flowchart TD
     ST["Stripe BRL"] -->|"Webhook assinado"| APP
     APP -->|"Checkout e portal"| ST
     APP -->|"Um cliente por transação"| DB[("PostgreSQL · cp_items e brain_*")]
-    WK["Executor Contraprova"] -->|"Reserva e resultado via API"| APP
+    WK["Executor Counter"] -->|"Reserva e resultado via API"| APP
     WK --> DO["Adaptador isolado em Docker"]
 ```
 
-O [Shared Agent Brain de referência](https://github.com/Personed/shared-agent-brain/tree/397e510ba8847763b991c88a04f372a9304d3ba4) orienta o comportamento de decisões, tarefas e reservas. Portar esse recorte para módulos ESM do Contraprova. Produção dispensa servidor Brain, Bun, SQLite WAL, sqlite-vec, Outbox, consumidores de replicação e reconciliação de dois bancos. A fila existente de medições e o envio de Checks ao GitHub têm outra função e permanecem.
+O [Shared Agent Brain de referência](https://github.com/Personed/shared-agent-brain/tree/397e510ba8847763b991c88a04f372a9304d3ba4) orienta o comportamento de decisões, tarefas e reservas. Portar esse recorte para módulos ESM do Counter. Produção dispensa servidor Brain, Bun, SQLite WAL, sqlite-vec, Outbox, consumidores de replicação e reconciliação de dois bancos. A fila existente de medições e o envio de Checks ao GitHub têm outra função e permanecem.
 
 | Superfície já existente | Mudança planejada |
 |---|---|
@@ -86,7 +86,7 @@ Usar [tsvector com índice GIN](https://www.postgresql.org/docs/current/textsear
 
 Verificar no PostgreSQL escolhido se a extensão está disponível e se a migração pode usá-la. A falta da extensão bloqueia a configuração comercial. SQLite pode continuar atendendo ao laboratório local legado, sem replicação nem caminho de produção. Testar a implantação em PostgreSQL real, incluindo migração repetida e restauração.
 
-## 5. M3 dá acesso pelo MCP do Contraprova
+## 5. M3 dá acesso pelo MCP do Counter
 
 Usar somente `POST /mcp` com `Authorization: Bearer <token>`. O titular emite e revoga o token por projeto. Mostrar o valor uma única vez, manter apenas o resumo verificável e vincular a identidade ao espaço, projeto, agente e escopo. Obter esses dados no servidor a cada chamada. Nunca confiar no projeto informado pelo cliente.
 
@@ -107,10 +107,10 @@ Aproveitar o [fluxo de Stripe já existente](../INTEGRACOES.md#stripe) e o [test
 
 O retorno do Checkout apenas conduz ao painel. Validar o corpo original e a assinatura do [webhook](https://docs.stripe.com/webhooks), consultar a assinatura do cliente correspondente e aplicar o estado vigente ao espaço correto. Plano reconhecido em `active` ou `trialing` habilita o acesso pago. Tratar eventos repetidos, fora de ordem e concorrentes. Rejeitar atualização obsoleta e reconsultar em caso de conflito. Gravar evento, estado e auditoria juntos no PostgreSQL.
 
-O [aceite da cobrança](https://github.com/Personed/Contraprova/issues/25) inclui Checkout, portal, alteração, falha, recuperação e cancelamento no ambiente de teste. Seguir o [roteiro de teste e operação](STRIPE.md) e conferir separadamente a configuração comercial. Proteger credenciais e não usar cobrança real como teste.
+O [aceite da cobrança](https://github.com/Personed/Counter/issues/25) inclui Checkout, portal, alteração, falha, recuperação e cancelamento no ambiente de teste. Seguir o [roteiro de teste e operação](STRIPE.md) e conferir separadamente a configuração comercial. Proteger credenciais e não usar cobrança real como teste.
 
 ## 7. Limite da entrega
 
-O [M4](https://github.com/Personed/Contraprova/milestone/5) está **congelado**. Qualquer retomada do Krygo exige nova decisão após o lançamento. Excluir compilador, bibliotecas, imagens, modos de replay, formatos, auditoria `.kg` e testes obrigatórios de Krygo do build, das dependências e do aceite da v1. O adaptador Docker é o único caminho de execução de produção.
+O [M4](https://github.com/Personed/Counter/milestone/5) está **congelado**. Qualquer retomada do Krygo exige nova decisão após o lançamento. Excluir compilador, bibliotecas, imagens, modos de replay, formatos, auditoria `.kg` e testes obrigatórios de Krygo do build, das dependências e do aceite da v1. O adaptador Docker é o único caminho de execução de produção.
 
-M1 e M5 permanecem no backlog pós-lançamento. A primeira versão comercial dispensa painel novo, ponte entre serviços, importador de projetos do Brain autônomo, proposta de regra via MCP e piloto com dois executores. O aceite corresponde exclusivamente aos quatro itens da [#26](https://github.com/Personed/Contraprova/issues/26). O [roteiro de validação](VALIDACAO.md) define os ensaios e a reversão.
+M1 e M5 permanecem no backlog pós-lançamento. A primeira versão comercial dispensa painel novo, ponte entre serviços, importador de projetos do Brain autônomo, proposta de regra via MCP e piloto com dois executores. O aceite corresponde exclusivamente aos quatro itens da [#26](https://github.com/Personed/Counter/issues/26). O [roteiro de validação](VALIDACAO.md) define os ensaios e a reversão.

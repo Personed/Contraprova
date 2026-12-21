@@ -40,7 +40,7 @@ test('Autenticação, isolamento, convite de uso único e revogação de sessõe
   await old.request('state', null, 401)
   await old.request('login', { name: 'titular', password }, 401)
   await owner.request('project', { name: 'wrong' }, 403, { origin: 'https://unknown.invalid' })
-  await owner.request('project', { name: 'wrong' }, 403, { 'x-contraprova': '' })
+  await owner.request('project', { name: 'wrong' }, 403, { 'x-counter': '' })
   await owner.request('logout', {})
   await owner.request('state', null, 401)
 })

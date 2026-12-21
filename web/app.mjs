@@ -1,4 +1,4 @@
-import {analyze,letters,code,indices,sortedMasks,size} from '/lib/matrix.mjs'
+import {analyze,letters,code,indices,sortedMasks,size,FORMAT} from '/lib/matrix.mjs'
 import {prompt} from '/lib/agent.mjs'
 const $=id=>document.getElementById(id)
 const put=(id,v)=>$(id).textContent=v
@@ -189,7 +189,7 @@ $('file').onchange=async()=>{
     if(f.size>256*1024)throw Error('O tamanho máximo é 256 KB.')
     const data=JSON.parse(await f.text())
     const s=analyze(data)
-    imported=data
+    imported={...data,format:FORMAT}
     selected=s.minimal[0]??s.failed[0]??s.unknown[0]??s.count-1
     render()
   }catch(e){put('notice',e instanceof SyntaxError?'Não foi possível ler o JSON.':e.message);$('notice').hidden=false}

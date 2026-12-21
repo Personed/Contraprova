@@ -54,6 +54,7 @@ const summarize = (pr) => ({
   ),
 })
 const safe = (s) => s.replace(/[<>\x60]/g, '').slice(0, 6000)
+const checkName = 'Counter'
 export function github(env, store, fetcher = fetch) {
   const ready = () =>
     check(
@@ -61,18 +62,19 @@ export function github(env, store, fetcher = fetch) {
       'Configure as credenciais do GitHub App.',
       409,
     )
-  const api = async (path, key, method = 'GET', data) => {
-    const res = await remote(fetcher, 'https://api.github.com' + path, {
+  const request = (path, key, method = 'GET', data) =>
+    remote(fetcher, 'https://api.github.com' + path, {
       method,
       headers: {
         accept: 'application/vnd.github+json',
         authorization: 'Bearer ' + key,
         'X-GitHub-Api-Version': '2022-11-28',
-        'user-agent': 'Contraprova',
+        'user-agent': 'Counter',
         'content-type': 'application/json',
       },
       body: data ? JSON.stringify(data) : undefined,
     })
+  const decode = (res) => {
     check(
       res.ok,
       'GitHub respondeu ' + res.status + '. Confira instalação, permissões e vínculo na branch padrão.',
@@ -80,6 +82,7 @@ export function github(env, store, fetcher = fetch) {
     )
     return res.status === 204 ? {} : res.json()
   }
+  const api = (...args) => request(...args).then(decode)
   const installation = async (install, repoId) =>
     (
       await api(
@@ -101,10 +104,15 @@ export function github(env, store, fetcher = fetch) {
     const access = await installation(inst.id)
     const info = await api('/repos/' + repo, access)
     check(nameOf(info.full_name) === repo, 'Nome do repositório divergente.')
-    const file = await api(
-      '/repos/' + repo + '/contents/.contraprova/connect.txt?ref=' + encodeURIComponent(info.default_branch),
-      access,
-    )
+    const proofPath = (dir) =>
+      '/repos/' + repo + '/contents/' + dir + '/connect.txt?ref=' + encodeURIComponent(info.default_branch)
+    let response = await request(proofPath('.counter'), access)
+    // Só um arquivo ausente permite consultar o caminho anterior. Um código inválido bloqueia o vínculo.
+    if (response.status === 404) {
+      await response.body?.cancel()
+      response = await request(proofPath('.contraprova'), access)
+    }
+    const file = await decode(response)
     check(
       file.type === 'file' &&
         file.encoding === 'base64' &&
@@ -499,25 +507,24 @@ export function github(env, store, fetcher = fetch) {
     // pelo identificador da geração antes de abrir outro Check ou debitar cota.
     let checkRun
     if (task.attempts > 1) {
-      const previous = await get(
-        '/commits/' + pr.head.sha + '/check-runs?check_name=Contraprova&filter=all&per_page=100',
-      )
-      check(Array.isArray(previous.check_runs), 'Checks indisponíveis.', 502)
-      checkRun = previous.check_runs.find(
-        (c) =>
-          c.external_id === task.id &&
-          c.head_sha === pr.head.sha &&
-          String(c.app?.id) === String(env.GITHUB_APP_ID),
-      )
-      check(
-        checkRun || previous.total_count === previous.check_runs.length,
-        'Leitura parcial de Checks.',
-        502,
-      )
+      for (const name of [checkName, 'Contraprova']) {
+        const previous = await get(
+          '/commits/' + pr.head.sha + '/check-runs?check_name=' + name + '&filter=all&per_page=100',
+        )
+        check(Array.isArray(previous.check_runs), 'Checks indisponíveis.', 502)
+        checkRun = previous.check_runs.find(
+          (c) =>
+            c.external_id === task.id &&
+            c.head_sha === pr.head.sha &&
+            String(c.app?.id) === String(env.GITHUB_APP_ID),
+        )
+        if (checkRun) break
+        check(previous.total_count === previous.check_runs.length, 'Leitura parcial de Checks.', 502)
+      }
     }
     if (!checkRun)
       checkRun = await api(root + '/check-runs', access, 'POST', {
-        name: 'Contraprova',
+        name: checkName,
         head_sha: pr.head.sha,
         external_id: task.id,
         ...state,
