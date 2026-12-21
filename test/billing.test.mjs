@@ -193,18 +193,90 @@ test('#25 · retomar pedido anterior à atualização mantém parâmetros e chav
   const f = await setup(t)
   await f.checkout()
   const { body, key } = f.calls[0]
-  const { currency, adaptive_pricing, ...legacy } = body
+  const { currency, adaptive_pricing, allow_promotion_codes, payment_method_collection, ...legacy } = body
   legacy.success_url = legacy.cancel_url
   await f.api.store.tx(async (db) => {
     const ws = await db.get('space', '', f.w)
     delete ws.pendingSession
     delete ws.pendingCurrency
+    delete ws.pendingPromotionCodes
     delete ws.pendingReturn
     await db.put('space', '', f.w, ws)
   })
   await f.checkout()
   assert.deepEqual(f.calls[1], { body: legacy, key })
   assert.equal(f.sessions.size, 1)
+})
+
+test('Checkout anterior aos cupons preserva o retorno, o corpo em BRL e a chave ao tentar de novo', async (t) => {
+  const f = await setup(t)
+  await f.checkout(200, 'pro')
+  const { body, key } = f.calls[0]
+  const { allow_promotion_codes, payment_method_collection, ...previous } = body
+  await f.api.store.tx(async (db) => {
+    const ws = await db.get('space', '', f.w)
+    delete ws.pendingSession
+    delete ws.pendingPromotionCodes
+    await db.put('space', '', f.w, ws)
+  })
+  await f.checkout(200, 'pro')
+  assert.deepEqual(f.calls[1], { body: previous, key })
+  assert.equal(f.sessions.size, 1)
+})
+
+test('Cupom no Checkout mantém preço e sessão e só o webhook libera o Pro com total zero', async (t) => {
+  const f = await setup(t)
+  const request = {
+    plan: 'pro',
+    amount_total: 0,
+    discounts: [{ coupon: 'cupom_injetado' }],
+    allow_promotion_codes: false,
+    payment_method_collection: 'always',
+  }
+  const first = await f.user.request('billing', request)
+  assert.deepEqual(await f.checkout(200, 'pro'), first)
+  assert.equal(f.calls.length, 1)
+  const { body } = f.calls[0]
+  assert.equal(body.allow_promotion_codes, true)
+  assert.equal(body.payment_method_collection, 'if_required')
+  assert.deepEqual(body.line_items, [{ price: 'price_pro', quantity: 1 }])
+  assert.equal(body.currency, 'brl')
+  assert.equal(body.discounts, undefined)
+  assert.equal(body.amount_total, undefined)
+  assert.equal(body.automatic_tax, undefined)
+  assert.doesNotMatch(JSON.stringify(await f.space()), /cupom_injetado/)
+  assert.equal((await f.state()).workspace.plan, 'free')
+
+  const [session] = f.sessions.values()
+  const complete = (id, payment_status) =>
+    event(id, 'checkout.session.completed', {
+      ...session,
+      status: 'complete',
+      amount_total: 0,
+      payment_status,
+    })
+  await f.hook(complete('sem-assinatura', 'no_payment_required'))
+  assert.equal((await f.state()).workspace.plan, 'free')
+  f.publish(f.sub('active', 'pro'))
+  assert.ok((await f.hook(complete('nao-pago', 'unpaid'))).ignored)
+  assert.equal((await f.state()).workspace.plan, 'free')
+  const confirmed = complete('isento', 'no_payment_required')
+  assert.ok((await f.hook(confirmed)).ok)
+  assert.ok((await f.hook(confirmed)).ignored)
+  assert.equal((await f.state()).workspace.plan, 'pro')
+  assert.equal((await f.space()).pendingPromotionCodes, undefined)
+  f.publish(f.sub('canceled', 'pro'))
+  await f.hook(event('fim-cupom', 'customer.subscription.deleted'))
+  assert.equal((await f.state()).workspace.plan, 'free')
+  assert.equal(f.sessions.size, 1)
+})
+
+test('Planos orienta o titular a usar o cupom na Stripe somente quando há ofertas disponíveis', async (t) => {
+  const f = await setup(t)
+  const panel = async () => (await openPanel(t, f.root, f.user, config.APP_URL + '/#planos')).q('#view')
+  assert.match((await panel()).textContent, /código promocional no Checkout da Stripe/)
+  f.env.STRIPE_CHECKOUT_PAUSED = '1'
+  assert.doesNotMatch((await panel()).textContent, /código promocional/)
 })
 
 test('Checkout repetido após falha, duplo clique, sessão concluída e atraso do webhook', async (t) => {

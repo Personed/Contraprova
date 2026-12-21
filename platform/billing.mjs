@@ -143,6 +143,7 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
       row.pendingPlan = plan
       row.pendingPrice = price.id
       row.pendingCurrency = price.currency
+      row.pendingPromotionCodes = true
       row.pendingKey = 'checkout-' + id()
       // Identificador público do retorno, independente da chave idempotente e da sessão Stripe.
       row.pendingReturn = id()
@@ -169,6 +170,11 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
             ...(pending.pendingCurrency && {
               currency: pending.pendingCurrency,
               adaptive_pricing: { enabled: false },
+            }),
+            // A Stripe aplica o código e só pede um meio de pagamento se houver valor devido.
+            ...(pending.pendingPromotionCodes && {
+              allow_promotion_codes: true,
+              payment_method_collection: 'if_required',
             }),
             // Identificador da integração registrada na Stripe, também usado nos reenvios.
             ...(pending.pendingPrice && { integration_identifier: 'contraprova_brl_jqvmhxta' }),
@@ -264,6 +270,7 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
           delete ws.pendingSession
           delete ws.pendingPrice
           delete ws.pendingCurrency
+          delete ws.pendingPromotionCodes
           delete ws.pendingKey
           delete ws.pendingPlan
         }

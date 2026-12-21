@@ -666,7 +666,9 @@ function billing() {
                 ? 'Pagamento pendente. O plano Free vale até a confirmação do pagamento pelo Stripe. Confira a fatura no portal.'
                 : c.checkoutPaused
                   ? 'Novas compras estão suspensas. Assinaturas existentes continuam disponíveis no portal.'
-                  : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
+                  : canBuy && c.prices.length
+                    ? 'Tem um cupom? Informe o código promocional no Checkout da Stripe e confira o total antes de confirmar.'
+                    : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
       ) +
       `<div class="grid">${prices}</div>`,
     owner && w.billing ? btn('portal', 'Abrir portal de cobrança') : '',
