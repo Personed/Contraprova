@@ -362,3 +362,145 @@ test('#44 · ambiente incompleto bloqueia a proposta e fechar cancela uma leitur
   assert.equal(form.checkValidity(), true)
   assert.equal((await state()).rules.length, 0)
 })
+
+test('#44 · preserva o limite de p95 e a linha mesmo com comentários nas quatro linguagens', async () => {
+  const result = await inspectFolder([
+    manifest,
+    file(
+      'latency.test.ts',
+      'test("p95", () => {\r\n  expect(p95Ms).toBeLessThanOrEqual(101) // interno\r\n})',
+    ),
+    file('api/pyproject.toml', '[project]'),
+    file('api/test_latency.py', 'def test_time():\n    assert p95_ms <= 102  # interno'),
+    file('db/go.mod', 'module example/db'),
+    file(
+      'db/time_test.go',
+      'func TestTime(t *testing.T) {\n  if p95Ms > 103 { t.Error("interno") } // ms\n}',
+    ),
+    file('ui/Cargo.toml', '[package]'),
+    file('ui/tests/time.rs', '#[test]\nfn prazo() {\n  assert!(p95_ms <= 104); /* interno */\n}'),
+  ])
+  assert.deepEqual(result.notices, [])
+  assert.deepEqual(
+    result.suggestions.map(({ origin, rule }) => [
+      origin.runtime,
+      origin.line,
+      origin.kind,
+      rule.expected.budgetMs,
+    ]),
+    [
+      ['python', 2, 'p95', 102],
+      ['go', 2, 'p95', 103],
+      ['node', 2, 'p95', 101],
+      ['rust', 3, 'p95', 104],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(result), /interno/)
+})
+
+test('#44 · separa comentários de argumentos literais e não omite uma referência conflitante', async () => {
+  const files = [
+    manifest,
+    file('route.test.js', 'expect(route("https://interno/privado")).toBe(12) // não publicar'),
+    file('api/pytest.ini', '[pytest]'),
+    file('api/test_color.py', 'assert color("#abcdef") == 4 # cor'),
+    file('total.test.js', 'assert.equal(total(2), 15) /* antes */\nassert.equal(total(2), 16) // depois'),
+    file('api/test_time.py', 'assert p95_ms <= 120 # antes\nassert p95_ms <= 99'),
+  ]
+  const result = await inspectFolder(files)
+  assert.deepEqual(result, await inspectFolder(files.toReversed()))
+  assert.deepEqual(
+    result.suggestions.map(({ origin, rule }) => [origin.test, rule.expected]),
+    [
+      ['api/test_color.py', 4],
+      ['route.test.js', 12],
+    ],
+  )
+  assert.equal(result.notices.length, 2)
+  assert.ok(result.notices.every((n) => /Conflito/.test(n)))
+  assert.doesNotMatch(JSON.stringify(result), /privado|interno|abcdef|antes|depois|publicar/)
+})
+
+test('#44 · marca testes explicitamente ignorados para revisão sem usar suas asserções', async () => {
+  const files = [
+    manifest,
+    file('cart.test.js', 'it.skip("pendente", () => {\n  expect(total(2)).toBe(1234)\n})'),
+    file('api/pytest.ini', '[pytest]'),
+    file(
+      'api/test_price.py',
+      '@pytest.mark.skip(reason="pendente")\ndef test_price():\n    assert total(2) == 1234',
+    ),
+    file('db/go.mod', 'module example/db'),
+    file(
+      'db/price_test.go',
+      'func TestPrice(t *testing.T) {\n t.Skip("pendente")\n if total(2) != 1234 { t.Fatal() }\n}',
+    ),
+    file('ui/Cargo.toml', '[package]'),
+    file('ui/tests/price.rs', '#[test]\n#[ignore]\nfn preco() {\n assert_eq!(total(2), 1234);\n}'),
+    file('ok.test.js', '// it.skip("pendente")\ntest("it.skip(", () => {\n expect(total(2)).toBe(7)\n})'),
+  ]
+  const result = await inspectFolder(files)
+  assert.deepEqual(
+    result.suggestions.map((s) => [s.origin.test, s.rule.expected]),
+    [['ok.test.js', 7]],
+  )
+  assert.equal(result.notices.length, 4)
+  assert.ok(result.notices.every((s) => /ignorado/i.test(s)))
+  assert.doesNotMatch(JSON.stringify(result), /pendente|1234/)
+})
+
+test('#44 · repetir a descoberta sem escolher uma troca recupera a regra ativa no painel e na API', async (t) => {
+  const { root, owner, state, action } = await site(t)
+  const candidate = await suggestion()
+  const current = await action('rule', { ...candidate, name: 'Em vigor', expected: 1250 })
+  await action('decide', { ruleId: current.id, status: 'approved' })
+  const staged = await action('rule', {
+    ...candidate,
+    name: 'Em revisão',
+    expected: 1500,
+    supersedes: current.id,
+  })
+  const { w, q } = await openPanel(t, root, owner, root + '/#regras')
+  q('[data-act="discover"]').click()
+  const input = q('#test-folder')
+  Object.defineProperty(input, 'files', { value: [manifest, js] })
+  input.dispatchEvent(new w.Event('change', { bubbles: true }))
+  await until(() => q('[data-act="viewDiscovery"]'))
+  assert.equal(q('[data-act="viewDiscovery"]').dataset.id, current.id)
+  const existing = await action('rule', candidate)
+  assert.equal(existing.id, current.id)
+  assert.equal(existing.expected, 1250)
+  assert.equal(existing.reused, true)
+  const pending = await action('rule', { ...candidate, supersedes: current.id })
+  assert.equal(pending.id, staged.id)
+  assert.equal(pending.expected, 1500)
+  assert.equal((await state()).rules.length, 2)
+})
+
+test('#44 · uma versão arquivada não encobre a edição atual do mesmo teste e destino', async (t) => {
+  const { action, state } = await site(t)
+  const original = await suggestion()
+  const rejected = await action('rule', original)
+  await action('decide', { ruleId: rejected.id, status: 'archived' })
+  assert.equal((await action('rule', original)).id, rejected.id)
+  const edited = await action('rule', { ...original, expected: 1400 })
+  assert.equal(edited.status, 'draft')
+  const repeat = await action('rule', original)
+  assert.equal(repeat.id, edited.id)
+  assert.equal(repeat.expected, 1400)
+  assert.equal(repeat.reused, true)
+  assert.equal((await state()).rules.length, 2)
+})
+
+test('#44 · uma releitura independente não deve abrir por engano uma substituição pendente', async (t) => {
+  const { action, state } = await site(t)
+  const candidate = await suggestion()
+  const manual = await action('rule', { ...candidate, discovery: undefined, expected: 1000 })
+  await action('decide', { ruleId: manual.id, status: 'approved' })
+  const pending = await action('rule', { ...candidate, supersedes: manual.id, expected: 1500 })
+  await action('rule', candidate, 409)
+  const rules = (await state()).rules
+  assert.equal(rules.length, 2)
+  assert.equal(rules.find((r) => r.id === pending.id).status, 'draft')
+  assert.equal(rules.find((r) => r.id === manual.id).status, 'approved')
+})
