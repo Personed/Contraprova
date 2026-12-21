@@ -363,6 +363,7 @@ test('#47 · painel mostra estimativa antes de agendar, lacunas e repetição ex
     .heads.map((h) => h.sha)
     .join('\n')
   form.elements.coverageMode.value = 'pairs'
+  form.elements.coverageMode.dispatchEvent(new w.Event('input', { bubbles: true }))
   form.elements.coverageLimit.value = '18'
   form.elements.coverageSeed.value = '19'
   form.elements.heads.dispatchEvent(new w.Event('input', { bubbles: true }))
@@ -370,7 +371,7 @@ test('#47 · painel mostra estimativa antes de agendar, lacunas e repetição ex
   assert.match(form.querySelector('[data-estimate]').textContent, /17.*18.*32/)
   assert.equal((await f.state()).usage, 0)
   form.requestSubmit()
-  await until(() => !form.isConnected || form.querySelector('.form-error').textContent)
+  await until(() => !form.closest('dialog')?.open || form.querySelector('.form-error').textContent)
   assert.equal(form.querySelector('.form-error').textContent, '')
   const job = await f.claim()
   assert.equal(job.coverage.seed, 19)
@@ -384,4 +385,81 @@ test('#47 · painel mostra estimativa antes de agendar, lacunas e repetição ex
   detail.q('[data-act=repeatRun]').click()
   await until(() => detail.q('form[data-action=job]'))
   assert.equal(detail.q('form[data-action=job]').elements.coverageMode.value, 'exhaustive')
+})
+
+test('#47 · uma nova regra entre prévia e agendamento não aumenta o custo silenciosamente', async (t) => {
+  const f = await setup(t)
+  const body = request(policy('pairs', 20))
+  const preview = await f.action('job-preview', body)
+  assert.ok(preview.estimateId)
+  const { id } = await f.action('rule', { ...rule, name: 'Regra nova' })
+  await f.action('decide', { ruleId: id, status: 'approved' })
+  await f.action('job', { ...body, estimateId: preview.estimateId }, 409)
+  assert.equal((await f.state()).usage, 0)
+  const next = await f.action('job-preview', body)
+  assert.equal(next.coverage.estimate.initial, 34)
+  await f.action('job', { ...body, estimateId: next.estimateId })
+  assert.equal((await f.state()).usage, 1)
+})
+
+test('#47 · mesmo sem disputa pelas cinco vagas os arquivos compartilhados priorizam o par do alvo', async (t) => {
+  const f = await fixture(t)
+  riskBatch(f)
+  f.prs.splice(5)
+  f.remote.files[5] = [{ filename: 'cart.js', patch: '+let total=1' }]
+  await f.action('settings', { coverage: policy('pairs', 8, 1) })
+  await f.pull()
+  await f.drain()
+  const job = await f.runner('claim', { protocol: 1, coverage: 1 })
+  const pair = job.coverage.initial.find((m) => bits(m) === 2)
+  const members = job.heads.filter((_, i) => pair & (1 << i)).map((h) => h.pr)
+  assert.deepEqual(members, [1, 5])
+  assert.ok(f.calls.some(([, path]) => path.endsWith('/pulls/5/files')))
+})
+
+test('#47 · o servidor reproduz a expansão do par que falhou e registra só os vizinhos medidos', async (t) => {
+  const f = await setup(t)
+  await f.action('job', request(policy('pairs')))
+  const job = await f.claim()
+  const neighbors = [7, 11, 19]
+  const result = await f.runner('complete', proof(job, [...job.coverage.initial, ...neighbors], [3]))
+  assert.equal(result.status, 'failed')
+  const { coverage, summary } = (await f.state()).runs[0]
+  assert.deepEqual(summary.minimal, ['A+B'])
+  assert.deepEqual(coverage.expanded.toSorted(numeric), neighbors)
+  assert.equal(coverage.measured.length, 20)
+  assert.equal(coverage.gaps.length, 12)
+  assert.equal(coverage.requiresRerun, true)
+})
+
+test('#47 · o executor rejeita estados inválidos e repetidos antes da primeira medição', async (t) => {
+  const repo = repository(t)
+  const f = await setup(t)
+  const { coverage } = await f.action('job-preview', request(policy('pairs', 8)))
+  let calls = 0
+  for (const bad of ['7', 32, 1, 15]) {
+    const plan = { ...coverage, initial: [...coverage.initial.slice(0, -1), bad] }
+    assert.throws(
+      () =>
+        scanBatch({
+          repo,
+          base: 'main',
+          branches,
+          plan,
+          rules: [
+            {
+              rule: 'Custo',
+              unit: 'u',
+              expected: 0,
+              measure: () => {
+                calls++
+                return '0'
+              },
+            },
+          ],
+        }),
+      /plano de cobertura/i,
+    )
+  }
+  assert.equal(calls, 0)
 })
