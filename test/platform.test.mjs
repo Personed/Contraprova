@@ -303,3 +303,49 @@ test('Execução local · #40 · lote misto mantém inteiro legado e booleano v2
   flag.input = { total: 1 }
   assert.throws(() => measureJob(job, settings), /Revisão da regra incompatível/)
 })
+
+test('Execução local · #41 · executor envia apenas a sequência normalizada para a API', async (t) => {
+  const { settings, sha } = await gitFixture(t)
+  const { root, owner, p, state, action } = await site(t)
+  const home = mkdtempSync(join(tmpdir(), 'counter-events-mixed-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const adapter = join(home, 'adapter.mjs')
+  writeFileSync(
+    adapter,
+    `import {readFileSync} from 'node:fs'
+    const {version,ruleRevision,input,...other}=JSON.parse(readFileSync(0))
+    if(Object.keys(other).length)process.exit(1)
+    const id='PRIVATE-value'
+    const value={complete:true,events:[{name:'sent',id,at:9000,data:'PRIVATE-body'},
+      {name:'ack',id,at:9000+input.delay}]}
+    console.log(JSON.stringify({version,ruleRevision,value}))`,
+  )
+  const draft = await action('rule', {
+    name: 'Entrega',
+    unit: 'ms',
+    input: { delay: 5 },
+    contract: { version: 2, type: 'events' },
+    expected: {
+      clock: 'relative-ms',
+      ids: 'alias',
+      order: 'partial',
+      steps: [
+        { name: 'sent', id: 'msg' },
+        { name: 'ack', id: 'msg', after: [{ event: 'sent', withinMs: 5 }] },
+      ],
+    },
+  })
+  await action('decide', { ruleId: draft.id, status: 'approved' })
+  const { key } = await action('key')
+  await action('job', { base: sha('main'), heads: [{ sha: sha('stream') }] })
+  await work({ ...settings, CP_URL: root, CP_KEY: key, CP_ADAPTER: adapter, CP_REPEAT: '2' }, true)
+  const { runs, jobs } = await state()
+  assert.equal(jobs[0].status, 'passed')
+  const saved = await owner.request('run?p=' + p.id + '&id=' + runs[0].id)
+  assert.equal(saved.report.ruleRevision, draft.ruleRevision)
+  assert.doesNotMatch(JSON.stringify(saved), /PRIVATE/)
+  assert.deepEqual(
+    saved.report.rows[1].value.events.map((e) => e.at),
+    [0, 5],
+  )
+})
