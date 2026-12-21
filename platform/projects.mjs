@@ -290,7 +290,7 @@ export async function approved(db, p) {
 export function reportOf(value) {
   try {
     object(value, 50000)
-    const { format, rule, unit, expected, branches, rows, commits, repeat, contract, ruleRevision } = value
+    const { format, rule, unit, expected, branches, rows, commits, repeat, contract, ruleRevision, sequences } = value
     const r = validate({
       format,
       rule,
@@ -299,6 +299,7 @@ export function reportOf(value) {
       branches,
       ...(contract !== undefined && { contract }),
       ...(repeat !== undefined && { repeat: integer(repeat, 1, 5) }),
+      ...(sequences !== undefined && { commits, sequences }),
       ...(ruleRevision !== undefined && { ruleRevision }),
       rows: rows.map(({ mask, value, error }) => {
         check(value === null || error == null, 'Medição com valor e erro simultâneos.', 422)

@@ -47,10 +47,21 @@
     </section>
   </div>
   <section class="card orders">
-    <div class="row"><h2>Ordem de ativação</h2><span id="counts"></span></div>
+    <div class="row"><h2>Ordens simuladas</h2><span id="counts"></span></div>
     <p id="rolloutText"></p>
     <div id="routes"></div>
-    <div id="caveat">Simulação com os resultados acima. Cada etapa depende apenas das branches ativas. O Git usou a mesma ordem de merge em todos os testes.</div>
+    <div id="caveat">A simulação consulta a matriz em ordem fixa e pressupõe que só o conjunto ativo importa. Cada etapa abre a combinação usada no cálculo.</div>
+    <details class="route-ranking">
+      <summary>Explorar todas as ordens simuladas</summary>
+      <label>Ordem por risco<select id="order-list"></select></label>
+      <div id="preview-route"></div>
+    </details>
+  </section>
+  <section class="card orders" id="merge-section">
+    <div class="row"><h2>Sequências executadas no Git</h2><span id="merge-count" class="eyebrow"></span></div>
+    <p id="merge-assumptions"></p>
+    <div id="merge-list"></div>
+    <div id="merge-proof" tabindex="-1" aria-live="polite"></div>
   </section>
   <section class="card matrix">
     <div class="row"><h2 id="matrix-title">Todas as combinações</h2><div class="legend" id="legend"></div></div>

@@ -78,6 +78,7 @@ try {
     '/lib/events.mjs',
     '/lib/measurement.mjs',
     '/lib/matrix.mjs',
+    '/lib/sequences.mjs',
     '/demo.json',
     '/style.css',
   ])

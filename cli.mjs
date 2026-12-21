@@ -1,19 +1,20 @@
 import {writeFileSync} from 'node:fs'
 import {parseArgs} from 'node:util'
-import {analyze,code} from './lib/matrix.mjs'
+import {analyze,code,orderAnalysis} from './lib/matrix.mjs'
 import {scan} from './lib/runner.mjs'
 try {
   const {values:v,positionals:branches}=parseArgs({allowPositionals:true,options:{
     repo:{type:'string',default:'.'}, base:{type:'string',default:'main'}, probe:{type:'string'},
     expected:{type:'string'},rule:{type:'string',default:'Valor observado'},unit:{type:'string',default:'unidades'},
     out:{type:'string'},repeat:{type:'string',default:'1'},timeout:{type:'string',default:'15000'},
-    help:{type:'boolean'}
+    order:{type:'string',multiple:true},help:{type:'boolean'}
   }})
   if(v.help||!v.probe||!v.expected||branches.length<1||branches.length>5){
     console.log('node cli.mjs --repo ./repo --base main --probe ./regra.mjs --expected 1200 --unit tokens --rule "Total por geração" --out relatorio.json branch-a [branch-b branch-c ...]\nUse só com código e teste confiáveis. Executa Node no computador local. --repeat 1 a 5. --timeout em ms.')
+    console.log('Opcional · --order auto escolhe ordens pela simulação. Repita --order ABC --order CAB para executar sequências explícitas. As letras seguem a ordem dos argumentos.')
     process.exitCode=v.help?0:2
   } else {
-    const report=scan({...v,expected:Number(v.expected),repeat:Number(v.repeat),timeout:Number(v.timeout),branches,
+    const report=scan({...v,orders:v.order,expected:Number(v.expected),repeat:Number(v.repeat),timeout:Number(v.timeout),branches,
       onError:(m,step,msg)=>console.error(code(m),step,msg)})
     const data=JSON.stringify(report,null,2)+'\n'
     if(v.out) writeFileSync(v.out,data,{flag:'wx'})
@@ -21,5 +22,17 @@ try {
     const s=analyze(report)
     console.error(s.status, s.passed+'/'+s.count, ...(s.status==='failed-base'?[s.finalPassed?'base divergente, final passou':'base já divergente']:[]), 'Mínimos comprovados',s.minimal.map(code).join(', ')||'nenhum')
     process.exitCode= s.status==='passed'?0:s.unknown.length||s.status!=='failed'?2:1
+    if(report.sequences){
+      console.error('Simulação ·',s.rollout.failed+'/'+s.rollout.total,'ordens com divergência')
+      for(const seq of orderAnalysis(report).executed){
+        console.error('Git ·',seq.order,seq.status,seq.elapsedMs+' ms',seq.steps[0].evidence.split('/steps')[0])
+        for(const step of seq.steps){
+          if(step.status!=='passed'||step.maskedBy||step.dependency||step.different)
+            console.error(' ',code(step.mask),step.reason||step.status,step.maskedBy?'mascarada por '+step.maskedBy:'',step.dependency?'sensível à ordem':step.different?'difere da simulação':'',step.evidence)
+        }
+        if(seq.unknown || seq.steps[0].status!=='passed') process.exitCode=2
+        else if(seq.failed && !process.exitCode) process.exitCode=1
+      }
+    }
   }
 } catch(e){ console.error(e.message); process.exitCode=2 }

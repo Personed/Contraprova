@@ -1,4 +1,4 @@
-import {analyze,validate,letters,code,indices,sortedMasks,size,FORMAT} from '../lib/matrix.mjs'
+import {analyze,validate,letters,code,indices,sortedMasks,size,FORMAT,orderAnalysis} from '../lib/matrix.mjs'
 import {prompt} from '../lib/agent.mjs'
 // O painel e a página avulsa compartilham a mesma matriz. Um relatório fica só na memória.
 export function mountLab(root,demo,report=null){
@@ -203,8 +203,8 @@ export function mountLab(root,demo,report=null){
       o.failed===o.total?'Todas as ordens passam por uma combinação que divergiu. Selecione uma etapa para ver a medição.':
       'Selecione uma etapa para ver a medição de cada grupo.')
     $('routes').replaceChildren()
-    function route(seq,label){
-      const el=list($('routes'),'div',null,'sequence')
+    function route(seq,label,parent=$('routes')){
+      const el=list(parent,'div',null,'sequence')
       list(el,'strong',label)
       let mask=0
       for(const letter of seq.split(' → ')){
@@ -221,6 +221,170 @@ export function mountLab(root,demo,report=null){
     }
     if(o.firstBad)route(o.firstBad.sequence,'Divergiu')
     if(o.firstGood)route(o.firstGood,'Passou')
+    const {simulated,executed}=orderAnalysis(r)
+    const menu=$('order-list')
+    menu.replaceChildren()
+    $('preview-route').replaceChildren()
+    list(menu,'option','Escolha uma ordem').value=''
+    for(const item of simulated){
+      const label=[...item.order].join(' → ')+' · '+orderStatus[item.status]+' · até '+item.estimate+' medições'
+      list(menu,'option',label).value=item.order
+    }
+    menu.value=''
+    menu.onchange=()=>{
+      const current=simulated.find(item=>item.order===menu.value)
+      $('preview-route').replaceChildren()
+      if(current)route([...current.order].join(' → '),orderStatus[current.status],$('preview-route'))
+      select(selected)
+    }
+    buildMerges(executed)
+  }
+  const orderStatus = {
+    passed: 'Passou',
+    failed: 'Divergiu',
+    incomplete: 'Inconclusiva',
+    unknown: 'Sem medição',
+  }
+  function buildMerges(executed) {
+    const parent = $('merge-list')
+    const proof = $('merge-proof')
+    parent.replaceChildren()
+    proof.replaceChildren()
+    proof.hidden = !executed.length
+    put(
+      'merge-count',
+      executed.length ? executed.length + ' de ' + result.rollout.total + ' executadas' : 'Sem execução',
+    )
+    put(
+      'merge-assumptions',
+      executed.length
+        ? 'O relatório registra merges sobre commits fixos e uma medição independente por etapa, incluindo a base. Ordem por resultado, número de divergências e lacunas, depois tempo local. Selecione uma etapa para conferir a evidência.'
+        : 'Este relatório contém apenas a matriz. Use --order auto na CLI para medir uma sequência em cópias descartáveis.',
+    )
+    if (!executed.length) return
+    const entries = new Map()
+    const labels = {
+      conflict: 'Conflito',
+      blocked: 'Não executada',
+      merge: 'Erro de merge',
+      unstable: 'Instável',
+      probe: 'Erro de medição',
+      timeout: 'Tempo esgotado',
+    }
+    const display = (step) =>
+      step.status === 'unknown'
+        ? labels[step.reason] || 'Inconclusiva'
+        : r.contract?.type === 'json'
+          ? orderStatus[step.status]
+          : fmt(step.reading ?? step.value)
+    const name = (seq, i) => (i ? [...seq.order.slice(0, i)].join(' → ') : 'Base')
+    function show(id, focus) {
+      const { seq, i } = entries.get(id)
+      const step = seq.steps[i]
+      for (const [key, entry] of entries) entry.link.setAttribute('aria-current', key === id ? 'step' : 'false')
+      proof.replaceChildren()
+      const title = list(proof, 'div', null, 'row')
+      list(title, 'strong', 'Etapa ' + i + ' · ' + name(seq, i))
+      list(title, 'span', orderStatus[step.status], 'merge-state ' + step.status)
+      const observed = step.reading ?? step.value
+      const desc = step.reason
+        ? (labels[step.reason] || errors[step.reason] || 'Medição inconclusiva') + ' · ' + step.reason
+        : 'Medição · ' + fmt(observed) + (typeof observed === 'number' ? ' ' + r.unit : '')
+      list(proof, 'p', desc + ' · Simulação · ' + orderStatus[step.simulated])
+      if (step.maskedBy)
+        list(
+          proof,
+          'p',
+          step.maskedBy + ' mascarou a divergência anterior. A sequência continua reprovada.',
+          'merge-alert',
+        )
+      if (step.different)
+        list(proof, 'p', 'O resultado medido difere do valor usado na simulação.', 'merge-alert')
+      if (step.dependency) {
+        const other = entries.get(step.dependency.evidence)
+        const message = {
+          conflict: 'Conflito em uma das ordens',
+          tree: 'Árvores Git diferentes',
+          value: 'Medições diferentes para o mesmo conjunto',
+        }[step.dependency.cause]
+        const compare = list(
+          proof,
+          'a',
+          message + ' · Comparar com ' + name(other.seq, other.i),
+          'merge-compare',
+        )
+        compare.href = '#merge-proof'
+        compare.onclick = (event) => {
+          event.preventDefault()
+          show(step.dependency.evidence, true)
+        }
+      }
+      const meta = list(proof, 'dl', null, 'merge-meta')
+      for (const [label, value] of [
+        [i ? 'Origem' : 'Base', step.source],
+        ['Commit', step.commit],
+        ['Árvore', step.tree],
+        ['Evidência', step.evidence],
+      ]) {
+        if (!value) continue
+        list(meta, 'dt', label)
+        list(meta, 'dd', value)
+      }
+      const jump = list(proof, 'button', 'Ver ' + code(step.mask) + ' na matriz', 'btn outline')
+      jump.onclick = () => {
+        select(step.mask)
+        root.querySelector('.cell[data-mask="' + step.mask + '"]')?.focus()
+      }
+      if (focus) proof.focus()
+    }
+    let first
+    for (const [index, seq] of executed.entries()) {
+      const article = list(parent, 'article', null, 'merge-run')
+      const title = list(article, 'div', null, 'row')
+      list(title, 'strong', index + 1 + ' · ' + name(seq, seq.order.length))
+      list(
+        title,
+        'span',
+        orderStatus[seq.status] + ' · ' + fmt(seq.elapsedMs) + ' ms',
+        'merge-state ' + seq.status,
+      )
+      const track = list(article, 'div', null, 'merge-track')
+      for (const [i, step] of seq.steps.entries()) {
+        const link = list(track, 'a', null, 'merge-step ' + step.status)
+        link.href = '#merge-proof'
+        link.dataset.evidence = step.evidence
+        const label = i ? '+' + seq.order[i - 1] : 'Base'
+        list(link, 'b', label)
+        list(link, 'span', display(step))
+        link.setAttribute(
+          'aria-label',
+          name(seq, i) + ' · ' + orderStatus[step.status] + ' · ' + display(step) + '. Ver evidência',
+        )
+        link.onclick = (event) => {
+          event.preventDefault()
+          show(step.evidence, true)
+        }
+        entries.set(step.evidence, { seq, i, link })
+        if (step.status !== 'passed') first ??= step.evidence
+        if (step.maskedBy)
+          list(
+            article,
+            'p',
+            step.maskedBy + ' mascarou a falha em ' + code(seq.steps[i - 1].mask) + '.',
+            'merge-alert',
+          )
+      }
+      if (seq.steps.some((step) => step.dependency))
+        list(
+          article,
+          'p',
+          'Há diferenças entre ordens para o mesmo conjunto. Confira as etapas.',
+          'merge-alert',
+        )
+      if (seq.steps.some((step) => step.different))
+        list(article, 'p', 'Há medições diferentes da simulação.', 'merge-alert')
+    }
+    show(first || executed[0].steps.at(-1).evidence, false)
   }
   $('alt').onclick=()=>{batch=!batch;render()}
   $('all').onclick=()=>select(selected===r.rows.length-1?0:r.rows.length-1)

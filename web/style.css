@@ -424,3 +424,106 @@
     padding: 16px;
   }
 }
+.laboratory .route-ranking {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.laboratory .route-ranking label {
+  max-width: 100%;
+  margin: 14px 0;
+}
+.laboratory .route-ranking select {
+  width: 100%;
+  min-width: 0;
+}
+.laboratory .merge-run,
+.laboratory #merge-proof {
+  border-top: 1px solid var(--line);
+  margin-top: 20px;
+  padding-top: 16px;
+}
+.laboratory .merge-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-top: 12px;
+}
+.laboratory .merge-step {
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+  background: #141414;
+  color: var(--secondary);
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-size: .84rem;
+  border: 1px solid #373737;
+  border-radius: 8px;
+}
+.laboratory .merge-step b {
+  color: #ededed;
+}
+.laboratory .merge-state,
+.laboratory .merge-step span,
+.laboratory .merge-meta dd {
+  font: .815rem var(--mono);
+}
+.laboratory .merge-state {
+  color: var(--secondary);
+}
+.laboratory .merge-step.failed {
+  background: #24170d;
+  border-color: #754021;
+}
+.laboratory .merge-step.failed span,
+.laboratory .merge-state.failed,
+.laboratory .orders .merge-alert,
+.laboratory .merge-compare {
+  color: #ff934f;
+}
+.laboratory .merge-step.unknown {
+  border-style: dashed;
+}
+.laboratory .merge-step:hover,
+.laboratory .merge-step[aria-current="step"] {
+  border-color: #ff7529;
+}
+.laboratory #merge-proof {
+  background: #151515;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 90px;
+}
+.laboratory .merge-meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 7px 14px;
+  font-size: .85rem;
+  margin: 15px 0;
+}
+.laboratory .merge-meta dt {
+  color: var(--muted);
+}
+.laboratory .merge-meta dd {
+  margin: 0;
+}
+@media (max-width: 660px) {
+  .laboratory .merge-track {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .laboratory .merge-step {
+    padding: 9px 4px;
+  }
+  .laboratory .merge-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .laboratory .merge-meta dd {
+    margin-bottom: 6px;
+  }
+}
