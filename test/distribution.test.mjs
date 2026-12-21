@@ -12,8 +12,8 @@ import { isolatedPostgres, pgOnly } from './postgres.mjs'
 import { runner } from '../platform/jobs.mjs'
 import { contractOf } from '../platform/evidence.mjs'
 import { createRepo } from '../example/build.mjs'
-import { git } from '../lib/runner.mjs'
-import { measureJob } from '../worker.mjs'
+import { git, scanBatch } from '../lib/runner.mjs'
+import { measureJob, work } from '../worker.mjs'
 import { openPanel, until } from './panel-helpers.mjs'
 
 const sha = (n) => n.toString(16).padStart(40, '0')
@@ -483,4 +483,108 @@ test('#48 · cache limitado, imutável e isolado descarta itens vencidos, enorme
   const reopened = open()
   assert.equal(reopened.get(k3), null)
   reopened.close()
+})
+
+test('#48 · a ordem da expansão independe do reuso de árvores entre regras', (t) => {
+  const { repo, request } = source(t, 5)
+  let mask
+  const run = (failures) =>
+    scanBatch({
+      repo,
+      base: request.base,
+      branches: request.heads.map((h) => h.sha),
+      coverage: { mode: 'pairs', seed: 19 },
+      observeTree: (_, __, m) => {
+        mask = m
+      },
+      rules: failures.map((failure) => ({
+        rule: 'Regra ' + failure,
+        unit: 'u',
+        expected: 0,
+        measure: () => (mask === failure ? '1' : '0'),
+      })),
+    })
+  const [, shared] = run([3, 5])
+  assert.deepEqual(shared, run([5, 3])[0])
+  assert.deepEqual(shared.rows, run([5])[0].rows)
+})
+
+test('#48 · queda logo após a reserva e recuperação por um processo real', async (t) => {
+  const { request, env, dir } = source(t, 2)
+  const f = await setup(t)
+  const settings = {
+    ...env,
+    CP_DISTRIBUTE: '1',
+    CP_URL: f.root,
+    CP_KEY: f.key,
+    CP_ARTIFACT_DIR: join(dir, 'cache'),
+  }
+  const [single] = measureJob({ ...request, rules: [rule] }, env)
+  const { id } = await f.action('job', request)
+  const fetchOriginal = globalThis.fetch
+  let lost
+  const mock = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const response = await fetchOriginal(url, init)
+    if (String(url).endsWith('/api/runner/claim')) {
+      lost = await response.json()
+      throw Error('Nó desligado')
+    }
+    return response
+  })
+  await assert.rejects(work(settings, true), /Nó desligado/)
+  mock.mock.restore()
+  assert.equal(lost.mask, 0)
+  const execute = () =>
+    promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
+      env: { ...process.env, ...settings },
+      timeout: 45000,
+    }).then(
+      () => 0,
+      (e) => e.code,
+    )
+  assert.equal(await execute(), 1)
+  assert.equal((await f.stored(id)).progress.completed, 3)
+  assert.equal((await f.state()).historyTotal, 0)
+  await expire(f, lost)
+  assert.equal(await execute(), 0)
+  const state = await f.state(),
+    saved = await f.read(state.runs[0].id)
+  const { parents, adapter, ...report } = single
+  assert.deepEqual(saved.report, report)
+  assert.equal(state.usage, 1)
+  assert.equal(state.historyTotal, 1)
+  assert.equal(state.jobs[0].attempts, 2)
+  assert.equal(saved.scope.adapter, adapter)
+  assert.deepEqual(
+    saved.scope.participants.map((x) => x.parent),
+    parents,
+  )
+})
+
+test('#48 · repetir uma mensagem de erro não esgota tentativas nem invalida a próxima reserva', async (t) => {
+  const f = await setup(t)
+  const { id } = await f.action('job', batch(1))
+  const j = await f.claim()
+  const error = { ...ticket(j), error: true }
+  assert.equal((await f.run('complete', error)).status, 'running')
+  const retry = await f.claim()
+  assert.equal(retry.mask, j.mask)
+  assert.ok((await f.run('complete', error)).duplicate)
+  await f.run('complete', result(retry))
+  const rest = await f.claim()
+  assert.equal((await f.run('complete', result(rest))).status, 'passed')
+  assert.equal((await f.stored(id)).attempts, 2)
+  assert.equal((await f.state()).usage, 1)
+})
+
+test('#48 · o cache fica fora do clone e uma falha no armazenamento não muda a medição', (t) => {
+  const { request, env, dir, repo } = source(t, 1)
+  const job = { ...request, project: 'a'.repeat(24), rules: [rule] }
+  assert.throws(() => measureJob(job, { ...env, CP_ARTIFACT_DIR: join(repo, 'cache') }), /fora do clone/)
+  assert.equal(git(repo, 'status', '--porcelain'), '')
+  const baseline = measureJob(job, env)
+  const blocked = join(dir, 'blocked')
+  writeFileSync(blocked, 'indisponível')
+  assert.deepEqual(measureJob(job, { ...env, CP_ARTIFACT_DIR: blocked }), baseline)
+  assert.equal(readFileSync(blocked, 'utf8'), 'indisponível')
 })
