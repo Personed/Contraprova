@@ -622,6 +622,8 @@ test('#45 · um delta não herda referências de outro coletor e o projeto ainda
   assert.throws(() => materialize({ ...base, format: 'counter-impact/99' }), /inválido/i)
   await action('impact', { index: legacy })
   const previous = await owner.request(route(p.id, base.sha, 'src/cart.js'))
+  assert.equal(previous.revision.format, 'counter-impact/1')
+  await action('impact', { index: base }, 409)
   await action('impact', { index: delta }, 422)
   await owner.request(route(p.id, delta.sha, 'src/cart.js'), undefined, 404)
   assert.equal((await action('impact', { index: rebuilt })).reused, false)
@@ -654,3 +656,50 @@ test(
     }
   },
 )
+
+test('#45 · aspas de expressão regular não ocultam símbolos ou imports no restante do módulo', () => {
+  const source = [
+    'const loop = /each\\s*[(`]/',
+    'export function parseDiff(diff) {',
+    "  return diff / require('./ratio.js')",
+    '}',
+    "const example = /require('ghost')/",
+    "import './active.js'",
+  ].join('\n')
+  assert.deepEqual(extractFacts('lib/audit.mjs', source), [
+    ['symbol', 'loop', 1],
+    ['symbol', 'parseDiff', 2],
+    ['import', './ratio.js', 3],
+    ['symbol', 'example', 5],
+    ['import', './active.js', 6],
+  ])
+})
+
+test('#45 · fragmentos SQL com subconsultas mantêm a tabela e a linha onde ela aparece', () => {
+  const source = [
+    'const eligible = `',
+    '  t.enabled AND NOT EXISTS (',
+    '    SELECT 1 FROM brain_locks',
+    '  )`',
+    "const join = 'JOIN LATERAL (SELECT body FROM cp_items) j ON true'",
+    "const note = `SELECT * FROM logs WHERE note = 'JOIN ignored'`",
+  ].join('\n')
+  assert.deepEqual(
+    extractFacts('platform/store.mjs', source).filter(([k]) => k === 'table'),
+    [
+      ['table', 'brain_locks', 3],
+      ['table', 'cp_items', 5],
+      ['table', 'logs', 6],
+    ],
+  )
+})
+
+test('#45 · o limite de 4096 caracteres considera a linha original antes da remoção de comentários', () => {
+  const huge = 'x'.repeat(4096)
+  assert.deepEqual(extractFacts('a.js', "bus.emit('long') //" + huge + "\nbus.emit('ok')"), [
+    ['emit', 'ok', 2],
+  ])
+  assert.deepEqual(extractFacts('a.sql', 'SELECT * FROM omitted --' + huge + '\nSELECT * FROM orders'), [
+    ['table', 'orders', 2],
+  ])
+})
