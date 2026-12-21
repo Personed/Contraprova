@@ -463,3 +463,43 @@ test('#47 · o executor rejeita estados inválidos e repetidos antes da primeira
   }
   assert.equal(calls, 0)
 })
+
+test('#47 · o laboratório não conta lacunas como testes e a importação ignora totais declarados', async (t) => {
+  const f = await setup(t)
+  const { coverage } = await f.action('job-preview', request(policy('pairs')))
+  const [report] = proof(request(), coverage.initial).reports
+  report.coverage = { measured: masks(5), gaps: [], requiresRerun: false }
+  const { id } = await f.action('import', { report })
+  const imported = (await f.state()).runs[0].coverage
+  assert.equal(imported.mode, 'import')
+  assert.equal(imported.gaps.length, 15)
+  assert.equal(imported.requiresRerun, true)
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#laboratorio/' + f.p.id + '/' + id)
+  await until(() => q('#matrix-title')?.textContent.includes('32'))
+  assert.match(q('#matrix-title').textContent, /17 de 32 combinações medidas/)
+  assert.match(q('#detail').textContent, /Cobertura parcial.*A\+B\+C/)
+  q('.cell[data-mask="7"]').click()
+  assert.match(q('#note').textContent, /Fora da amostra/)
+})
+
+test('#47 · o painel recalcula uma estimativa vencida antes de permitir a segunda tentativa', async (t) => {
+  const f = await setup(t)
+  const { q, w } = await openPanel(t, f.root, f.owner, f.root + '/#fila')
+  q('[data-act=schedule]').click()
+  const form = q('form[data-action=job]')
+  form.elements.base.value = sha(0)
+  form.elements.heads.value = sha(1)
+  form.elements.heads.dispatchEvent(new w.Event('input', { bubbles: true }))
+  const estimate = form.querySelector('[data-estimate]')
+  await until(() => estimate.textContent.includes('2 avaliações iniciais'))
+  const { id } = await f.action('rule', { ...rule, name: 'Segunda referência' })
+  await f.action('decide', { ruleId: id, status: 'approved' })
+  form.requestSubmit()
+  await until(() => form.querySelector('.form-error').textContent.includes('estimativa mudou'))
+  assert.equal(form.querySelector('[type=submit]').disabled, true)
+  await until(() => estimate.textContent.includes('4 avaliações iniciais'))
+  assert.equal((await f.state()).usage, 0)
+  form.requestSubmit()
+  await until(() => !form.closest('dialog')?.open)
+  assert.equal((await f.claim()).rules.length, 2)
+})
