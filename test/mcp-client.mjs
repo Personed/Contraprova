@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import pkg from '../package.json' with { type: 'json' }
 import { makeServer } from '../server.js'
 import { createApi } from '../platform/api.mjs'
 import { site } from './helpers.mjs'
@@ -43,6 +44,7 @@ export function client(root, key) {
       clientInfo: { name: 'teste', version: '1' },
     })
     assert.equal(init.result.protocolVersion, '2025-11-25')
+    assert.deepEqual(init.result.serverInfo, { name: pkg.name, version: pkg.version })
     assert.equal((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202)
     return (await rpc('tools/list')).result.tools.map((t) => t.name)
   }

@@ -15,15 +15,29 @@ import { openPanel, until } from './panel-helpers.mjs'
 
 const file = (name) => fileURLToPath(new URL('../' + name, import.meta.url))
 const json = (name) => JSON.parse(readFileSync(file(name), 'utf8'))
+const identity = { name: 'counter', version: '1.0.1' }
+const edition = `Counter · v${identity.version} Comercial`
 
-test('Counter v1.0 Comercial · pacote, lock e MCP anunciam a mesma versão', () => {
+test('O pacote e as duas entradas do lockfile identificam a versão comercial', () => {
   const pkg = json('package.json')
   const lock = json('package-lock.json')
-  const identity = { name: 'counter', version: '1.0.0' }
   for (const { name, version } of [pkg, lock, lock.packages['']])
     assert.deepEqual({ name, version }, identity)
-  const { result } = dispatch({ id: 1, method: 'initialize' })
-  assert.deepEqual(result.serverInfo, identity)
+})
+
+test('O MCP anuncia a mesma versão do Counter nos dois protocolos', () => {
+  for (const protocolVersion of ['2025-06-18', '2025-11-25']) {
+    const { result } = dispatch({ id: 1, method: 'initialize', params: { protocolVersion } })
+    assert.deepEqual(result.serverInfo, identity)
+    assert.equal(result.protocolVersion, protocolVersion)
+  }
+})
+
+test('O README aponta para as notas da versão comercial atual', () => {
+  const readme = readFileSync(file('README.md'), 'utf8')
+  const url = `https://github.com/Personed/Counter/releases/tag/v${identity.version}`
+  assert.ok(readme.includes(`**v${identity.version} Comercial**`))
+  assert.ok(readme.includes(`[Notas da versão](${url})`))
 })
 
 test('O painel, a entrada e o laboratório usam a identidade comercial', async (t) => {
@@ -31,9 +45,10 @@ test('O painel, a entrada e o laboratório usam a identidade comercial', async (
   const { w, q } = await openPanel(t, root, owner)
   assert.match(w.document.title, /^Counter ·/)
   assert.equal(q('.brand').textContent, 'Counter')
+  assert.equal(q('.sidebar .brand').title, edition)
   q('[data-act="logout"]').click()
   await until(() => q('.hero-foot'))
-  assert.equal(q('.hero-foot span').textContent, 'Counter · v1.0 Comercial')
+  assert.equal(q('.hero-foot span').textContent, edition)
   assert.match(await (await fetch(root + '/lab')).text(), /<title>Counter · Laboratório/)
 })
 

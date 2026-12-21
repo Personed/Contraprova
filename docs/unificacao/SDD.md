@@ -1,6 +1,6 @@
-# SDD · Counter v1.0 Comercial
+# SDD · Counter v1.0.1 Comercial
 
-**Revisão 2 · 19 de dezembro de 2026 · Escopo fechado para implementação**
+**Revisão 3 · 21 de dezembro de 2026 · Identificação da versão atualizada, sem mudança de escopo**
 
 [Plano de execução](TASKS.md) · [Integridade](P0.md) · [Validação](VALIDACAO.md) · [Aceite comercial](https://github.com/Personed/Counter/issues/26)
 
@@ -17,7 +17,7 @@ O titular cria um projeto no Counter e configura o adaptador Docker. Com uma cre
 | MCP unificado · M3 | Um `POST /mcp` autenticado por projeto, com leitura e escrita autorizadas no mesmo domínio |
 | Stripe BRL | Checkout, portal e webhook de teste alteram o plano e as cotas corretas, inclusive em falhas e cancelamento |
 
-A [v1.0 Comercial](https://github.com/Personed/Counter/releases/tag/v1.0) identifica o marco do produto. O [pacote](../../package.json) e o servidor MCP usam o nome interno `counter` e a versão semântica `1.0.0`.
+A [v1.0 Comercial](https://github.com/Personed/Counter/releases/tag/v1.0) identifica o marco de aceite. Nesta revisão, o [pacote](../../package.json) e o [MCP](M3.md#contrato-http) usam `counter@1.0.1`. A interface exibe **Counter · v1.0.1 Comercial**. O [guia de atualização](../../README.md#atualizar-uma-instalação) distingue esta revisão das tags já publicadas.
 
 ## 2. Arquitetura de produção
 

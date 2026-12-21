@@ -1,6 +1,6 @@
 # Counter
 
-**v1.0 Comercial** · [Notas da versão](https://github.com/Personed/Counter/releases/tag/v1.0) · [Validação comercial](https://github.com/Personed/Counter/issues/26)
+**v1.0.1 Comercial** · [Notas da versão](https://github.com/Personed/Counter/releases/tag/v1.0.1) · [Validação comercial](https://github.com/Personed/Counter/issues/26)
 
 Verifique se mudanças de vários agentes continuam respeitando as regras do produto quando entram juntas. O servidor registra as decisões e os resultados. Um executor separado monta as combinações em Git e mede o comportamento do código.
 
@@ -23,7 +23,9 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 
 ## Atualizar uma instalação
 
-O pacote e o servidor MCP identificam esta versão como `counter@1.0.0`. A [tag comercial v1.0](https://github.com/Personed/Counter/releases/tag/v1.0) preserva a revisão publicada antes da mudança de nome.
+Nesta revisão, o pacote e o [servidor MCP](docs/unificacao/M3.md#contrato-http) identificam o Counter como `counter@1.0.1`. A tela de acesso exibe **Counter · v1.0.1 Comercial**. No painel, passe o ponteiro sobre a marca Counter para conferir a versão.
+
+O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github.com/Personed/Counter/releases/tag/v1.0.1) preserva o [commit `dc2333f`](https://github.com/Personed/Counter/commit/dc2333fb59a10419b8cd530f256522b2462ce96d), cujo pacote ainda indica `1.0.0`. A tag [v1.0](https://github.com/Personed/Counter/releases/tag/v1.0) preserva a revisão anterior à mudança de nome.
 
 - O painel, a CLI e o laboratório leem relatórios anteriores. As novas exportações usam `counter/1`. Atualize o servidor antes dos executores que enviam esse formato.
 - A atualização conserva o banco PostgreSQL e as sessões válidas no mesmo domínio. Em desenvolvimento, `DB_FILE` tem prioridade. Sem essa variável, o servidor usa `.data/counter.sqlite` ou reutiliza a base local anterior se o novo arquivo ainda não existir.
