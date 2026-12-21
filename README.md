@@ -36,7 +36,7 @@ O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github
 ## Como funciona
 
 1. Crie um projeto e defina o contrato do seu adaptador em **Integrações** na aba **IA e políticas**.
-2. Em **Regras**, escreva um exemplo ou peça uma sugestão à IA. Revise a entrada, a justificativa e o inteiro esperado. O titular aprova cada versão.
+2. Em **Regras**, escreva um exemplo, [analise os testes de uma pasta local](docs/v1.2/DESCOBERTA.md) ou peça uma sugestão à IA. Revise a entrada, o contrato e o resultado esperado. O titular aprova cada versão.
 3. Importe uma medição da CLI em **Execuções** ou agende o teste sobre os commits pelo **Executor**. A conexão com o GitHub App permite iniciar o processo pelos eventos de PR.
 4. Em **Visão geral**, abra **Investigar** ou **Ver medição**. Em **Execuções**, use os filtros de origem e resultado na página atual e abra **Detalhes**. Consulte as divergências, os estados inconclusivos ou toda a matriz. O Git usa uma ordem fixa em cada subconjunto. As ordens de ativação são simulações que consultam os estados medidos.
 5. Em **Execuções**, proteja o caso e use **Validar correção**. Filtre por versão, origem, prefixo de commit ou data em UTC. A prova deve ser posterior à última ocorrência, com a matriz completa aprovada, na mesma base e ordem de mudanças. Se alguma ocorrência veio do executor, a prova também precisa vir dele. Consulte o [roteiro de integridade](docs/unificacao/P0.md).

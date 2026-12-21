@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { inspectFolder, validOrigin } from '../lib/discovery.mjs'
+import { createRule } from '../platform/projects.mjs'
+import { pgOnly, isolatedPostgres } from './postgres.mjs'
 import { site } from './helpers.mjs'
 import { openPanel, until } from './panel-helpers.mjs'
 
@@ -112,6 +114,18 @@ test('#44 · descarta segredos e dependências antes da leitura, limita custo e 
   await assert.rejects(inspectFolder([manifest, js, js]), /duplicado/i)
   await assert.rejects(inspectFolder([manifest, file('tests/ok.test.ts', 'test', 'outra-pasta')]), /pasta/i)
 })
+test('#44 · exemplos em comentários e textos multilinha não geram um contrato', async () => {
+  const result = await inspectFolder([
+    manifest,
+    file('comment.test.ts', '/*\nexpect(p95Ms).toBeLessThanOrEqual(1)\n*/'),
+    file('sample.test.js', 'const example = `\nassert.equal(cart(), 42)\n`'),
+    file('api/pytest.ini', '[pytest]'),
+    file('api/test_cart.py', '"""\nassert cart() == 42\n"""\nassert cart() == 3'),
+  ])
+  assert.equal(result.suggestions.length, 1)
+  assert.equal(result.suggestions[0].origin.line, 4)
+  assert.equal(result.suggestions[0].rule.expected, 3)
+})
 test('#44 · orçamento de p95 exige limite explícito em ms e a máquina real na prévia', async () => {
   const tests = [
     file('a.test.js', 'expect(p95Ms).toBeLessThanOrEqual(120)'),
@@ -177,6 +191,7 @@ test('#44 · recusa mantém a proteção e apenas o titular pode aprovar uma sub
   const draft = await post('rule', draftInput)
   assert.equal(draft.status, 'draft')
   assert.equal(draft.supersedes, first.id)
+  await action('rule', proposed, 409)
   await post('decide', { ruleId: draft.id, status: 'approved' }, 403)
   await action('decide', { ruleId: draft.id, status: 'approved' }, 409)
   await action('decide', { ruleId: draft.id, status: 'archived' })
@@ -184,8 +199,14 @@ test('#44 · recusa mantém a proteção e apenas o titular pode aprovar uma sub
   assert.equal((await action('rule', draftInput)).id, draft.id)
   const second = await action('rule', { ...draftInput, expected: 1500 })
   assert.notEqual(second.id, draft.id)
+  const other = await action('rule', {
+    ...draftInput,
+    discovery: { ...proposed.discovery, test: 'tests/other.test.ts' },
+    expected: 1600,
+  })
   const { revision: impact } = await owner.request('rule-impact?p=' + p.id + '&ruleId=' + first.id)
   await action('decide', { ruleId: second.id, status: 'approved', impact })
+  await action('decide', { ruleId: other.id, status: 'approved', impact }, 409)
   const rules = (await state()).rules
   assert.equal(rules.find((r) => r.id === first.id).replacedBy, second.id)
   assert.deepEqual(
@@ -198,4 +219,123 @@ test('#44 · recusa mantém a proteção e apenas o titular pode aprovar uma sub
   await viewer.request('rule', { project: p.id, ...proposed }, 403)
   const { q } = await openPanel(t, root, viewer, root + '/#regras')
   assert.equal(q('[data-act="discover"]'), null)
+})
+
+test('#44 · dois processos em PostgreSQL gravam uma única proposta', pgOnly, async (t) => {
+  const { connect } = await isolatedPostgres(t)
+  const first = await connect(),
+    second = await connect()
+  const { p, state } = await site(t, { store: { tx: first.tx, close: async () => {} } })
+  const proposed = await suggestion()
+  const results = await Promise.all(
+    [first, second].map((store) => store.tx((db) => createRule(db, p, 'titular', proposed))),
+  )
+  assert.equal(results[0].id, results[1].id)
+  assert.equal(results.filter((r) => r.reused).length, 1)
+  assert.equal((await state()).rules.length, 1)
+})
+
+test('#44 · prévia fica no navegador, descarte não grava e repetir não duplica nem substitui a proteção', async (t) => {
+  const { root, owner, action, state } = await site(t)
+  const original = await action('rule', {
+    name: 'Total original',
+    expected: 1000,
+    unit: 'centavos',
+    input: { total: 1 },
+  })
+  await action('decide', { ruleId: original.id, status: 'approved' })
+  const posts = []
+  const { w, q } = await openPanel(t, root, owner, root + '/#regras', (w) => {
+    const call = w.fetch
+    w.fetch = (path, opts) => {
+      if (opts.method === 'POST') posts.push([path, JSON.parse(opts.body)])
+      return call(path, opts)
+    }
+  })
+  async function inspect() {
+    q('[data-act="discover"]').click()
+    const input = q('#test-folder')
+    Object.defineProperty(input, 'files', { value: mono })
+    input.dispatchEvent(new w.Event('change', { bubbles: true }))
+    await until(() => q('[data-candidate="3"]'))
+    assert.match(q('#scan-status').textContent, /4 sugestões/)
+    assert.doesNotMatch(q('dialog').textContent, /sigiloso|private|executou|pasta-local/)
+    q('[data-candidate="3"]').click()
+    assert.match(q('.test-origin').textContent, /Node.js/)
+    assert.match(q('.test-origin').textContent, /tests\/total.test.ts · linha 2/)
+    const form = q('dialog form')
+    assert.equal(form.elements.expected.value, '1200')
+    assert.equal(form.elements.measurementType.value, 'integer')
+    assert.equal(form.elements.supersedes.value, '')
+    return form
+  }
+  await inspect()
+  q('dialog .card [data-act="close"]').click()
+  await until(() => !q('dialog').open)
+  assert.deepEqual(posts, [])
+  assert.equal((await state()).rules.length, 1)
+  const form = await inspect()
+  form.elements.expected.value = '1250'
+  form.elements.expected.dispatchEvent(new w.Event('input', { bubbles: true }))
+  assert.match(q('#preview').textContent, /1\.250/)
+  form.elements.supersedes.value = original.id
+  form.requestSubmit()
+  await until(() => q('#rule-detail .test-origin'))
+  assert.equal(posts.length, 1)
+  assert.equal(posts[0][0], '/api/rule')
+  assert.equal(posts[0][1].supersedes, original.id)
+  assert.doesNotMatch(JSON.stringify(posts), /pasta-local|sigiloso|private|preinstall|executou|total\(2\)/)
+  const before = await state()
+  assert.equal(before.rules.find((r) => r.id === original.id).status, 'approved')
+  const draft = before.rules.find((r) => r.status === 'draft')
+  assert.equal(draft.expected, 1250)
+  const again = await inspect()
+  again.elements.supersedes.value = original.id
+  again.requestSubmit()
+  await until(() => !q('dialog').open && q('#toast')?.textContent.includes('já existe'))
+  assert.deepEqual((await state()).rules, before.rules)
+  q('#rule-detail [data-act="approve"]').click()
+  await until(() => q('dialog form[data-action="approve"]'))
+  assert.ok(q('dialog [name="impact"]').value)
+  assert.equal((await state()).rules.find((r) => r.id === original.id).status, 'approved')
+  q('dialog form[data-action="approve"]').requestSubmit()
+  await until(() => q('#rule-detail .tag.good'))
+  assert.equal((await state()).rules.find((r) => r.id === original.id).replacedBy, draft.id)
+})
+test('#44 · ambiente incompleto bloqueia a proposta e fechar cancela uma leitura pendente', async (t) => {
+  const { root, owner, state } = await site(t)
+  const { w, q } = await openPanel(t, root, owner, root + '/#regras')
+  const choose = (files) => {
+    q('[data-act="discover"]').click()
+    const input = q('#test-folder')
+    Object.defineProperty(input, 'files', { value: files })
+    input.dispatchEvent(new w.Event('change', { bubbles: true }))
+  }
+  let finish
+  choose([
+    {
+      ...manifest,
+      text: () =>
+        new Promise((done) => {
+          finish = done
+        }),
+    },
+    js,
+  ])
+  q('dialog [data-act="close"]').click()
+  await until(() => !q('dialog').open)
+  finish('{}')
+  choose([manifest, file('p95.test.js', 'expect(p95Ms).toBeLessThanOrEqual(35)')])
+  await until(() => q('[data-candidate]'))
+  q('[data-candidate]').click()
+  const form = q('dialog form')
+  assert.equal(form.checkValidity(), false)
+  assert.match(q('#preview').textContent, /ambiente do executor/)
+  const expected = JSON.parse(form.elements.expected.value)
+  assert.equal(expected.budgetMs, 35)
+  expected.environment = { platform: 'linux-x64', runtime: 'node-24', machine: 'ci-1cpu' }
+  form.elements.expected.value = JSON.stringify(expected)
+  form.elements.expected.dispatchEvent(new w.Event('input', { bubbles: true }))
+  assert.equal(form.checkValidity(), true)
+  assert.equal((await state()).rules.length, 0)
 })

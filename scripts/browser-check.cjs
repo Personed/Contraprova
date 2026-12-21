@@ -1,4 +1,7 @@
 const assert = require('node:assert/strict')
+const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
 const { chromium } = require('playwright')
 ;(async () => {
   const bin = process.env.COUNTER_CHROMIUM
@@ -11,6 +14,13 @@ const { chromium } = require('playwright')
   const { visualRule, frame, shifted } = await import('../test/profile-fixtures.mjs')
   const teardown = []
   try {
+    const folder = mkdtempSync(join(tmpdir(), 'counter-discovery-'))
+    teardown.push(() => rmSync(folder, { recursive: true, force: true }))
+    mkdirSync(join(folder, 'api'))
+    writeFileSync(join(folder, 'package.json'), '{"scripts":{"preinstall":"PRIVATE-SCRIPT"}}')
+    writeFileSync(join(folder, 'cart.test.js'), 'expect(total(2)).toBe(1200)')
+    writeFileSync(join(folder, 'api/pyproject.toml'), '[project]\nname = "PRIVATE-NAME"')
+    writeFileSync(join(folder, 'api/test_total.py'), 'assert total(2) == 1200')
     for (const width of [390, 1440]) {
       const {
         root,
@@ -75,6 +85,30 @@ const { chromium } = require('playwright')
       await page.locator('form[data-action=resolve] button[type=submit]').press('Enter')
       await page.locator('#findings').getByText('Resolvida').waitFor()
       assert.equal((await state()).openTotal, 0)
+      // A pasta só existe no cliente. A primeira gravação contém a proposta revisada.
+      await page.goto(root + '/#regras')
+      await page.locator('[data-act="discover"]').click()
+      const writes = []
+      const observe = (request) => {
+        if (request.method() === 'POST') writes.push([request.url(), request.postData()])
+      }
+      page.on('request', observe)
+      await page.locator('#test-folder').setInputFiles(folder)
+      await page.getByText('2 sugestões para revisar').waitFor()
+      await measure('sugestões')
+      await page.locator('[data-candidate="0"]').click()
+      await page.locator('.test-origin').getByText('Python', { exact: true }).waitFor()
+      await page.locator('dialog [name=expected]').fill('1400')
+      await measure('prévia')
+      assert.equal(writes.length, 0)
+      await page.getByRole('button', { name: 'Salvar para revisão' }).click()
+      await page.locator('#rule-detail .test-origin').waitFor()
+      page.off('request', observe)
+      assert.equal(writes.length, 1)
+      assert.equal(writes[0][0], root + '/api/rule')
+      assert.equal(JSON.parse(writes[0][1]).expected, 1400)
+      assert.doesNotMatch(writes[0][1], /PRIVATE|counter-discovery-|total\(2\)/)
+      await measure('regra sugerida')
       // Outra identidade lê o caso de cinco mudanças pelo link permanente.
       const five = (await (await fetch(root + '/demo.json')).json()).find(
         (r) =>

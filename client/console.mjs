@@ -1,3 +1,4 @@
+import { inspectFolder, runtimeLabels, explainOrigin } from '/lib/discovery.mjs'
 import { usesProfile, profileMetric, pixelChange } from '/lib/profiles.mjs'
 import { mountLab } from '/app.mjs'
 import { code, size, FORMAT, validate } from '/lib/matrix.mjs'
@@ -820,7 +821,9 @@ function rules() {
   return [
     'As regras aprovadas ficam disponíveis para o executor.',
     content,
-    (write ? btn('generate', 'Gerar com IA', 'alt', '', 'spark') : '') + addRule(),
+    (write
+      ? btn('discover', 'Analisar testes', 'alt', '', 'search') + btn('generate', 'Gerar com IA', 'alt', '', 'spark')
+      : '') + addRule(),
   ]
 }
 function ruleDetail(r) {
@@ -834,6 +837,7 @@ function ruleDetail(r) {
     <div class="between"><small>${h(r.author)} · ${date(r.created)} ${h(r.source)}</small>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div>
     <div><h3>Entrada JSON</h3><pre>${h(JSON.stringify(r.input, null, 2))}</pre></div>
     <div><small>Valor esperado</small><h3>${displayValue(r.expected)} ${h(r.unit)}</h3></div>
+    ${r.discovery ? originDetails(r.discovery) : ''}
     ${contractDetails(r)}
     ${r.suggestion ? note(r.suggestion) : ''}
     ${r.usage ? `<small>${h(r.usage.model)} · ${r.usage.inputTokens} tokens de entrada · ${r.usage.outputTokens} de saída</small>` : ''}
@@ -1615,7 +1619,98 @@ const exampleProfiles = {
     minSamples: 2,
   },
 }
-function ruleForm(r) {
+function originDetails(origin) {
+  return `<section class="test-origin stack">
+    <div class="between"><h3>Origem da sugestão</h3>${tag(runtimeLabels[origin.runtime])}</div>
+    <code>${h(origin.test)} · linha ${origin.line}</code>
+    <small>Manifesto · ${h(origin.manifest)}</small>
+    <p>${h(explainOrigin(origin.kind))}</p>
+    <small>Adaptador sugerido · <code>CP_RUNTIME=${h(origin.runtime)}</code>. Confira se o seu adaptador implementa esta entrada e o contrato. A configuração do executor continua a mesma.</small>
+  </section>`
+}
+function discoverTests() {
+  const project = pid
+  const workspace = ws
+  modal(
+    'Analisar testes',
+    `<p>Escolha a raiz do repositório ou de um módulo. O navegador lê manifestos e testes de Node.js, Python, Go e Rust sem instalar pacotes nem executar código.</p>
+    <div class="between">
+      <label class="btn folder-pick">${icon('search')} Escolher pasta
+      <input type="file" webkitdirectory multiple id="test-folder" aria-describedby="folder-privacy"></label>
+      ${btn('close', 'Descartar', 'alt')}
+    </div>
+    <small id="folder-privacy">A análise fica neste navegador. Ao salvar um rascunho, o Counter recebe os campos revisados e a origem, incluindo os caminhos relativos.</small>
+    <div id="scan-status" role="status"></div><div id="scan-results" class="stack"></div>`,
+    true,
+  )
+  const input = el('test-folder'),
+    message = el('scan-status'),
+    results = el('scan-results')
+  let controller
+  dlg.addEventListener('close', () => controller?.abort(), { once: true })
+  input.addEventListener('change', async () => {
+    if (!input.files.length) return
+    controller?.abort()
+    controller = new AbortController()
+    const { signal } = controller
+    const current = () =>
+      !signal.aborted && input.isConnected && dlg.open && pid === project && ws === workspace
+    message.textContent = 'Procurando testes compatíveis…'
+    results.replaceChildren()
+    try {
+      const { suggestions, notices } = await inspectFolder(input.files, signal)
+      if (!current()) return
+      message.textContent =
+        suggestions.length === 1 ? '1 sugestão para revisar' : suggestions.length + ' sugestões para revisar'
+      results.innerHTML =
+        (notices.length
+          ? `<details class="scan-notices" ${suggestions.length ? '' : 'open'}>
+        <summary>Itens para conferir · ${notices.length}</summary><ul>${notices.map((t) => `<li>${h(t)}</li>`).join('')}</ul>
+        <small>Confira os manifestos e as asserções ou selecione um módulo menor.</small></details>`
+          : '') +
+        (suggestions.length > 6
+          ? field('searchTests', 'Filtrar sugestões', '', 'search', 'autocomplete="off"')
+          : '') +
+        suggestions
+          .map(({ origin, rule, budget, reason }, index) => {
+            const existing = data.rules.find((r) => r.discovery?.test === origin.test)
+            return `<article class="test-candidate">
+            <div class="between"><strong>${h(origin.test)}</strong><div class="flex">${tag(runtimeLabels[origin.runtime])}${tag(rule.contract.type)}</div></div>
+            <small>${h(origin.manifest)} · teste na linha ${origin.line}</small>
+            <p>${h(reason)}</p>
+            <div class="between"><code>${h(budget)}</code><div class="flex">
+            ${existing ? btn('viewDiscovery', 'Ver regra · ' + (statuses[existing.status] || existing.status), 'alt tiny', existing.id) : ''}
+            <button type="button" class="btn tiny" data-candidate="${index}">Revisar sugestão</button></div></div>
+          </article>`
+          })
+          .join('')
+      const filter = results.querySelector('input[type="search"]')
+      filter?.addEventListener('input', () => {
+        for (const card of results.querySelectorAll('article'))
+          card.hidden = !card.textContent.toLowerCase().includes(filter.value.toLowerCase().trim())
+      })
+      for (const button of results.querySelectorAll('[data-candidate]'))
+        button.addEventListener('click', () => {
+          if (!current()) return
+          const suggestion = suggestions[button.dataset.candidate]
+          controller.abort()
+          ruleForm(suggestion.rule, suggestion.origin)
+        })
+    } catch (error) {
+      if (current()) message.textContent = error.message
+    } finally {
+      if (current()) input.value = ''
+    }
+  })
+}
+function ruleForm(r, origin) {
+  const targets = origin ? data.rules.filter((item) => item.status === 'approved') : []
+  const replacement = targets.length
+    ? select('supersedes', 'Depois da aprovação do titular', [
+        ['', 'Criar regra independente'],
+        ...targets.map((item) => [item.id, 'Substituir ' + item.name + ' · ' + item.id.slice(0, 8)]),
+      ], '')
+    : ''
   const fields =
     field('name', 'Regra', r?.name, 'text', 'required maxlength="140"') +
     area('description', 'Motivo e comportamento esperado', r?.description, 3, false) +
@@ -1624,7 +1719,7 @@ function ruleForm(r) {
       'measurementType',
       'Formato de medição',
       [
-        ['legacy', 'Inteiro · adaptador original'],
+        ...(origin ? [] : [['legacy', 'Inteiro · adaptador original']]),
         ['integer', 'Inteiro · v2'],
         ['boolean', 'Booleano · v2'],
         ['json', 'Objeto ou lista JSON · v2'],
@@ -1646,16 +1741,27 @@ function ruleForm(r) {
     ) +
     `<div id="path-fields">${area('paths', 'Caminhos e tolerâncias em JSON (opcional)', r?.contract?.paths ? JSON.stringify(r.contract.paths) : '', 2, false)}
     <small>Em branco, compara tudo. Para comparar só o total, use <code>[{"path":"/total","tolerance":0.1}]</code>.</small></div>` +
-    field('unit', 'Unidade', r?.unit || 'tokens', 'text', 'required maxlength="24"')
+    field('unit', 'Unidade', r?.unit || 'tokens', 'text', 'required maxlength="24"') + replacement
+  const preview = `<section class="card stack"><h3>Prévia da regra</h3><div id="preview"></div>
+   ${origin ? btn('close', 'Descartar', 'alt') : ''}
+   <p>O titular confere o rascunho antes de disponibilizá-lo ao executor.</p></section>`
   modal(
-    r ? 'Nova versão da regra' : 'Nova regra',
-    `<div class="editor">
-   ${form('rule', fields, 'Salvar para revisão', r?.id || '')}
-   <section class="card stack"><h3>Prévia da regra</h3><div id="preview"></div>
-   <p>O titular confere o rascunho antes de disponibilizá-lo ao executor.</p></section></div>`,
+    origin ? 'Revisar sugestão' : r ? 'Nova versão da regra' : 'Nova regra',
+    origin
+      ? form(
+          'rule',
+          `<div class="editor suggested-rule">${originDetails(origin)}<div class="stack suggested-fields">${fields}</div>${preview}</div>`,
+          'Salvar para revisão',
+        )
+      : `<div class="editor">${form('rule', fields, 'Salvar para revisão', r?.id || '')}${preview}</div>`,
     true,
   )
   const f = dlg.querySelector('form')
+  if (origin) {
+    f.discovered = { origin, project: pid, workspace: ws }
+    f.elements.namedItem('name').focus({ preventScroll: true })
+    dlg.scrollTop = 0
+  }
   let example = '1200',
     exampleUnit = 'tokens'
   f.addEventListener('input', (event) => {
@@ -1696,6 +1802,8 @@ function previewRule(f) {
         ? 'Revise os nomes, as transições, os predecessores e os prazos da política.'
         : 'Confira o valor esperado e os caminhos para o formato selecionado.'
   }
+  if (invalid && f.discovered?.origin.kind === 'p95' && fields.measurementType === 'performance')
+    invalid = 'Preencha platform, runtime e machine com o ambiente do executor e confira o orçamento.'
   f.elements.namedItem('expected').setCustomValidity(invalid)
   let value,
     error = ''
@@ -1984,7 +2092,9 @@ async function change(action, id) {
       data.username,
       `<div class="flex">${status(data.role)}${h(data.workspace.name)}</div><div class="flex">${btn('password', 'Alterar senha', 'alt')}${btn('logout', 'Sair', 'alt')}</div>`,
     )
-  if (action === 'selectRule') {
+  if (action === 'discover' && write) return discoverTests()
+  if (action === 'selectRule' || action === 'viewDiscovery') {
+    if (action === 'viewDiscovery') dlg.close()
     selectedRule = id
     for (const b of app.querySelectorAll('[data-act="selectRule"]'))
       b.setAttribute('aria-pressed', String(b.dataset.id === id))
@@ -2343,7 +2453,11 @@ async function submit(f) {
     Object.assign(b, parseReference(b))
     delete b.measurementType
     delete b.paths
-    b.supersedes = id
+    if (f.discovered) {
+      const { origin, project, workspace } = f.discovered
+      if (pid !== project || ws !== workspace) throw Error('O projeto mudou. Analise a pasta novamente.')
+      b.discovery = origin
+    } else b.supersedes = id
   }
   if (a === 'cancel') b.jobId = id
   if (a === 'job')
@@ -2433,7 +2547,8 @@ async function submit(f) {
   if (a === 'rule') selectedRule = result.id
   if (a === 'import') history.pushState(null, '', '#execucoes/' + pid + '/' + result.id)
   await refresh()
-  if (!dlg.open && a !== 'import') flash('Alteração salva.')
+  if (!dlg.open && a !== 'import')
+    flash(result?.reused ? 'Esta proposta já existe. A versão salva foi preservada.' : 'Alteração salva.')
 }
 function failure(e, f) {
   const reason = e.message?.match(/^Prova recusada \(([a-z_]+)\)/)?.[1]
