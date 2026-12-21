@@ -71,6 +71,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Assinaturas em BRL](docs/unificacao/STRIPE.md) | Conferir preços e portal, reproduzir a renovação em teste e suspender novas compras |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |
 | [Executor](docs/EXECUTOR.md) | Docker, autorização de commits e ensaio reproduzível |
+| [Impacto por revisão](docs/v1.3/IMPACTO.md) | Siga um arquivo até testes, regras e integrações pelo painel ou MCP |
 | [Adaptadores de referência](adapters/README.md) | Kit de conformidade do protocolo v2 em Node.js, Python, Go e Rust |
 | [Laboratório e CLI](docs/LABORATORIO.md) | Experimento, formatos, limites e interpretação da análise |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |

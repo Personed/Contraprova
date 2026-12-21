@@ -11,6 +11,8 @@ const { chromium } = require('playwright')
     args: ['--disable-dev-shm-usage', '--disable-background-networking'],
   })
   const { site, rule, sample } = await import('../test/helpers.mjs')
+  const { git } = await import('../lib/runner.mjs')
+  const { collectImpact } = await import('./impact.mjs')
   const { visualRule, frame, shifted } = await import('../test/profile-fixtures.mjs')
   const teardown = []
   try {
@@ -20,7 +22,12 @@ const { chromium } = require('playwright')
     writeFileSync(join(folder, 'package.json'), '{"scripts":{"preinstall":"PRIVATE-SCRIPT"}}')
     writeFileSync(join(folder, 'cart.test.js'), 'expect(total(2)).toBe(1200)')
     writeFileSync(join(folder, 'api/pyproject.toml'), '[project]\nname = "PRIVATE-NAME"')
-    writeFileSync(join(folder, 'api/test_total.py'), 'assert total(2) == 1200')
+    writeFileSync(join(folder, 'api/test_total.py'), 'from .price import total\nassert total(2) == 1200')
+    writeFileSync(join(folder, 'api/price.py'), 'def total(n):\n    return 600*n')
+    git(folder, 'init', '-q')
+    git(folder, 'add', '.')
+    git(folder, 'commit', '-qm', 'fixture')
+    const index = collectImpact(folder)
     for (const width of [390, 1440]) {
       const {
         root,
@@ -109,6 +116,26 @@ const { chromium } = require('playwright')
       assert.equal(JSON.parse(writes[0][1]).expected, 1400)
       assert.doesNotMatch(writes[0][1], /PRIVATE|counter-discovery-|total\(2\)/)
       await measure('regra sugerida')
+      // O índice aponta para o teste e a regra aprovada, sem trechos de código.
+      const suggested = (await state()).rules.find((r) => r.discovery)
+      await action('decide', { ruleId: suggested.id, status: 'approved' })
+      await page.goto(root + '/#auditoria')
+      await page.locator('[data-act=impact]').click()
+      await page.locator('#impact-upload[open]').waitFor()
+      await measure('importar impacto')
+      await page.locator('dialog input[name=index]').setInputFiles({
+        name: 'indice.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(index)),
+      })
+      await page.getByRole('button', { name: 'Importar para o projeto' }).click()
+      await page.locator('[name=impactFile]').selectOption('api/price.py')
+      await page.locator('.impact-path[open]').getByText('Regra aprovada', { exact: false }).waitFor()
+      const trace = await page.locator('.impact-path[open]').textContent()
+      assert.match(trace, /api\/test_total.py · linha 1/)
+      assert.doesNotMatch(trace, /PRIVATE|600\*n/)
+      await measure('impacto')
+      await page.keyboard.press('Escape')
       // Outra identidade lê o caso de cinco mudanças pelo link permanente.
       const five = (await (await fetch(root + '/demo.json')).json()).find(
         (r) =>
