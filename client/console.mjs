@@ -1318,7 +1318,9 @@ function showRun(r) {
      ['Combinação', 'Valor medido', 'Diferença', 'Resultado'],
      lines.map((x) => [
        `<code>${code(x.mask)}</code>`,
-       x.value === null ? h(missingReason[x.error] || x.error) : displayValue(x.value) + ' ' + h(report.unit),
+       x.value === null
+         ? h(missingReason[x.error]) + ' · <code>' + h(x.error) + '</code>'
+         : displayValue(x.value) + ' ' + h(report.unit),
        `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${deltaText(x.value, report)}</code>`,
        status(outcome(x)),
      ]),
