@@ -63,7 +63,12 @@ export async function fixture(t, store) {
     }
     if (path.endsWith('/pulls'))
       return reply(remote.list ?? prs.filter((pr) => pr.state === 'open' && pr.base.ref === 'main'))
-    if (path.includes('/pulls/')) return reply(prs.find((p) => p.number === Number(path.split('/').pop())))
+    if (path.includes('/pulls/')) {
+      const number = Number(path.split('/').pop())
+      const pr = prs.find((p) => p.number === number)
+      if (remote.pullStatus?.[number]) return new Response(null, { status: remote.pullStatus[number] })
+      return pr ? reply(pr) : new Response(null, { status: 404 })
+    }
     if (path.includes('/check-runs')) {
       if (options.method === 'GET') {
         const name = new URL(url).searchParams.get('check_name')

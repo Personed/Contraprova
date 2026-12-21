@@ -373,3 +373,167 @@ test('#46 · página cheia sem o alvo, troca concorrente e escolha idêntica em 
   assert.match(f.checks.at(-1).output.summary, /lista parcial de PRs/)
   assert.equal((await f.state()).usage, 2)
 })
+
+async function fullPage(t, selection, store) {
+  const f = await fixture(t, store)
+  batch(f, 105)
+  f.remote.list = f.prs.slice(0, 100)
+  await f.action('settings', { selection: policy({ pinned: [101], excluded: [], ...selection }) })
+  return f
+}
+const reads = (f, path) => f.calls.filter(([method, url]) => method === 'GET' && url.endsWith(path)).length
+
+test('#46 · fixada fora da página conserva a vaga e o risco decide a vaga restante em qualquer ordem', async (t) => {
+  const f = await fullPage(t, { excluded: [8] })
+  change(f, 2, 'src/1.js')
+  await index(f, oldBase, {
+    'src/1.js': [['emit', 'pay.done', 4]],
+    'src/99.js': [['listen', 'pay.done', 7]],
+    'src/8.js': [['listen', 'pay.done', 2]],
+  })
+  const first = await analyze(f)
+  assert.deepEqual(numbers(first), [1, 101, 99])
+  const { checks } = (await f.state()).jobs[0]
+  assert.equal(checks.partial, true)
+  assert.equal(checks.selection.budget, 3)
+  assert.equal(checks.selection.states, 8)
+  assert.deepEqual(checks.selection.unavailable, [])
+  assert.equal(detail(checks.selection, 101).decision, 'pinned')
+  assert.equal(detail(checks.selection, 99).resources, 1)
+  assert.equal(detail(checks.selection, 8).decision, 'excluded')
+  assert.equal(checks.excluded.length, 98)
+  assert.equal(reads(f, '/pulls/101/files'), 0)
+  assert.equal(reads(f, '/pulls/8/files'), 0)
+  assert.equal(reads(f, '/pulls/102'), 0)
+  const page = f.remote.list
+  f.remote.list = page.toReversed()
+  const next = await analyze(f, 'synchronize')
+  const repeated = (await f.state()).jobs[0].checks
+  assert.deepEqual(next.heads, first.heads)
+  assert.deepEqual(repeated.selection, checks.selection)
+  assert.equal(repeated.pool, checks.pool)
+  // A #101 entra na página no lugar do alvo, sem mudar o conjunto efetivo.
+  f.remote.list = f.prs.slice(1, 101)
+  await f.complete(next)
+  await f.drain()
+  const latest = f.checks.at(-1)
+  assert.equal(latest.conclusion, 'success')
+  assert.match(latest.output.summary, /#101.*fixado pelo titular/i)
+  assert.match(latest.output.summary, /lista parcial de PRs/i)
+  assert.doesNotMatch(latest.output.summary, /pay\.done|Validar a correção/)
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#46 · fixação externa prevalece sobre SHA repetido e não contorna o filtro de elegibilidade', async (t) => {
+  const f = await fullPage(t, { budget: 5, pinned: [104, 103, 102, 101] })
+  f.prs[100].head.sha = f.prs[1].head.sha
+  f.prs[101].draft = true
+  f.prs[102].head.repo.id = 999
+  f.prs[103].base.ref = 'dev'
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1, 101, 3, 4, 5])
+  const { selection, excluded } = (await f.state()).jobs[0].checks
+  assert.equal(detail(selection, 2).decision, 'duplicate')
+  assert.ok(excluded.includes(2))
+  assert.deepEqual(selection.unavailable, [102, 103, 104])
+  for (const number of [102, 103, 104]) {
+    assert.equal(detail(selection, number), undefined)
+    assert.equal(reads(f, '/pulls/' + number + '/files'), 0)
+  }
+  assert.equal(reads(f, '/pulls/105'), 0)
+})
+
+test('#46 · ausência confirmada ou PR fechado libera a vaga sem consultar arquivos ou repetir o alvo', async (t) => {
+  const f = await fullPage(t, { budget: 5, pinned: [1, 101, 102, 999] })
+  f.prs[100].state = 'closed'
+  f.prs[101].head.sha = oldBase
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1, 2, 3, 4, 5])
+  const { selection } = (await f.state()).jobs[0].checks
+  assert.deepEqual(selection.unavailable, [101, 102, 999])
+  assert.equal(detail(selection, 102)?.decision, 'base')
+  assert.equal(reads(f, '/pulls/1'), 1)
+  assert.ok(reads(f, '/pulls/999') > 0)
+  assert.equal(reads(f, '/pulls/999/files'), 0)
+  assert.equal((await f.state()).usage, 1)
+})
+
+test('#46 · falha transitória ao confirmar a fixação não vira vaga livre, Check ou consumo', async (t) => {
+  const f = await fullPage(t, { budget: 2 })
+  f.remote.pullStatus = { 101: 503 }
+  await f.pull()
+  await f.api.github.tick()
+  assert.equal((await f.state()).usage, 0)
+  assert.equal(f.checks.length, 0)
+  assert.ok((await f.claim()).idle)
+  delete f.remote.pullStatus
+  await f.api.github.tick(Date.now() + 90000)
+  const job = await f.claim()
+  assert.deepEqual(numbers(job), [1, 101])
+  assert.equal((await f.state()).usage, 1)
+  assert.equal(reads(f, '/pulls/101/files'), 0)
+})
+
+test('#46 · troca de SHA fora da página durante a coleta cancela a seleção mesmo sem vaga automática', async (t) => {
+  const f = await fullPage(t, { budget: 2 })
+  const files = f.remote.files[1]
+  Object.defineProperty(f.remote.files, 1, {
+    configurable: true,
+    get() {
+      f.prs[100].head.sha = 'e'.repeat(40)
+      delete f.remote.files[1]
+      f.remote.files[1] = files
+      return files
+    },
+  })
+  await f.pull()
+  await f.api.github.tick()
+  assert.equal(f.checks.length, 0)
+  assert.equal((await f.state()).usage, 0)
+  await f.api.github.tick(Date.now() + 90000)
+  const job = await f.claim()
+  assert.deepEqual(numbers(job), [1, 101])
+  assert.equal(job.heads[1].sha, 'e'.repeat(40))
+  assert.equal((await f.state()).usage, 1)
+})
+
+async function invalidatePin(t, store) {
+  const f = await fullPage(t, { budget: 2 }, store)
+  const first = await analyze(f)
+  assert.deepEqual(numbers(first), [1, 101])
+  await f.complete(first)
+  f.remote.duringSuccess = () => {
+    f.prs[100].draft = true
+  }
+  await f.drain()
+  const after = await f.claim()
+  assert.deepEqual(numbers(after), [1, 2])
+  assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+  assert.deepEqual((await f.state()).jobs[0].checks.selection.unavailable, [101])
+  await f.complete(after)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  assert.equal((await f.state()).usage, 2)
+}
+test('#46 · perder elegibilidade fora da página durante o PATCH retira o Check e recompõe o grupo', (t) =>
+  invalidatePin(t))
+test('#46 · PostgreSQL também invalida a fixação externa durante a publicação', pgOnly, async (t) => {
+  const { connect } = await isolatedPostgres(t)
+  await invalidatePin(t, await connect())
+})
+
+test('#46 · lista de arquivos incompleta do alvo fica explícita na decisão de risco e na auditoria', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  change(f, 1, ...Array.from({ length: 301 }, (_, i) => 'src/target-' + i + '.js'))
+  change(f, 8, 'src/target-300.js')
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1, 2, 3, 4, 5])
+  const { checks } = (await f.state()).jobs[0]
+  assert.equal(checks.selection.targetPartial, true)
+  assert.equal(detail(checks.selection, 8).files, 0)
+  assert.equal(reads(f, '/pulls/1/files'), 3)
+  assert.match(f.checks[0].output.summary, /arquivos do alvo.*parcial/i)
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#auditoria')
+  assert.match(q('#view').textContent, /arquivos do alvo.*parcial/i)
+})
