@@ -29,6 +29,7 @@ const parts = {
   ],
   worker: [
     'worker.mjs',
+    'adapters',
     'lib/runner.mjs',
     'lib/events.mjs',
     'lib/measurement.mjs',

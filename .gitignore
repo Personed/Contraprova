@@ -17,3 +17,4 @@ coverage/
 *.key
 *.p12
 *.zip
+/adapters/.build/
