@@ -51,7 +51,11 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     const input = JSON.stringify(
       contract ? { version: contract.version, ruleRevision, input: rule.input } : rule.input,
     )
-    const measure = (cwd, repetition) => {
+    // O contador pertence a esta regra e à árvore de uma única combinação do lote.
+    const repetitions = new Map()
+    const measure = (cwd) => {
+      const repetition = repetitions.get(cwd) ?? 0
+      if (env.CP_RUNTIME) repetitions.set(cwd, repetition + 1)
       const flags = local
         ? [adapter]
         : [
