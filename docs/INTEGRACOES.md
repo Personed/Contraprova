@@ -32,7 +32,18 @@ O painel aceita a saída de `git diff`. Para o GitHub, a auditoria examina até 
 
 O Check bloqueia por alertas fortes ou arquivos pendentes quando o bloqueio está ligado. A aplicação mostra até 40 achados e o GitHub recebe até oito no resumo inicial. Os totais incluem todos os achados. Revise as retiradas e os casos das tabelas antes de aprovar. A heurística vê somente o diff, pode confundir recursos com nomes parecidos e não mede cobertura. Um arquivo sem patch permanece sem inspeção textual.
 
-Com executor e regras, o Check aguarda a matriz. Uma medição inconclusiva, falha, alteração das regras no intervalo ou auditoria bloqueante impedem o sucesso. Sem executor ou regras e com exigência ligada, o Check solicita ação. Com a exigência desligada, a revisão estática sem bloqueios termina como neutra. Um novo commit ou alteração de etiqueta provoca nova análise. O fechamento de PR cancela trabalhos pendentes associados.
+Com executor e regras, o Check aguarda a matriz. Em **Integrações → IA e políticas**, somente o titular pode escolher como o Check avalia os participantes.
+
+| Política | Estados obrigatórios | Exemplo com base e A aprovados, B divergente e A+B aprovado |
+| --- | --- | --- |
+| Lote obrigatório (padrão, inclusive nos projetos existentes) | Todos os estados da matriz selecionada | O Check de A bloqueia o lote e indica B como mínimo |
+| PR individual | Base e PR alvo isolado em cada regra | O Check de A passa e relata B como mínimo exploratório |
+
+Se apenas A+B divergir, a combinação aparece como interação envolvendo o alvo. Qualquer divergência ou medição inconclusiva em um estado obrigatório impede o sucesso. Uma auditoria bloqueante do diff do alvo impede o sucesso nos dois modos. A configuração individual mantém as medições exploratórias no histórico e a validação de correções continua exigindo a matriz inteira aprovada.
+
+O Check informa a base, o PR auditado, os participantes, as mudanças conhecidas fora da matriz e a cobertura observada. Com `APP_URL` configurada, o link de detalhes abre o ensaio no painel e exige acesso ao projeto. Confira o resultado individual e os demais mínimos em **Executor → Fila e resultados**.
+
+Sem executor ou regras e com exigência ligada, o Check solicita ação. Com a exigência desligada, a revisão estática sem bloqueios termina como neutra. Um novo commit ou alteração de etiqueta provoca nova análise. O fechamento de PR cancela trabalhos pendentes associados.
 
 ### Vigência dos Checks
 

@@ -43,6 +43,21 @@ export function workspaceInfo({ ws, role }) {
     checkoutReturn: role === 'owner' && pending ? ws.pendingReturn : undefined,
   }
 }
+export async function projectPage(db, p, kind, cursor) {
+  const page = await db.page(kind, p.id, kind === 'job' ? 50 : 30, cursor)
+  if (kind === 'job') {
+    page.items = page.items.map(({ lease, receipt, request, ...job }) => job)
+  } else {
+    for (const issue of page.items) {
+      // Casos anteriores à introdução de pending mantêm a execução como fonte de verdade.
+      if (!issue.pending && !issue.minimal?.length && !issue.reviewRequired) {
+        const run = await db.get('run', p.id, issue.lastRun)
+        if (run?.report) issue.pending = analyze(run.report).pending
+      }
+    }
+  }
+  return page
+}
 export async function state(db, ctx, pid, env) {
   const { ws, role, user, actor } = ctx,
     w = ws.id
@@ -74,6 +89,8 @@ export async function state(db, ctx, pid, env) {
   }
   if (!p) return out
   const runs = await db.list('run', p.id, 60)
+  const { items: analysis, ...findingsPage } = await projectPage(db, p, 'finding')
+  const { items: jobs, ...jobsPage } = await projectPage(db, p, 'job')
   return {
     ...out,
     current: cleanProject(p),
@@ -84,8 +101,12 @@ export async function state(db, ctx, pid, env) {
     historyTotal: await db.count('run', p.id),
     reviews: await db.list('review', p.id, 50),
     metrics: await db.list('metric', p.id),
-    analysis: await db.list('finding', p.id, 30),
-    jobs: (await db.list('job', p.id, 50)).map(({ lease, receipt, request, ...j }) => j),
+    analysis,
+    findingsPage,
+    openTotal: await db.count('open', p.id),
+    jobs,
+    jobsPage,
+    queueTotal: await db.count('queue', p.id),
   }
 }
 export async function createProject(db, ctx, b) {
@@ -132,6 +153,7 @@ export async function configure(db, ctx, p, b, env) {
   for (const k of ['inputRate', 'outputRate']) if (b[k] !== undefined) p[k] = integer(b[k], 0, 100000000)
   for (const k of ['blockAudit', 'requireRuns', 'parallel', 'autoAI'])
     if (b[k] !== undefined) p[k] = choice(b[k], [true, false])
+  if (b.checkScope !== undefined) p.checkScope = choice(b.checkScope, ['batch', 'individual'])
   if (!same(previous, policyOf(p))) await changePolicy(db, p)
   else await db.put('project', ctx.ws.id, p.id, p)
   await log(db, ctx.ws.id, ctx.actor, 'Atualizou políticas e integração', p.name)
@@ -157,6 +179,20 @@ export async function createRule(db, p, actor, b, extra = {}) {
   await log(db, p.w, actor, 'Propôs regra', row.name)
   return row
 }
+export async function ruleImpact(db, p, ruleId) {
+  const cases = []
+  for await (const { value: issue } of db.scan('open', p.id)) {
+    if ((issue.protectedBy || issue.ruleId) !== ruleId) continue
+    cases.push({
+      id: issue.id,
+      title: issue.title,
+      lastRun: issue.lastRun,
+      last: issue.last,
+      minimal: issue.minimal,
+    })
+  }
+  return { cases, revision: hash(JSON.stringify([ruleId, cases])) }
+}
 export async function changeRule(db, ctx, p, b) {
   may(ctx, 'owner')
   const r = await db.get('rule', p.id, line(b.ruleId, 24))
@@ -167,6 +203,14 @@ export async function changeRule(db, ctx, p, b) {
     'Crie nova versão para alterar uma regra arquivada.',
     409,
   )
+  if (b.impact !== undefined) {
+    const impact = await ruleImpact(db, p, value === 'approved' ? r.supersedes : r.id)
+    check(
+      impact.revision === b.impact,
+      'Os casos afetados mudaram. Confira novamente antes de confirmar.',
+      409,
+    )
+  }
   if (value === 'approved') {
     if (r.supersedes) {
       const old = await db.get('rule', p.id, r.supersedes)
@@ -268,6 +312,7 @@ export async function record(db, p, actor, b, job = null) {
       status: s.status,
       comparison: s.comparison,
       minimal: s.minimal.map(code),
+      pending: s.pending,
       passed: s.passed,
       count: s.count,
       rollout: s.rollout,
@@ -296,7 +341,7 @@ export async function record(db, p, actor, b, job = null) {
 }
 export async function regression(db, ctx, p, b) {
   may(ctx)
-  choice(b.action, ['protect', 'resolve', 'map'])
+  choice(b.action, ['protect', 'resolve', 'map', 'equivalent', 'dismiss'])
   if (b.action !== 'protect') return resolveCase(db, ctx, p, b)
   const issue = await db.get('finding', p.id, line(b.issueId, 24))
   check(issue?.status === 'open', 'Regressão não está aberta.', 409)

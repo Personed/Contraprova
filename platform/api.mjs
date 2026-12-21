@@ -14,6 +14,8 @@ import {
   workerKey,
   createRule,
   changeRule,
+  ruleImpact,
+  projectPage,
   record,
   regression,
   manualAudit,
@@ -159,7 +161,15 @@ export async function createApi(env, options = {}) {
           return workspaceInfo(ctx)
         }
         const p = await project(db, ctx, pid)
-        if (action === 'proofs') return candidates(db, p, url.searchParams.get('issueId'))
+        if (action === 'rule-impact') {
+          may(ctx, 'owner')
+          return ruleImpact(db, p, line(url.searchParams.get('ruleId'), 24, 24))
+        }
+        if (action === 'proofs') return candidates(db, p, url.searchParams)
+        if (['findings', 'open', 'jobs'].includes(action)) {
+          const kind = { findings: 'finding', open: 'open', jobs: 'job' }[action]
+          return projectPage(db, p, kind, url.searchParams.get('cursor'))
+        }
         if (action === 'history') {
           const offset = integer(Number(url.searchParams.get('offset') || 0), 0, 10000000)
           return (await db.list('run', p.id, 60, offset)).map(({ report, ...rest }) => rest)
@@ -167,6 +177,11 @@ export async function createApi(env, options = {}) {
         if (action === 'run') {
           const row = await db.get('run', p.id, line(url.searchParams.get('id'), 24))
           check(row, 'Execução inexistente.', 404)
+          if (row.job && row.pr) {
+            const job = await db.get('job', p.id, row.job)
+            if (job?.checks && job.runs?.includes(row.id))
+              row.check = { status: job.status, invalidated: job.invalidated, note: job.note }
+          }
           return row
         }
         throw new Problem(404, 'Rota desconhecida.')

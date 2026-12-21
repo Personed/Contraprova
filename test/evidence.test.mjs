@@ -372,3 +372,181 @@ test('#1 · um valor acompanhado de erro não conta como medição estável', as
   assert.equal((await state()).runs.length, 0)
   assert.ok((await complete(job, false)).id)
 })
+
+test('#4 · uma sucessora aprovada permite comprovar a correção sem reescrever a origem', async (t) => {
+  const { upload, state, protect, ruleId, action, owner, p, api } = await setup(t)
+  const before = await upload(sample())
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const next = await action('rule', { ...rule, description: 'Mesma entrada de consumo', supersedes: ruleId })
+  await action('decide', { ruleId: next.id, status: 'approved' })
+  const proof = await action('import', { ruleId: next.id, report: sample(false) })
+  await action('regression', { action: 'protect', issueId }, 409)
+  const body = {
+    issueId,
+    runId: proof.id,
+    lastRun: before.id,
+    reason: 'Revisão da descrição, sem alterar o contrato.',
+  }
+  await action('regression', { ...body, action: 'resolve' }, 409)
+  const equivalent = { ...body, action: 'equivalent' }
+  await action('regression', { ...equivalent, lastRun: proof.id }, 409)
+  const closed = await action('regression', equivalent)
+  assert.deepEqual(await action('regression', equivalent), closed)
+  assert.equal(closed.status, 'resolved')
+  assert.equal(closed.protectedBy, ruleId)
+  assert.equal(closed.resolution.ruleId, next.id)
+  assert.equal(closed.resolution.previousRuleId, ruleId)
+  assert.equal(closed.resolution.reason, body.reason)
+  assert.equal(closed.resolution.actor, 'titular')
+  assert.equal(closed.resolvedBy, proof.id)
+  assert.equal((await owner.request('run?p=' + p.id + '&id=' + before.id)).ruleId, ruleId)
+  assert.equal(await api.store.tx((db) => db.count('open', p.id)), 0)
+})
+
+test('#6 · identifica mínimo pendente e a medição que faltou sem acusar a base', async (t) => {
+  const { upload, state } = await setup(t)
+  const report = sample(false)
+  report.rows[1] = { mask: 1, value: null, error: 'unstable' }
+  report.rows[3].value = 1400
+  report.rows[7].value = 1400
+  await upload(report)
+  const [issue] = (await state()).analysis
+  assert.deepEqual(issue.minimal, [])
+  assert.deepEqual(issue.pending, [{ mask: 3, missing: [{ mask: 1, error: 'unstable' }] }])
+})
+
+test('#4 · entrada, valor, unidade ou versão independente impedem equivalência. Descarte não é correção', async (t) => {
+  const { upload, protect, ruleId, state, action, owner, p, browser } = await setup(t)
+  const original = await upload(sample())
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const impact = await owner.request('rule-impact?p=' + p.id + '&ruleId=' + ruleId)
+  assert.deepEqual(
+    impact.cases.map((x) => x.id),
+    [issueId],
+  )
+  const body = { action: 'equivalent', issueId, lastRun: original.id, reason: 'Teste de mudança de contrato' }
+  const editor = browser()
+  await editor.signup('pessoa', (await action('invite', { role: 'editor' })).code)
+  for (const action of ['dismiss', 'equivalent']) {
+    await editor.request('regression', { project: p.id, ...body, action }, 403)
+  }
+  await action('decide', { ruleId, status: 'archived', impact: impact.revision })
+  for (const changes of [
+    { expected: 1300 },
+    { input: { total: 900 } },
+    { unit: 'créditos' },
+    { supersedes: null },
+  ]) {
+    const next = await action('rule', { ...rule, supersedes: ruleId, ...changes })
+    await action('decide', { ruleId: next.id, status: 'approved' })
+    const report = sample(false)
+    report.unit = next.unit
+    report.expected = next.expected
+    for (const row of report.rows) row.value = report.expected
+    const proof = await action('import', { ruleId: next.id, report })
+    await action('regression', { ...body, runId: proof.id }, 409)
+  }
+  const discard = { ...body, action: 'dismiss' }
+  const result = await action('regression', discard)
+  assert.deepEqual(await action('regression', discard), result)
+  assert.equal(result.status, 'dismissed')
+  assert.equal(result.resolvedBy, undefined)
+  assert.equal(result.resolution.reason, body.reason)
+  assert.equal(result.resolution.runId, undefined)
+  assert.equal((await state()).analysis[0].lastRun, original.id)
+})
+
+test('#4 · a versão sucessora exige prova do executor e cobertura original', async (t) => {
+  const { claim, complete, action, ruleId, protect, state } = await setup(t)
+  const before = await complete(await claim(), true)
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const next = await action('rule', { ...rule, supersedes: ruleId })
+  await action('decide', { ruleId: next.id, status: 'approved' })
+  const accept = (runId, status = 409) =>
+    action(
+      'regression',
+      { action: 'equivalent', lastRun: before.id, issueId, runId, reason: 'O contrato está intacto' },
+      status,
+    )
+  const upload = await action('import', {
+    ruleId: next.id,
+    report: { ...sample(false), commits: [base, ...original] },
+  })
+  assert.match((await accept(upload.id)).error, /source_insufficient/)
+  assert.match(
+    (await accept((await complete(await claim(original, sha(9)), false)).id)).error,
+    /coverage_missing/,
+  )
+  assert.equal((await accept((await complete(await claim(), false)).id, 200)).status, 'resolved')
+})
+
+test('#4 · um novo evento invalida a prévia e o titular atual precisa revisar a decisão', async (t) => {
+  const { api, upload, state, ruleId, protect, p, owner, action } = await setup(t)
+  const before = await upload(sample())
+  const issueId = (await state()).analysis[0].id
+  await protect(issueId)
+  const impact = await owner.request('rule-impact?p=' + p.id + '&ruleId=' + ruleId)
+  await upload(sample())
+  await action('decide', { ruleId, status: 'archived', impact: impact.revision }, 409)
+  assert.equal((await state()).rules[0].status, 'approved')
+  await action(
+    'regression',
+    { action: 'dismiss', issueId, lastRun: before.id, reason: 'Decisão anterior à nova ocorrência' },
+    409,
+  )
+  const member = (await state()).members[0]
+  await api.store.tx((db) => db.put('member', owner.workspace, member.uid, { ...member, role: 'editor' }))
+  await action(
+    'regression',
+    {
+      action: 'dismiss',
+      issueId,
+      lastRun: (await state()).analysis[0].lastRun,
+      reason: 'Antigo titular do projeto',
+    },
+    403,
+  )
+})
+
+test(
+  '#4 · equivalência e descarte concorrentes no PostgreSQL não gravam duas decisões',
+  pgOnly,
+  async (t) => {
+    const { connect } = await isolatedPostgres(t)
+    const first = await connect(),
+      second = await connect()
+    const { upload, protect, state, action, p, ruleId } = await setup(t, {
+      store: { tx: first.tx, close: async () => {} },
+    })
+    const original = await upload(sample())
+    const issueId = (await state()).analysis[0].id
+    await protect(issueId)
+    const next = await action('rule', { ...rule, supersedes: ruleId })
+    await action('decide', { ruleId: next.id, status: 'approved' })
+    const proof = await action('import', { ruleId: next.id, report: sample(false) })
+    const request = {
+      action: 'equivalent',
+      issueId,
+      lastRun: original.id,
+      reason: 'Mesmo comportamento esperado',
+      runId: proof.id,
+    }
+    const decide = (store, body) =>
+      store.tx((db) => regression(db, { role: 'owner', actor: 'titular' }, p, body))
+    const results = await Promise.allSettled([
+      decide(first, request),
+      decide(second, { ...request, action: 'dismiss', reason: 'Retirada da regra pelo produto' }),
+    ])
+    const winners = results.filter((x) => x.status === 'fulfilled')
+    assert.equal(winners.length, 1)
+    assert.equal(results.find((x) => x.status === 'rejected').reason.status, 409)
+    await second.tx(async (db) => {
+      assert.deepEqual(await db.get('resolution', p.id, issueId), winners[0].value.resolution)
+      assert.equal(await db.count('open', p.id), 0)
+      assert.equal(await db.count('occurrence', p.id), 1)
+    })
+  },
+)

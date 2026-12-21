@@ -67,10 +67,10 @@ test('#1 · titular revisa a correspondência no painel antes de vincular a prov
   q('[data-act="refresh"]').click()
   await until(() => q('[data-act="resolve"]'))
   q('[data-act="resolve"]').click()
-  await until(() => q('dialog [name="runId"]'))
+  await until(() => q('dialog [data-act="reviewMapping"]'))
   assert.ok(!q('dialog').textContent.includes(proof.id))
-  q('dialog [name="runId"]').value = proof.id
-  assert.ok(q('[data-act="reviewMapping"]'))
+  assert.equal(q('[data-act="reviewMapping"]').dataset.id, proof.id)
+  assert.equal(q('dialog [data-act="selectProof"]'), null)
   q('[data-act="reviewMapping"]').click()
   await until(() => q('[data-action="map"]'))
   assert.ok(q('dialog').textContent.includes(commits[3]))
@@ -87,7 +87,8 @@ test('#10 · painel apresenta cada token uma vez e remove o segredo ao fechar', 
   const { env } = await isolatedPostgres(t)
   const { w, q } = await panel(t, { env })
   const click = (name) => q('[data-act="' + name + '"]').click()
-  const submit = () => q('dialog form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  const submit = () =>
+    q('dialog form').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
   w.location.hash = 'integracoes'
   await until(() => q('[data-act="createToken"]'))
   click('createToken')
@@ -243,4 +244,71 @@ test('A conta de leitura pode investigar, mas não editar regras ou administrar 
   w.location.hash = 'regras'
   await until(() => q('#rule-detail'))
   assert.equal(q('[data-act="approve"],[data-act="archive"],[data-act="rule"],[data-act="generate"]'), null)
+})
+
+test('#4 · prévia lista o caso, titular reconhece a versão e a resolução preserva vínculos', async (t) => {
+  const { action, owner, root, state } = await site(t)
+  const { id: ruleId } = await action('rule', rule)
+  await action('decide', { ruleId, status: 'approved' })
+  const bad = await action('import', { ruleId, report: sample() })
+  const issueId = (await state()).analysis[0].id
+  await action('regression', { action: 'protect', issueId })
+  const next = await action('rule', { ...rule, supersedes: ruleId })
+  const { w, q } = await openPanel(t, root, owner, root + '/#regras')
+  const click = (name) => q('[data-act="' + name + '"]').click()
+  const confirm = () => q('dialog form').requestSubmit()
+  click('approve')
+  await until(() => q('dialog [name="impact"]'))
+  assert.match(q('dialog').textContent, /Casos afetados · 1/)
+  assert.ok(q('dialog').textContent.includes(issueId.slice(0, 8)))
+  confirm()
+  await until(() => !q('dialog').open && !q('[data-act="approve"]'))
+  const proof = await action('import', { ruleId: next.id, report: sample(false) })
+  w.location.hash = 'execucoes'
+  await until(() => q('[data-act="resolve"]'))
+  click('resolve')
+  await until(() => q('[data-act="selectProof"]'))
+  assert.match(q('#proofs').textContent, /exige confirmação do titular/)
+  click('selectProof')
+  assert.ok(q('dialog [data-action="equivalent"]'))
+  q('dialog [name="reason"]').value = 'Regra equivalente validada com o mesmo teste'
+  confirm()
+  await until(() => q('#findings').textContent.includes('Resolvida'))
+  assert.equal(q('#findings [data-act="run"]').dataset.id, bad.id)
+  assert.ok(q('#findings [data-id="' + proof.id + '"]'))
+})
+
+test('#6 · pendência no painel, na medição e no laboratório, com a base aprovada', async (t) => {
+  const { root, owner, action } = await site(t)
+  const report = sample(false)
+  report.rows[1] = { mask: 1, value: null, error: 'unstable' }
+  report.rows[3].value = 2000
+  await action('import', { report })
+  const { q, w } = await openPanel(t, root, owner)
+  await until(() => q('#readout')?.textContent.includes('Mínimo pendente'))
+  w.location.hash = 'execucoes'
+  await until(() => q('#findings'))
+  assert.match(q('#findings').textContent, /Mínimo pendente · A\+B · falta A \(medição instável\)/)
+  q('#findings [data-act="run"]').click()
+  await until(() => q('dialog.evidence'))
+  assert.match(q('dialog').textContent, /Mínimo pendente · A\+B/)
+  q('dialog a[href^="#laboratorio/"]').click()
+  await until(() => q('#finding')?.textContent.includes('Mínimo pendente'))
+  assert.match(q('#detail').textContent, /falta A/)
+})
+
+test('#5 · painel mostra o Check individual e preserva a falha do lote', async (t) => {
+  const { fixture } = await import('./checks-fixture.mjs')
+  const f = await fixture(t)
+  await f.action('settings', { checkScope: 'individual' })
+  const job = await f.start()
+  await f.complete(job, 200, { 2: 2100 })
+  await f.drain()
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#fila')
+  assert.match(q('#jobs').textContent, /PR #1 individual · passou/)
+  q('#jobs [data-act="run"]').click()
+  await until(() => q('dialog.evidence'))
+  assert.match(q('dialog').textContent, /Check do PR #1 · Aprovado/)
+  assert.match(q('dialog').textContent, /Outros mínimos · #2/)
+  assert.match(q('dialog').textContent, /Divergiu/)
 })

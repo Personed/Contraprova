@@ -63,6 +63,7 @@ const statuses = {
   draft: 'Em revisão',
   open: 'Aberta',
   resolved: 'Resolvida',
+  dismissed: 'Descartada por decisão de produto',
   viewer: 'Leitura',
   editor: 'Editor',
   owner: 'Titular',
@@ -83,7 +84,9 @@ const status = (s) =>
           : '',
   )
 const runStatus = (s) =>
-  s.status === 'failed-base' && s.finalPassed ? tag('Base divergente · final passou', 'warn') : status(s.status)
+  s.status === 'failed-base' && s.finalPassed
+    ? tag('Base divergente · final passou', 'warn')
+    : status(s.status)
 const btn = (k, t, cls = '', id = '', ic = '') =>
   `<button type="button" class="btn ${cls}" data-act="${k}" data-id="${h(id)}">${ic ? icon(ic, 16) : ''}${h(t)}</button>`
 const link = (k, t, id = '') =>
@@ -197,7 +200,13 @@ function access(create) {
         )
       : form(
           create ? 'signup' : 'login',
-          field('name', 'Usuário', '', 'text', 'required minlength="3" maxlength="40" autocomplete="username"') +
+          field(
+            'name',
+            'Usuário',
+            '',
+            'text',
+            'required minlength="3" maxlength="40" autocomplete="username"',
+          ) +
             field(
               'password',
               'Senha',
@@ -245,6 +254,10 @@ async function refresh() {
     selectedRule = null
   }
   historyRows = current.runs || []
+  if (current.current) {
+    current.findingsPage = { ...current.findingsPage, kind: 'findings', trail: [''] }
+    current.jobsPage = { ...current.jobsPage, kind: 'jobs', trail: [''] }
+  }
   data = current
   p = data.current
   pid = p?.id || ''
@@ -357,7 +370,9 @@ function menu(open) {
   else toggle.focus()
 }
 function search() {
-  const items = Object.keys(pages).map((k) => `<a class="row" href="#${k}">${icon(pages[k][0])}${pages[k][1]}</a>`)
+  const items = Object.keys(pages).map(
+    (k) => `<a class="row" href="#${k}">${icon(pages[k][0])}${pages[k][1]}</a>`,
+  )
   for (const rule of data.rules || [])
     items.push(`<a class="row" data-rule="${h(rule.id)}" href="#regras">${icon('rules')}${h(rule.name)}</a>`)
   modal(
@@ -426,7 +441,7 @@ const recent = (list) =>
         addRun(),
       )
 function overview() {
-  const { runs, analysis, rules, jobs } = data
+  const { runs, rules } = data
   const active = rules.filter((r) => r.status === 'approved').length
   const guide = [
     ['Definir e aprovar uma regra', 'regras', active],
@@ -448,25 +463,26 @@ function overview() {
     : card(
         'Primeiros passos',
         guide
-          .map(([t, k, done]) => row(t, '', `<a class="link" href="#${k}">${done ? '✓ Concluído' : 'Abrir'}</a>`))
+          .map(([t, k, done]) =>
+            row(t, '', `<a class="link" href="#${k}">${done ? '✓ Concluído' : 'Abrir'}</a>`),
+          )
           .join(''),
       )
   const stats = [
     ['execucoes', 'Execuções', data.historyTotal, 'Histórico do projeto'],
     ['regras', 'Regras aprovadas', active, 'Em uso no executor'],
-    ['execucoes', 'Regressões abertas', analysis.filter((x) => x.status === 'open').length, 'Nas últimas 30'],
-    [
-      'fila',
-      'Trabalhos pendentes',
-      jobs.filter((x) => ['running', 'waiting'].includes(x.status)).length,
-      'Últimos 50 ensaios',
-    ],
+    ['execucoes', 'Regressões abertas', data.openTotal, 'Em todo o projeto'],
+    ['fila', 'Trabalhos pendentes', data.queueTotal, number(data.jobsPage.total) + ' ensaios no projeto'],
   ]
   return [
     '',
     latest +
       `<div class="stats shortcuts">${stats.map(([k, t, v, sub]) => `<a class="stat" href="#${k}"><span>${icon(pages[k][0], 16)}${t}</span><strong>${number(v)}</strong><small>${sub}</small></a>`).join('')}</div>` +
-      card('Execuções recentes', recent(runs.slice(0, 5)), '<a class="link" href="#execucoes">Ver histórico</a>') +
+      card(
+        'Execuções recentes',
+        recent(runs.slice(0, 5)),
+        '<a class="link" href="#execucoes">Ver histórico</a>',
+      ) +
       card(
         'Atividade do espaço',
         activity(data.activity.slice(0, 4)),
@@ -477,6 +493,7 @@ function overview() {
 }
 const combination = ({ summary, mask }) => {
   if (summary.minimal.length) return summary.minimal.length === 1 ? 'Combinação mínima' : 'Um dos mínimos'
+  if (summary.pending.some((x) => x.mask === mask)) return 'Mínimo pendente'
   if (!mask) return 'Base'
   return mask === summary.count - 1 ? 'Versão final' : 'Combinação'
 }
@@ -513,24 +530,107 @@ function filteredHistory() {
     `<p class="history-caption" role="status">${matches.length} de ${historyRows.length} nesta página · ${number(data.historyTotal)} no histórico</p>`
   )
 }
-function runs() {
-  const findings = data.analysis
-    .map((i) =>
-      row(
+const missingReason = { merge: 'conflito de merge', unstable: 'medição instável', probe: 'erro no teste' }
+function pendingText(pending = []) {
+  return pending
+    .map(
+      (x) =>
+        'Mínimo pendente · ' +
+        code(x.mask) +
+        ' · falta ' +
+        x.missing.map((m) => code(m.mask) + ' (' + missingReason[m.error] + ')').join(', '),
+    )
+    .join(' · ')
+}
+function pager({ next, total, trail }, target) {
+  return (
+    '<div class="between pagination"><small role="status">' +
+    number(total) +
+    ' no total · Página ' +
+    trail.length +
+    '</small><div class="flex">' +
+    (trail.length > 1 ? link('pageBack', 'Página anterior', target) : '') +
+    (next ? link('pageNext', 'Próxima página', target) : '') +
+    '</div></div>'
+  )
+}
+function findingsList() {
+  const page = data.findingsPage
+  const items = data.analysis
+    .map((i) => {
+      const open = i.status === 'open'
+      const actions =
+        !write || !open
+          ? ''
+          : i.reviewRequired
+            ? '<span>Revisar histórico legado</span>'
+            : (i.protectedBy
+                ? link('resolve', 'Validar correção', i.id)
+                : link('protect', 'Proteger caso', i.id)) + (owner ? link('dismiss', 'Descartar', i.id) : '')
+      const detail = [date(i.last), i.minimal?.join(', '), pendingText(i.pending), i.resolution?.reason]
+        .filter(Boolean)
+        .join(' · ')
+      return row(
         h(i.title),
-        date(i.last) + ' · ' + h(i.minimal.join(', ') || 'Base'),
+        h(detail),
         status(i.status) +
           link('run', 'Evidência', i.lastRun) +
-          (i.reviewRequired
-            ? '<span>Revisar histórico legado</span>'
-            : write && i.status === 'open'
-              ? i.protectedBy
-                ? link('resolve', 'Validar correção', i.id)
-                : link('protect', 'Proteger caso', i.id)
-              : ''),
+          (i.resolvedBy ? link('run', 'Prova da correção', i.resolvedBy) : '') +
+          actions,
+      )
+    })
+    .join('')
+  return (
+    '<div class="between"><div class="flex">' +
+    (page.kind === 'open'
+      ? link('toggleCases', 'Ver todas')
+      : link('toggleCases', 'Só abertas (' + number(data.openTotal) + ')')) +
+    '</div></div>' +
+    (items || '<p>Nenhuma regressão neste filtro.</p>') +
+    pager(page, 'findings')
+  )
+}
+function queueList() {
+  const items = data.jobs
+    .map((j) =>
+      row(
+        'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
+        date(j.at) +
+          ' · ' +
+          j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
+          (j.note ? '<br><span class="check-note">' + h(j.note) + '</span>' : ''),
+        (j.invalidated
+          ? tag('Desatualizado', 'warn')
+          : j.checks?.policy?.checkScope === 'individual' && j.status === 'passed'
+            ? tag('PR individual aprovado', 'good')
+            : status(j.status)) +
+          (j.runs?.length ? link('run', 'Ver ensaio', j.highlight || j.runs[0]) : '') +
+          (owner && ['running', 'waiting'].includes(j.status) ? link('cancel', 'Cancelar', j.id) : ''),
       ),
     )
     .join('')
+  return (items || '<p>Nenhum trabalho na fila.</p>') + pager(data.jobsPage, 'jobs')
+}
+function turnPage(page, action) {
+  if (action === 'pageNext') return [...page.trail, page.next]
+  if (action === 'pageBack') return page.trail.slice(0, -1)
+  return ['']
+}
+async function browse(target, action) {
+  const box = el(target)
+  const list = target === 'jobs' ? 'jobs' : 'analysis'
+  const pageKey = target + 'Page'
+  const page = data[pageKey]
+  const kind = action === 'toggleCases' ? (page.kind === 'open' ? 'findings' : 'open') : page.kind
+  const trail = turnPage(page, action)
+  const { items, ...info } = await api(kind + '?p=' + pid + '&cursor=' + encodeURIComponent(trail.at(-1)))
+  if (!box.isConnected || data[pageKey] !== page) return
+  data[list] = items
+  data[pageKey] = { ...info, kind, trail }
+  box.innerHTML = target === 'jobs' ? queueList() : findingsList()
+  box.focus()
+}
+function runs() {
   const filters =
     segments(
       'Resultado',
@@ -557,7 +657,10 @@ function runs() {
       : ''
   return [
     'Acompanhe falhas, proteja casos e comprove correções.',
-    card('Regressões recentes', findings || '<p>Nenhuma regressão registrada.</p>') +
+    card(
+      'Regressões',
+      '<div id="findings" tabindex="-1" aria-label="Regressões do projeto">' + findingsList() + '</div>',
+    ) +
       card(
         'Histórico',
         `<div class="between filters">${filters}</div><div id="history">${filteredHistory()}</div>${paging}`,
@@ -568,7 +671,9 @@ function runs() {
 
 function rules() {
   const current =
-    data.rules.find((r) => r.id === selectedRule) || data.rules.find((r) => r.status === 'draft') || data.rules[0]
+    data.rules.find((r) => r.id === selectedRule) ||
+    data.rules.find((r) => r.status === 'draft') ||
+    data.rules[0]
   const list = data.rules
     .map(
       (r) =>
@@ -632,6 +737,7 @@ function reviews() {
         `<div class="stack">
      <div class="flex">${tag(r.files + ' arquivos')}${tag(r.tests + ' de teste')}${tag(r.high + ' fortes', r.high ? 'bad' : 'good')}${tag((r.review ?? r.total - r.high) + ' para revisar')}${tag(r.omitted + ' sem diff', (r.blockingOmitted ?? r.omitted) ? 'warn' : '')}</div>
      ${r.blockingOmitted ? note('Cobertura incompleta · ' + r.blockingOmitted + ' pendentes de análise.', 'bad') : ''}
+     ${r.scopeDescription ? '<p class="check-note">' + h(r.scopeDescription) + '</p>' : ''}
      ${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}
      ${alerts ? `<div class="findings">${alerts}<p hidden>Nenhum alerta deste nível na amostra.</p></div>` : '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}
      ${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
@@ -674,19 +780,7 @@ CP_FETCH=1</pre><p>Salve as variáveis fora do repositório. Com Docker ativo e 
         'Fila e resultados',
         card(
           'Fila e resultados',
-          data.jobs
-            .map((j) =>
-              row(
-                'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
-                date(j.at) +
-                  ' · ' +
-                  j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
-                  (j.note ? '<br>' + h(j.note) : ''),
-                status(j.status) +
-                  (owner && ['running', 'waiting'].includes(j.status) ? link('cancel', 'Cancelar', j.id) : ''),
-              ),
-            )
-            .join('') || '<p>Nenhum trabalho na fila.</p>',
+          '<div id="jobs" tabindex="-1" aria-label="Ensaios do projeto">' + queueList() + '</div>',
         ) + note('A emissão de uma chave não confirma que a máquina está conectada.'),
       ],
       ['machine', 'Configuração', card('Conectar máquina', instructions)],
@@ -775,7 +869,10 @@ function settings() {
     p.github
       ? `<p>PRs internos para <b>${h(p.base)}</b> são verificados por webhook.</p>${owner ? btn('disconnect', 'Desconectar GitHub', 'danger') : ''}`
       : !c.github
-        ? note('Configure o GitHub App no servidor. O guia de implantação contém as permissões e eventos.', 'warn')
+        ? note(
+            'Configure o GitHub App no servidor. O guia de implantação contém as permissões e eventos.',
+            'warn',
+          )
         : owner
           ? `<p>Instale o aplicativo e grave o código abaixo em <code>.counter/connect.txt</code> na branch padrão. O arquivo confirma o controle do repositório.</p>${c.app ? `<a class="link" href="https://github.com/apps/${encodeURIComponent(c.app)}/installations/new" target="_blank" rel="noopener">Instalar GitHub App ↗</a>` : ''}<pre>${h(data.proof)}</pre>${form('connect', field('repo', 'Proprietário/repositório'), 'Verificar e conectar')}`
           : ''
@@ -804,6 +901,18 @@ function settings() {
             area('spec', 'Contrato de entrada do adaptador', p.spec, 4, false) +
             '<fieldset><legend>Políticas de revisão</legend>' +
             tick('parallel', 'Combinar até cinco PRs internos com a mesma base', p.parallel) +
+            select(
+              'checkScope',
+              'Bloqueio do Check no GitHub',
+              [
+                ['batch', 'Lote obrigatório · todos os estados'],
+                ['individual', 'PR individual · demais PRs exploratórios'],
+              ],
+              p.checkScope || 'batch',
+            ) +
+            note(
+              'A base precisa passar. No modo individual, falhas que só aparecem com outros PRs ficam visíveis e não bloqueiam o alvo. A auditoria do diff permanece independente.',
+            ) +
             tick('blockAudit', 'Bloquear por alertas fortes ou arquivos pendentes', p.blockAudit) +
             tick('requireRuns', 'Exigir regras aprovadas e um executor no GitHub', p.requireRuns) +
             tick(
@@ -1005,9 +1114,11 @@ function showRun(r) {
         ? note('A base não pôde ser medida. Revise a referência antes de atribuir a falha.', 'warn')
         : s.minimal.length
           ? note('Combinações mínimas · ' + s.minimal.map(code).join(', '), 'bad')
-          : s.unknown.length
-            ? note('Há medições inconclusivas. Confira os erros da execução.', 'warn')
-            : note('As medições passaram para esta entrada.')
+          : s.pending.length
+            ? ''
+            : s.unknown.length
+              ? note('Há medições inconclusivas. Confira os erros da execução.', 'warn')
+              : note('As medições passaram para esta entrada.')
   const chart = trend(sample, report.expected)
   const o = s.rollout
   activeRun = r
@@ -1027,7 +1138,8 @@ function showRun(r) {
        focus.value === null ? 'Sem medição' : difference(focus.value, report.expected) + ' ' + h(report.unit),
      ],
      ['Passaram', s.passed + ' / ' + s.count, s.unknown.length + ' inconclusivas'],
-   ])}${reference}
+   ])}${reference}${s.pending.length ? note(pendingText(s.pending), 'warn') : ''}
+   ${r.check ? '<details open><summary>Check do PR #' + h(r.pr) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
    <section class="matrix-results stack"><div class="between"><h3>Combinações medidas</h3>${segments('Combinações', options, options[0][0])}</div>
    ${table(
      ['Combinação', 'Valor medido', 'Diferença', 'Resultado'],
@@ -1045,7 +1157,9 @@ function showRun(r) {
     true,
   )
   dlg.classList.add('evidence')
-  dlg.querySelectorAll('.matrix-results tbody tr').forEach((tr, i) => (tr.dataset.outcome = outcome(lines[i])))
+  dlg
+    .querySelectorAll('.matrix-results tbody tr')
+    .forEach((tr, i) => (tr.dataset.outcome = outcome(lines[i])))
   filterMatrix(options[0][0])
 }
 function ruleForm(r) {
@@ -1085,10 +1199,206 @@ function previewRule(f) {
     <div role="status">${error ? tag(error, 'bad') : tag('Entrada JSON válida', 'good')}</div>`
   f.elements.namedItem('input').setCustomValidity(error)
 }
+const hidden = (key, value) => '<input type="hidden" name="' + key + '" value="' + h(value) + '">'
+const justification = () =>
+  field(
+    'reason',
+    'Justificativa (10 a 500 caracteres)',
+    '',
+    'text',
+    'required minlength="10" maxlength="500"',
+  )
+const proofDate = (at) =>
+  new Date(at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC'
+const rejections = {
+  review_required: 'O histórico exige revisão.',
+  rule_mismatch: 'A versão ou o contrato da regra é incompatível.',
+  stale_proof: 'A execução começou antes da última ocorrência.',
+  source_insufficient: 'A origem não atende ao caso ou o ensaio perdeu a validade.',
+  proof_inconclusive: 'A matriz divergiu, está incompleta ou tem repetições insuficientes.',
+  coverage_missing: 'A base, os participantes ou o adaptador não correspondem ao caso.',
+  mapping_required: 'O titular precisa conferir a correspondência entre commits.',
+}
+function proofItems(page) {
+  const available = page.items.filter((x) => !x.reason && (!x.equivalent || owner)).length
+  const list = page.items
+    .map((x) => {
+      const blocked = x.reason || (x.equivalent && !owner)
+      const label = x.reason
+        ? rejections[x.reason] || 'Prova indisponível.'
+        : x.equivalent
+          ? 'Nova versão compatível · exige confirmação do titular'
+          : 'Prova elegível'
+      const commits = x.commits?.map((sha) => sha.slice(0, 8)).join(' · ')
+      const action = blocked
+        ? x.reason === 'mapping_required' && owner
+          ? link('reviewMapping', 'Revisar commits', x.id)
+          : ''
+        : btn('selectProof', 'Selecionar', 'tiny', x.id)
+      return row(
+        h(x.title) + ' · ' + h(originLabel(x)),
+        h(proofDate(x.at)) +
+          ' · ' +
+          h(x.ruleId?.slice(0, 8) || 'Sem regra') +
+          (commits ? '<br>' + h(commits) : '') +
+          '<br>' +
+          h(label) +
+          (blocked ? '' : ' · <code>' + h(x.id) + '</code>'),
+        action,
+      )
+    })
+    .join('')
+  const count =
+    '<small role="status">' +
+    available +
+    ' de ' +
+    page.items.length +
+    ' disponíveis para seleção nesta página</small>'
+  return (list ? count + list : note('Nenhuma execução para estes filtros.')) + pager(page, 'proofs')
+}
+async function browseProofs(action) {
+  const target = el('proofs')
+  const current = target.page
+  const filters =
+    action === 'filterProofs' ? Object.fromEntries(new FormData(dlg.querySelector('form'))) : current.filters
+  const trail = turnPage(current, action)
+  const query = new URLSearchParams({ ...filters, p: pid, issueId: target.dataset.id, cursor: trail.at(-1) })
+  const page = await api('proofs?' + query)
+  if (!target.isConnected || current !== target.page || !dlg.open) return
+  if (page.lastRun !== current.lastRun) throw Error('Há uma nova ocorrência. Feche e atualize a lista.')
+  target.page = { ...page, trail, filters }
+  target.innerHTML = proofItems(target.page)
+  target.focus()
+}
+async function proofPicker(id) {
+  const target = el('findings')
+  const issue = data.analysis.find((x) => x.id === id)
+  const page = await api('proofs?p=' + pid + '&issueId=' + id + '&cursor=')
+  if (!target.isConnected || dlg.open) return
+  if (page.lastRun !== issue.lastRun || page.ruleId !== (issue.protectedBy || issue.ruleId))
+    throw Error('O caso mudou. Atualize a lista.')
+  page.trail = ['']
+  page.filters = {}
+  const options = data.rules.map((r) => [r.id, r.name + ' · ' + r.id.slice(0, 8)])
+  modal(
+    'Comprovar correção',
+    note(
+      issue.title +
+        ' · Regra ' +
+        page.ruleId.slice(0, 8) +
+        (issue.requiredSource === 'worker' ? ' · Exige executor.' : ' · Mesma base e participantes.'),
+    ) +
+      form(
+        'filterProofs',
+        '<div class="cols">' +
+          select('ruleId', 'Versão da regra', [['', 'Todas as versões'], ...options]) +
+          select('source', 'Origem', [
+            ['', 'Todas'],
+            ['worker', 'Executor'],
+            ['upload', 'Importado'],
+          ]) +
+          field(
+            'revision',
+            'Início do commit',
+            '',
+            'text',
+            'pattern="[a-fA-F0-9]{4,64}" placeholder="Ex. a2b9"',
+          ) +
+          field('date', 'Dia da execução (UTC)', '', 'date', '') +
+          '</div>',
+        'Filtrar provas',
+        id,
+      ) +
+      '<div tabindex="-1" id="proofs" aria-label="Provas disponíveis" data-id="' +
+      h(id) +
+      '">' +
+      proofItems(page) +
+      '</div>',
+    true,
+  )
+  el('proofs').page = page
+}
+function confirmProof(action, runId) {
+  const target = el('proofs')
+  const id = target.dataset.id
+  const issue = data.analysis.find((i) => i.id === id)
+  const proof = target.page.items.find((x) => x.id === runId)
+  const metadata = hidden('lastRun', issue.lastRun) + hidden('runId', runId)
+  if (action === 'reviewMapping') {
+    const from = issue.scope.participants.map((x) => x.sha)
+    const to = proof.commits.slice(1)
+    modal(
+      'Revisar correspondência',
+      form(
+        'map',
+        note('Confira a identidade e a ordem das mudanças no Git. Esta revisão não encerra o caso.') +
+          table(
+            ['Original', 'Correção'],
+            from.map((sha, i) => ['<code>' + h(sha) + '</code>', '<code>' + h(to[i]) + '</code>']),
+          ) +
+          hidden('from', from.join(',')) +
+          hidden('to', to.join(',')) +
+          metadata +
+          justification(),
+        'Confirmar correspondência',
+        id,
+      ),
+      true,
+    )
+  } else {
+    const rule = data.rules.find((r) => r.id === proof.ruleId)
+    if (!rule) throw Error('Uma nova versão está disponível. Atualize o painel.')
+    const before = target.page.ruleId
+    modal(
+      proof.equivalent ? 'Reconhecer versão equivalente' : 'Confirmar correção',
+      form(
+        proof.equivalent ? 'equivalent' : 'resolve',
+        '<p>' +
+          h(proof.title) +
+          ' · ' +
+          h(originLabel(proof)) +
+          ' · ' +
+          proofDate(proof.at) +
+          '</p>' +
+          '<code>' +
+          h(runId) +
+          '</code>' +
+          metadata +
+          (proof.equivalent
+            ? note(
+                'Regra ' +
+                  before.slice(0, 8) +
+                  ' → ' +
+                  rule.id.slice(0, 8) +
+                  '. Confirme que a nova versão preserva o comportamento original.',
+                'warn',
+              ) +
+              '<pre>' +
+              h(JSON.stringify(rule.input, null, 2)) +
+              '</pre><p>Esperado · ' +
+              number(rule.expected) +
+              ' ' +
+              h(rule.unit) +
+              '</p>' +
+              justification()
+            : '') +
+          note('O servidor verificará a prova novamente antes de encerrar o caso.'),
+        proof.equivalent ? 'Reconhecer e comprovar correção' : 'Vincular evidência',
+        id,
+      ),
+    )
+  }
+  dlg.scrollTop = 0
+  dlg.querySelector('[name="reason"],[type="submit"]').focus()
+}
+
 function confirmAction(action, id, text) {
   modal('Confirmar alteração', form(action, '<p>' + h(text) + '</p>', 'Confirmar', id))
 }
 async function change(action, id) {
+  if (action === 'toggleCases') return browse('findings', action)
+  if (action === 'pageNext' || action === 'pageBack')
+    return id === 'proofs' ? browseProofs(action) : browse(id, action)
   if (action === 'menu') return menu(!app.classList.contains('menu-open'))
   if (action === 'search') return search()
   if (action === 'account')
@@ -1130,7 +1440,10 @@ async function change(action, id) {
   if (action === 'createToken' || action === 'rotateToken') {
     const current = data.mcpTokens.find((t) => t.id === id)
     const details = current
-      ? note('O token de ' + current.agent + ' será invalidado imediatamente. O acesso permanece igual.', 'warn')
+      ? note(
+          'O token de ' + current.agent + ' será invalidado imediatamente. O acesso permanece igual.',
+          'warn',
+        )
       : field(
           'agent',
           'Identificador do agente',
@@ -1217,7 +1530,9 @@ async function change(action, id) {
         'audit',
         field('title', 'Título', 'Alterações locais') +
           area('diff', 'Cole a saída de git diff', '', 9) +
-          note('O servidor armazena os alertas e os nomes dos arquivos. O diff manual não é enviado a um modelo.'),
+          note(
+            'O servidor armazena os alertas e os nomes dos arquivos. O diff manual não é enviado a um modelo.',
+          ),
         'Examinar alterações',
       ),
     )
@@ -1248,7 +1563,9 @@ async function change(action, id) {
           ]) +
           field('agents', 'Agentes na ordem das branches, separados por vírgula', '', 'text', '') +
           `<div class="cols">${field('totalCents', 'Criação · R$', '0', 'number', 'required step=".01" min="0"')}${field('repairCents', 'Correções · R$', '0', 'number', 'required step=".01" min="0"')}</div>` +
-          note('Esta importação envia o JSON para o espaço da equipe. Para análise local, use o laboratório.'),
+          note(
+            'Esta importação envia o JSON para o espaço da equipe. Para análise local, use o laboratório.',
+          ),
         'Importar e analisar',
       ),
     )
@@ -1261,7 +1578,9 @@ async function change(action, id) {
   if (action === 'download') {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(
-      new Blob([JSON.stringify({ ...activeRun.report, format: FORMAT }, null, 2)], { type: 'application/json' }),
+      new Blob([JSON.stringify({ ...activeRun.report, format: FORMAT }, null, 2)], {
+        type: 'application/json',
+      }),
     )
     a.download = 'counter-' + activeRun.id + '.json'
     a.click()
@@ -1292,68 +1611,24 @@ async function change(action, id) {
         id,
       ),
     )
-  if (action === 'resolve') {
-    const eligible = await api('proofs?p=' + pid + '&issueId=' + id)
+  if (action === 'resolve') return proofPicker(id)
+  if (['selectProof', 'reviewMapping'].includes(action)) return confirmProof(action, id)
+  if (action === 'dismiss') {
     const issue = data.analysis.find((i) => i.id === id)
-    const canReview = owner && issue?.scope?.participants.every((x) => x.sha && !x.pr)
     return modal(
-      'Comprovar correção',
+      'Descartar por decisão de produto',
       form(
-        'resolve',
+        'dismiss',
         note(
-          issue.requiredSource === 'worker'
-            ? 'É necessária uma nova prova do executor.'
-            : 'A prova precisa cobrir os mesmos participantes na ordem original.',
+          issue.title +
+            ' · O caso será encerrado sem prova de correção. A justificativa ficará no histórico.',
+          'warn',
         ) +
-          field('runId', 'ID da execução aprovada (24 caracteres)') +
-          eligible.map((x) => '<code>' + h(x.id) + ' · ' + date(x.at) + '</code>').join('') +
-          (canReview ? link('reviewMapping', 'Revisar commits após rebase ou squash', id) : ''),
-        'Vincular evidência',
-        id,
-      ),
-    )
-  }
-  if (action === 'reviewMapping') {
-    const runId = dlg.querySelector('[name="runId"]').value.trim()
-    if (!/^[a-f0-9]{24}$/.test(runId)) throw Error('Informe o ID da nova execução.')
-    const issue = data.analysis.find((i) => i.id === id)
-    const proof = await api('run?p=' + pid + '&id=' + runId)
-    const from = issue.scope.participants.map((x) => x.sha)
-    const to = proof.scope?.participants.map((x) => x.sha)
-    if (
-      proof.summary.status !== 'passed' ||
-      proof.scope?.base !== issue.scope.base ||
-      !to ||
-      to.length !== from.length ||
-      to.some((x) => !x) ||
-      proof.ruleId !== issue.protectedBy
-    )
-      throw Error('Escolha uma prova aprovada com a mesma regra, base e quantidade de mudanças.')
-    const hidden = (key, value) => '<input type="hidden" name="' + key + '" value="' + h(value) + '">'
-    return modal(
-      'Revisar correspondência',
-      form(
-        'map',
-        note('Confira a identidade e a ordem das mudanças no Git. Esta revisão não encerra o caso.') +
-          table(
-            ['Original', 'Correção'],
-            from.map((sha, i) => ['<code>' + h(sha) + '</code>', '<code>' + h(to[i]) + '</code>']),
-          ) +
-          hidden('from', from.join(',')) +
-          hidden('to', to.join(',')) +
           hidden('lastRun', issue.lastRun) +
-          hidden('runId', runId) +
-          field(
-            'reason',
-            'Justificativa da equivalência (10 a 500 caracteres)',
-            '',
-            'text',
-            'required minlength="10" maxlength="500"',
-          ),
-        'Confirmar correspondência',
+          justification(),
+        'Confirmar descarte',
         id,
       ),
-      true,
     )
   }
   if (action === 'pay') {
@@ -1400,7 +1675,48 @@ async function change(action, id) {
           : action === 'disconnect'
             ? p.github?.repo
             : ''
-    confirmAction(action, id, (resource ? resource + ' · ' : '') + verbs[action])
+    const text = (resource ? resource + ' · ' : '') + verbs[action]
+    const previous =
+      action === 'approve'
+        ? data.rules.find((x) => x.id === id)?.supersedes
+        : action === 'archive'
+          ? id
+          : null
+    if (!previous) return confirmAction(action, id, text)
+    const view = el('view')
+    const impact = await api('rule-impact?p=' + pid + '&ruleId=' + previous)
+    if (!view.isConnected || dlg.open) return
+    return modal(
+      'Confirmar alteração',
+      form(
+        action,
+        '<p>' +
+          h(text) +
+          '</p>' +
+          hidden('impact', impact.revision) +
+          (impact.cases.length
+            ? note(
+                'Casos afetados · ' +
+                  impact.cases.length +
+                  '. O histórico será preservado. Para validar com outra versão, o titular deve confirmar a equivalência e apresentar nova prova.',
+                'warn',
+              ) +
+              '<div>' +
+              impact.cases
+                .map((i) =>
+                  row(
+                    h(i.title),
+                    date(i.last) + ' · ' + h(i.minimal?.join(', ') || 'Revisar evidência'),
+                    '<code>' + h(i.id.slice(0, 8)) + '</code>',
+                  ),
+                )
+                .join('') +
+              '</div>'
+            : note('Nenhum caso aberto vinculado.')),
+        'Confirmar',
+        id,
+      ),
+    )
   }
 }
 async function submit(f) {
@@ -1416,6 +1732,7 @@ async function submit(f) {
     await refresh()
     return
   }
+  if (a === 'filterProofs') return browseProofs(a)
   let route = a
   const b = { ...values, project: pid }
   if (['approve', 'archive'].includes(a)) {
@@ -1427,7 +1744,7 @@ async function submit(f) {
     b.from = b.from.split(',')
     b.to = b.to.split(',')
   }
-  if (['protect', 'resolve', 'map'].includes(a)) {
+  if (['protect', 'resolve', 'map', 'equivalent', 'dismiss'].includes(a)) {
     route = 'regression'
     b.issueId = id
     b.action = a
@@ -1447,7 +1764,8 @@ async function submit(f) {
         return { sha, agent: name.join(' ') }
       })
   if (a === 'settings') {
-    for (const k of ['autoAI', 'blockAudit', 'requireRuns', 'parallel', 'removeKey']) b[k] = values[k] === 'on'
+    for (const k of ['autoAI', 'blockAudit', 'requireRuns', 'parallel', 'removeKey'])
+      b[k] = values[k] === 'on'
     for (const k of ['inputRate', 'outputRate']) b[k] = Math.round(Number(b[k]) * 100)
   }
   if (a === 'import') {
@@ -1514,7 +1832,10 @@ async function submit(f) {
         : a === 'mcpkey'
           ? 'Chave de leitura do projeto'
           : 'Chave privada do executor',
-      note('Copie agora. O valor não será exibido outra vez.') + '<pre>' + h(result.key || result.code) + '</pre>',
+      note('Copie agora. O valor não será exibido outra vez.') +
+        '<pre>' +
+        h(result.key || result.code) +
+        '</pre>',
     )
   if (a === 'rule') selectedRule = result.id
   if (a === 'import') history.pushState(null, '', '#execucoes/' + pid + '/' + result.id)
@@ -1522,7 +1843,8 @@ async function submit(f) {
   if (!dlg.open && a !== 'import') flash('Alteração salva.')
 }
 function failure(e, f) {
-  const msg = e instanceof SyntaxError ? 'JSON inválido. Revise os dados.' : e.message
+  const reason = e.message?.match(/^Prova recusada \(([a-z_]+)\)/)?.[1]
+  const msg = e instanceof SyntaxError ? 'JSON inválido. Revise os dados.' : rejections[reason] || e.message
   const box = f?.querySelector('.form-error') || (dlg.open ? el('modal-error') : null)
   if (box) box.textContent = msg
   else flash(msg, true)
@@ -1645,5 +1967,10 @@ window.addEventListener('hashchange', () => {
   }
 })
 boot().catch((e) => {
-  app.innerHTML = empty('sync', 'Não foi possível abrir o painel', h(e.message), '<a href="/">Tentar de novo</a>')
+  app.innerHTML = empty(
+    'sync',
+    'Não foi possível abrir o painel',
+    h(e.message),
+    '<a href="/">Tentar de novo</a>',
+  )
 })

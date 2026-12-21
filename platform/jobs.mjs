@@ -1,4 +1,5 @@
 import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
+import { judgeCheck, resultDescription, scopeDescription } from './check-results.mjs'
 import { currentJob } from './checks.mjs'
 import { nextSequence } from './evidence.mjs'
 import { record, reportOf, approved } from './projects.mjs'
@@ -64,6 +65,7 @@ export async function outcome(db, job, status, note) {
       w: job.w,
       p: job.p,
       type: 'publish',
+      runId: job.highlight || job.runs?.[0],
       checks: job.checks,
       status,
       note,
@@ -124,7 +126,8 @@ export async function runner(db, key, action, b) {
   }
   check(Array.isArray(b.reports) && b.reports.length === j.rules.length, 'Faltam resultados.')
   const refs = [j.base, ...j.heads.map((h) => h.sha)]
-  const errors = []
+  const errors = [],
+    results = []
   j.runs = []
   for (const [i, rule] of j.request.entries()) {
     const report = reportOf(b.reports[i])
@@ -164,7 +167,17 @@ export async function runner(db, key, action, b) {
     )
     j.runs.push(row.id)
     const s = analyze(report)
-    if (s.status !== 'passed')
+    if (j.checks) {
+      const decision = judgeCheck(s, j.checks)
+      const description = resultDescription(rule.name, s, j.checks, decision)
+      if (decision.blocked) {
+        if (!errors.length) j.highlight = row.id
+        errors.push(description)
+      } else {
+        if (!j.highlight && s.status !== 'passed') j.highlight = row.id
+        results.push(description)
+      }
+    } else if (s.status !== 'passed')
       errors.push(
         rule.name +
           ' · ' +
@@ -185,9 +198,13 @@ export async function runner(db, key, action, b) {
     errors.push('Regras mudaram. Solicite nova análise.')
   if (j.checks?.blocking)
     errors.push('A auditoria encontrou alertas fortes ou arquivos pendentes de análise.')
-  const note =
-    errors.join('\n').slice(0, 6000) ||
-    j.rules.length + ' regra(s) passaram em ' + (1 << j.heads.length) + ' combinações.'
+  const detail = j.checks && [scopeDescription(j.checks), ...errors, ...results].join('\n\n')
+  const note = j.checks
+    ? detail.length > 6000
+      ? detail.slice(0, 5900) + '\n\nResumo parcial. Confira as demais regras no painel.'
+      : detail
+    : errors.join('\n').slice(0, 6000) ||
+      j.rules.length + ' regra(s) passaram em ' + (1 << j.heads.length) + ' combinações.'
   await outcome(db, j, errors.length ? 'failed' : 'passed', note)
   return { ok: true, status: j.status, note }
 }

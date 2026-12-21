@@ -94,3 +94,17 @@ CP_TEST_DOCKER=1 node --test --test-name-pattern="Execução local" test/platfor
 ```
 
 O primeiro teste protege a regressão de três mudanças, rejeita uma reimportação verde e a correção alheia e aceita a correção de oito estados. O segundo mede duas composições com Git e simula as respostas do GitHub. A base avança sem webhook após a primeira medição. Apenas o Check da base nova recebe sucesso. A suíte completa cobre as demais variações, a concorrência e a recuperação. Vincule os resultados ao SHA verificado e preserve a distinção entre os ensaios de Stripe e a configuração comercial.
+
+## Regressões, Checks e provas após a v1
+
+Use `npm test` e, para as verificações entre conexões, a configuração de PostgreSQL com pgvector da CI em um banco descartável. Os testes exercitam o servidor com dados sintéticos.
+
+- [#4](https://github.com/Personed/Counter/issues/4) · Em `evidence.test.mjs`, conferir proteção, sucessão, recusa de mudança de contrato, troca de permissão e concorrência entre descarte e equivalência. Em `mcp-proofs.test.mjs`, vincular a nova prova sem transferir a ocorrência anterior.
+- [#5](https://github.com/Personed/Counter/issues/5) · Em `analysis.test.mjs` e `checks.test.mjs`, distinguir falha isolada, interação, base inválida, estado incerto, alteração da política e cobertura parcial. O GitHub App usa respostas simuladas.
+- [#6](https://github.com/Personed/Counter/issues/6) · Em `pages.test.mjs`, percorrer dois espaços com empates de data, 65 casos, 64 trabalhos e 66 execuções por projeto. Conferir a filtragem por versão, origem, prefixo do SHA e data em UTC, a recusa de uma prova desatualizada e o aviso de truncamento na leitura MCP clássica. Em `client.test.mjs`, conferir os três fluxos pelo painel.
+
+### Roteiro de usabilidade
+
+Em um projeto de teste, importe como última execução o terceiro relatório de `web/demo.json`. Abra a visão geral em uma tela pequena e em desktop. Peça a cada participante que identifique a menor combinação responsável pela divergência observada e o tamanho da diferença. Registre tempo, cliques e respostas antes de mostrar a solução.
+
+A meta proposta é que pelo menos quatro de cinco participantes identifiquem A+B+C e o acréscimo de 1.300 tokens em até 30 segundos e no máximo dois cliques. As verificações automatizadas de texto, navegação e layout não medem o tempo de compreensão de uma pessoa.

@@ -5,6 +5,8 @@ export function policyOf(p) {
   return {
     base: p.base,
     parallel: p.parallel,
+    // A ausência deste campo preserva o contrato dos lotes estritos já agendados.
+    ...(p.checkScope === 'individual' && { checkScope: 'individual' }),
     blockAudit: p.blockAudit,
     requireRuns: p.requireRuns,
     spec: hash(p.spec || ''),

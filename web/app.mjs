@@ -132,13 +132,13 @@ export function mountLab(root,demo,report=null){
     $('icon').className='icon '+(clear?'':'bad')
     put('icon',clear?'✓':s.failed.length?'!':'?')
     put('finding',clear?'Todas as combinações passaram':s.status==='failed-base'?(s.finalPassed?'A base diverge e a combinação final passa':'A base já diverge'):s.status==='unknown-base'?'A base não pôde ser medida':first!==undefined?
-       (s.minimal.length===1?'Conjunto mínimo · ':'Conjuntos mínimos · ')+s.minimal.map(code).join(', '):'Faltam medições confiáveis')
+       (s.minimal.length===1?'Conjunto mínimo · ':'Conjuntos mínimos · ')+s.minimal.map(code).join(', '):s.pending.length?'Mínimo pendente · '+s.pending.map(x=>code(x.mask)).join(', '):'Faltam medições confiáveis')
     put('detail',!imported?version?'O cálculo usa a diferença entre totais consecutivos da mesma geração. O teste original foi mantido.':
       batch?'A, B e C juntas descontaram 1.300 tokens a mais. D escondeu a falha no teste com as cinco branches ativas.':
       'As cinco branches passaram sozinhas e os dez pares também. A falha apareceu ao juntar streaming, roteamento e créditos.':
       clear?'A conclusão vale apenas para a regra informada e a ordem usada.':
       (s.status.endsWith('base')?'Revise a referência e a medição da base antes de atribuir uma divergência às branches.':
-      (s.largest.length?'Maiores grupos em que todos os subconjuntos passaram — '+s.largest.map(code).join(', ')+'. ':'')+(s.unknown.length?'Há medições inconclusivas. Revise os erros da CLI.':'A seleção mostra quais mudanças interagem nesta regra.')))
+      (s.largest.length?'Maiores grupos em que todos os subconjuntos passaram — '+s.largest.map(code).join(', ')+'. ':'')+(s.pending.length?s.pending.map(x=>code(x.mask)+' · falta '+x.missing.map(m=>code(m.mask)+' ('+errors[m.error]+')').join(', ')).join('. '):s.unknown.length?'Há medições inconclusivas. Revise os erros da CLI.':'A seleção mostra quais mudanças interagem nesta regra.')))
     $('next').hidden=!!imported&&first===undefined
     put('next',imported?'Selecionar mínimo':version?'Ver original':'Ver correção')
     $('next').onclick=()=>{if(imported)select(first);else{version=1-version;selected=7;render()}}

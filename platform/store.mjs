@@ -5,6 +5,7 @@ import { migrateCases } from './evidence.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Pool } from 'pg'
+import { requireThat as check } from './common.mjs'
 const versionSchema = [
   'CREATE TABLE IF NOT EXISTS cp_version (id integer PRIMARY KEY, version integer NOT NULL)',
   'INSERT INTO cp_version VALUES (1,1) ON CONFLICT(id) DO NOTHING',
@@ -14,7 +15,7 @@ const itemSchema = [
   'CREATE INDEX IF NOT EXISTS cp_list ON cp_items (kind,scope,stamp DESC)',
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
 ]
-function repo(query) {
+function repo(query, pg) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
     async dueTask(at) {
@@ -76,6 +77,50 @@ function repo(query) {
           [...values, limit, offset],
         )
       ).map((x) => JSON.parse(x.body))
+    },
+    // Ordenação total mesmo com vários registros no mesmo milissegundo.
+    // O cursor só posiciona a página. Projeto e filtros vêm da consulta autenticada.
+    async page(kind, scope, limit, cursor, filters = {}) {
+      const values = [kind, scope]
+      const param = (v) => '$' + values.push(v)
+      let filter = 'kind=$1 AND scope=$2'
+      if (kind === 'run') {
+        const field = (key) => (pg ? "body::json->>'" + key + "'" : "json_extract(body,'$." + key + "')")
+        for (const key of ['source', 'ruleId']) {
+          if (filters[key]) filter += ' AND ' + field(key) + '=' + param(filters[key])
+        }
+        if (filters.date) filter += ' AND substr(' + field('at') + ',1,10)=' + param(filters.date)
+        if (filters.revision) {
+          const commits = pg
+            ? "json_array_elements_text(body::json->'report'->'commits') AS commits(value)"
+            : "json_each(body,'$.report.commits')"
+          filter +=
+            ' AND EXISTS (SELECT 1 FROM ' +
+            commits +
+            ' WHERE value LIKE ' +
+            param(filters.revision + '%') +
+            ')'
+        }
+      }
+      const [{ total }] = await rows('SELECT count(*) AS total FROM cp_items WHERE ' + filter, values)
+      if (cursor) {
+        const match = /^(\d{1,16}):([A-Za-z0-9:._-]{1,200})$/.exec(cursor)
+        check(match && Number.isSafeInteger(Number(match[1])), 'Página inválida.')
+        filter += ' AND (stamp,id)<(' + param(match[1]) + ',' + param(match[2]) + ')'
+      }
+      const batch = await rows(
+        'SELECT stamp,id,body FROM cp_items WHERE ' +
+          filter +
+          ' ORDER BY stamp DESC,id DESC LIMIT ' +
+          param(limit + 1),
+        values,
+      )
+      const last = batch[limit - 1]
+      return {
+        total: Number(total),
+        next: batch.length > limit ? last.stamp + ':' + last.id : null,
+        items: batch.slice(0, limit).map((row) => JSON.parse(row.body)),
+      }
     },
     async count(k, s) {
       return Number(
@@ -163,7 +208,7 @@ export async function openStore(env = {}, emulator = null) {
       // IF NOT EXISTS pode bloquear escritas em cp_items enquanto a versão está ocupada.
       for (const q of itemSchema) await c.query(q)
       if (version === 1) {
-        const db = repo((q, a) => c.query(q, a))
+        const db = repo((q, a) => c.query(q, a), pg)
         await migrateCases(db)
         await migrateChecks(db)
         await c.query('UPDATE cp_version SET version=2 WHERE id=1')
@@ -193,7 +238,7 @@ export async function openStore(env = {}, emulator = null) {
           if (!active) throw Error('Transação encerrada.')
           return client.query(q, a)
         }
-        const db = repo(query)
+        const db = repo(query, pg)
         if (brain) {
           db.clock = async () => (await query('SELECT clock_timestamp() AS instant')).rows[0].instant
           db.brain = (identity) => brainFor(db, query, identity)
