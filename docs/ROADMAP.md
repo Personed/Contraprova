@@ -40,7 +40,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | [#41](https://github.com/Personed/Counter/issues/41) Comparar eventos, transições de estado e restrições temporais · [Política e validação](v1.2/EVENTOS.md) | [#40](https://github.com/Personed/Counter/issues/40) |
 | [#42](https://github.com/Personed/Counter/issues/42) Medir regressões de desempenho e diferenças visuais · [Perfis e validação](v1.2/DESEMPENHO-E-VISUAL.md) | [#40](https://github.com/Personed/Counter/issues/40) |
 | [#43](https://github.com/Personed/Counter/issues/43) Distribuir adaptadores de referência para Node.js, Python, Go e Rust | [#40](https://github.com/Personed/Counter/issues/40), [#19](https://github.com/Personed/Counter/issues/19) |
-| [#44](https://github.com/Personed/Counter/issues/44) Detectar a stack e sugerir regras a partir dos testes · [Análise local e aprovação](v1.2/DESCOBERTA.md) | [#43](https://github.com/Personed/Counter/issues/43), [#41](https://github.com/Personed/Counter/issues/41), [#42](https://github.com/Personed/Counter/issues/42) |
+| [#44](https://github.com/Personed/Counter/issues/44) Detectar a stack e sugerir regras a partir dos testes | [#43](https://github.com/Personed/Counter/issues/43), [#41](https://github.com/Personed/Counter/issues/41), [#42](https://github.com/Personed/Counter/issues/42) |
 
 ## [v1.3 · Dependências e cobertura de interações](https://github.com/Personed/Counter/milestone/9)
 

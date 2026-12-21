@@ -4,6 +4,8 @@ A [#40](https://github.com/Personed/Counter/issues/40) introduz o formato opcion
 
 ## Criar a regra
 
+Para partir de um teste existente, use [Regras → Analisar testes](DESCOBERTA.md). Confira a origem e ajuste a proposta ao seu adaptador antes de submetê-la à aprovação do titular.
+
 Em **Regras → Nova regra**, escolha o formato, informe a entrada, o valor esperado e a unidade. Revise os caminhos antes de aprovar. Na API, envie os mesmos dados em `POST /api/rule` com o identificador do projeto. Exemplo sintético de comparação parcial em milissegundos.
 
 ```json
