@@ -366,6 +366,7 @@ export function github(env, store, fetcher = fetch) {
     if (heads[0].sha === base) return null
     async function readPool(confirm = false) {
       const listed = new Map()
+      const direct = new Map()
       let partial = false
       if (p.parallel) {
         const list = await get('/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base))
@@ -377,9 +378,10 @@ export function github(env, store, fetcher = fetch) {
           502,
         )
         // Em páginas cheias o alvo pode não aparecer na lista das vizinhas.
+        const page = new Set(list.map((x) => x.number))
         const self = list.find((x) => x.number === target) || (confirm ? await get('/pulls/' + target) : pr)
         check(
-          new Set(list.map((x) => x.number)).size === list.length &&
+          page.size === list.length &&
             valid(self) &&
             self.base.sha === base &&
             same(summarize(self), heads[0]),
@@ -387,19 +389,38 @@ export function github(env, store, fetcher = fetch) {
           502,
         )
         partial = list.length === 100
-        for (const x of list) {
-          if (x.number === target || !valid(x)) continue
+        function include(x) {
+          if (x.number === target || !valid(x)) return
           check(x.base.sha === base, 'Base divergente na lista de PRs.', 502)
           listed.set(integer(x.number, 1), x)
+        }
+        for (const x of list) include(x)
+        // Uma página cheia não prova que a fixação está indisponível. Consulte
+        // somente os números ausentes (até quatro) e aplique os mesmos filtros.
+        if (partial && p.selection?.pinned?.length) {
+          const missing = p.selection.pinned.filter((n) => n !== target && !page.has(n))
+          const extra = await Promise.all(
+            missing.map((n) => get('/pulls/' + integer(n, 1), { allowMissing: true })),
+          )
+          for (const [i, item] of extra.entries()) {
+            const number = missing[i]
+            // Mesmo uma ausência precisa de confirmação antes de consumir cota.
+            direct.set(number, item)
+            if (item === undefined) continue
+            check(item?.number === number, 'PR fixado divergente.', 502)
+            include(item)
+          }
         }
       }
       const candidates = [...listed.values()]
         .map((x) => ({ pr: x.number, sha: ref(x.head.sha) }))
         .sort((a, b) => a.pr - b.pr)
       const pool = hash(JSON.stringify([base, heads[0].sha, candidates, partial]))
-      return { listed, candidates, pool, partial }
+      return { listed, candidates, pool, partial, direct }
     }
-    const { listed, candidates, pool, partial } = await readPool()
+    const initial = await readPool()
+    const { listed, candidates, pool, partial } = initial
+    let details = initial.direct
     const view = { pr, base, heads, partial, pool }
     if (previous && previous.pool !== pool) return view
     let selected
@@ -409,17 +430,18 @@ export function github(env, store, fetcher = fetch) {
       const plan = await selectGroup(store, p, base, heads[0], candidates, files, (number) =>
         readFiles(get, number, 1),
       )
-      // A rota de arquivos não fixa um SHA. Uma troca durante a coleta invalida
-      // inclusive o risco atribuído a uma candidata que ficou fora do grupo.
-      if (plan.selection.ranked) {
+      // O SHA pode mudar durante a coleta de arquivos. Reconfirme também
+      // as fixações fora da página, mesmo quando elas ocupam todas as vagas.
+      if (plan.selection.ranked || details.size) {
         const confirmed = await readPool(true)
         check(confirmed.pool === pool, 'PR alterado durante a seleção.', 502)
+        details = confirmed.direct
       }
       selected = plan.selected
       Object.assign(view, { files, selection: plan.selection, excluded: plan.excluded })
     }
     for (const number of selected) {
-      const item = await get('/pulls/' + number)
+      const item = details.get(number) ?? (await get('/pulls/' + number))
       check(
         valid(item) &&
           item.number === number &&
@@ -551,7 +573,11 @@ export function github(env, store, fetcher = fetch) {
     const gh = p.github,
       root = '/repos/' + gh.repo
     const access = await installation(gh.install, gh.repoId)
-    const get = (path) => api(root + path, access)
+    const get = async (path, { allowMissing = false } = {}) => {
+      const response = await request(root + path, access)
+      if (allowMissing && response.status === 404) return undefined
+      return decode(response)
+    }
     const patch = (id, body) => api(root + '/check-runs/' + integer(id, 1), access, 'PATCH', body)
     if (task.type === 'retire') return patch(task.checkId, suspended)
     if (task.type === 'publish') return publish(task, p, get, patch)
@@ -578,7 +604,9 @@ export function github(env, store, fetcher = fetch) {
         if (await pending(db)) await refreshBatch(db, p, task.pr, 'PR fora da base ou encerrado.', true)
       })
     const { pr, base, heads, excluded, partial, pool, selection, files } = view
-    const analysis = audit(files, { unlisted: Math.max(0, integer(pr.changed_files, 0) - files.length) })
+    const unlisted = Math.max(0, integer(pr.changed_files, 0) - files.length)
+    const analysis = audit(files, { unlisted })
+    if (selection.ranked && unlisted) selection.targetPartial = true
     const rules = await store.tx((db) => rulesOf(db, p))
     const hasRules = rules.length > 0
     const blocking = p.blockAudit && auditBlocks(analysis)

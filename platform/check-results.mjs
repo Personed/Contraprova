@@ -46,6 +46,8 @@ function describeSelection(selection, heads) {
       list(outside) + (outside.length === 1 ? ' · excluído pelo titular' : ' · excluídos pelo titular'),
     )
   if (unavailable.length) lines.push('Fixações indisponíveis · ' + list(unavailable))
+  if (selection.targetPartial)
+    lines.push('A lista de arquivos do alvo é parcial. A comparação de risco pode omitir interações.')
   if (candidates.some((c) => c.partial))
     lines.push('Lista de arquivos possivelmente parcial para comparar risco.')
   return lines

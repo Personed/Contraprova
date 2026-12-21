@@ -32,7 +32,9 @@ Nesse exemplo, para o alvo #1, o grupo começa com #1 e #5 se a #5 estiver eleg�
 
 ## Entender a ordem
 
-O servidor consulta a primeira página de até 100 PRs abertos na base configurada e lê o alvo separadamente. A página cheia aparece como parcial. Forks e rascunhos não participam. Uma fixação não permite incluir o commit da base ou repetir o mesmo commit. Entre PRs de mesmo SHA, a fixação precede o desempate pelo menor número. Uma fixação indisponível libera a vaga e aparece no resumo.
+O servidor lê o alvo separadamente e considera a primeira página de até 100 PRs abertos na base configurada para as vagas automáticas. Uma página cheia aparece como parcial. Nesse caso, o servidor também consulta pelo número cada PR fixado que ficou fora da página, até quatro por leitura do grupo. A posição de um PR fixado na lista não altera sua prioridade.
+
+Forks, rascunhos, PRs fechados e PRs de outra branch base ficam de fora. Uma fixação não permite incluir o commit da base ou repetir o mesmo commit. Entre PRs de mesmo SHA, a fixação precede o desempate pelo menor número. Uma fixação indisponível libera a vaga e aparece no resumo.
 
 Quando há disputa por vagas, cada candidata é comparada ao alvo na ordem abaixo. Em cada linha vence a maior contagem. Só em caso de empate vale a próxima linha.
 
@@ -51,8 +53,8 @@ Em **Auditoria → Como o grupo foi escolhido**, confira as contagens, o motivo 
 
 ## Vigência, custo e limites
 
-- A auditoria lê até 300 arquivos do alvo. Havendo disputa ou amostragem, a seleção consulta até 100 arquivos por candidata, com até quatro requisições simultâneas. Uma página de arquivos cheia recebe aviso de possível leitura parcial. Em repositórios grandes, confira a cota do GitHub App. Mudanças além dessas janelas podem passar despercebidas.
-- Antes de cobrar uma seleção por risco, o serviço confere de novo a lista e o alvo. Uma troca durante a coleta exige nova leitura. A referência Git da base e os dados dos participantes também precisam coincidir.
+- A auditoria lê até 300 arquivos do alvo. Havendo disputa ou amostragem, a seleção consulta até 100 arquivos por candidata comparada, com até quatro requisições simultâneas. Uma página cheia de arquivos da candidata gera aviso de possível leitura parcial. Se o GitHub informar mais arquivos do alvo do que os lidos, o Check e a auditoria sinalizam que a comparação de risco é parcial. Mudanças além dessas janelas podem passar despercebidas.
+- Antes de consumir cota, o serviço reconfirma o grupo quando há comparação de risco ou consulta de fixações fora da página. Uma resposta 404 na consulta direta de uma fixação indica indisponibilidade. Erros transitórios do GitHub ou divergências de base e SHA exigem nova leitura. Uma tentativa interrompida nessa etapa não abre Check nem consome cota do Counter. As consultas usam a cota de API do GitHub App.
 - A geração guarda os números e SHAs considerados, o orçamento e os sinais usados. Na publicação, o servidor reconfere a composição sem reclassificar o próprio resultado. Um push na base, uma alteração de política ou uma mudança na composição pode retirar um Check anterior e gerar novo ensaio. Isso inclui uma candidata anteriormente fora do grupo que ganhou um novo commit.
 - O risco orienta a escolha. A política individual ou de lote continua determinando o bloqueio. O executor mantém as verificações de autoria. Trabalhos manuais conservam os SHAs indicados pelo titular.
 
@@ -65,6 +67,8 @@ node --test test/selection.test.mjs test/checks.test.mjs test/integrations.test.
 ```
 
 O lote sintético de oito PRs seleciona #1, #8, #7, #6 e #2. A #8 compartilha uma regra, a #7 um evento e a #6 um arquivo. A #2 desempata por número. O ensaio de página cheia coloca o alvo fora das cem candidatas e testa a troca de commit durante a leitura. A suíte inclui mudança de base, publicação e edição no painel. A variante PostgreSQL usa `CP_TEST_POSTGRES` em uma base descartável com pgvector.
+
+No lote de 105 PRs, a #101 fixada conserva sua vaga mesmo fora da página. A #99 compartilha um evento com o alvo e ganha a vaga restante da #2, que só compartilha um arquivo. A ordem `[1, 101, 99]` se mantém ao inverter a página. Outro cenário coloca o alvo e as quatro fixadas fora da página e confere o teto de oito estados da amostra por pares. Se uma fixada virar rascunho durante a publicação de um sucesso, o Check anterior exige nova análise e o grupo é recalculado.
 
 ### Custo da consulta ao grafo
 
@@ -90,6 +94,8 @@ node --test test/impact.test.mjs test/selection.test.mjs test/coverage.test.mjs
 ```
 
 ### Reversão
+
+Para voltar ao limite anterior de uma página também para as fixações, conclua ou cancele os trabalhos em trânsito e restaure o pacote web de [`776173e`](https://github.com/Personed/Counter/commit/776173ed250e5e5147e47fa2d5343ae1c4499b44). Reanalise os PRs afetados e confira as fixações indisponíveis. O ajuste dispensa migração de banco e atualização do executor.
 
 Para desfazer somente a otimização, restaure o pacote web da revisão `8f402d6` ou reverta a alteração da busca conjunta. A seleção e o formato dos índices são compatíveis.
 
