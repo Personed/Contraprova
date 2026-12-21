@@ -33,12 +33,18 @@ O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github
 
 ## Como funciona
 
-1. Crie um projeto e defina o contrato do seu adaptador em **Integrações**.
+1. Crie um projeto e defina o contrato do seu adaptador em **Integrações** na aba **IA e políticas**.
 2. Em **Regras**, escreva um exemplo ou peça uma sugestão à IA. Revise a entrada, a justificativa e o inteiro esperado. O titular aprova cada versão.
 3. Importe uma medição da CLI em **Execuções** ou agende o teste sobre os commits pelo **Executor**. A conexão com o GitHub App permite iniciar o processo pelos eventos de PR.
-4. Abra **Detalhes**. Veja as combinações mínimas com falha, os estados inconclusivos e a primeira ordem de ativação problemática. O Git usa uma ordem fixa em cada subconjunto. As ordens de ativação são simulações que consultam os estados medidos.
+4. Em **Visão geral**, abra **Investigar** ou **Ver medição**. Em **Execuções**, use os filtros de origem e resultado na página atual e abra **Detalhes**. Consulte as divergências, os estados inconclusivos ou toda a matriz. O Git usa uma ordem fixa em cada subconjunto. As ordens de ativação são simulações que consultam os estados medidos.
 5. Em **Execuções**, proteja o caso como regressão. Use uma prova posterior da mesma regra com a matriz completa aprovada, na mesma base e ordem de mudanças. Se alguma ocorrência veio do executor, a prova também precisa vir dele. Consulte o [roteiro de integridade](docs/unificacao/P0.md).
 6. Acompanhe auditorias de testes, uso por modelo, despesas de geração e custos declarados de retrabalho. A participação de um agente em uma combinação divergente indica onde investigar. A atribuição de responsabilidade exige revisão humana.
+
+### Investigar no laboratório
+
+Use **Testar no laboratório** para explorar a matriz da execução sem repetir o ensaio. O valor muda conforme as branches selecionadas. Para comparar o cálculo original com a correção do exemplo, escolha **Voltar ao exemplo**. A página pública `/lab` e o arquivo `Counter.html` também funcionam sem sessão. Um JSON aberto pelo botão **Importar JSON** do laboratório permanece no navegador. A opção **Importar relatório** do painel envia a medição ao projeto.
+
+A tecla `/` abre a busca de telas e regras fora dos campos de texto. No celular, o menu reúne a navegação e a troca de espaço.
 
 ## Quando abrir uma regressão
 
