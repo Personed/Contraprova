@@ -22,7 +22,11 @@ Uma comparação simples, em uma linha, sugere igualdade exata de inteiro ou boo
 
 Um limite explícito como `assert p95_ms <= 120` sugere [p95 de até 120 ms](DESEMPENHO-E-VISUAL.md). Duas medições de aquecimento, pelo menos 20 amostras e dispersão máxima de 20% são parâmetros iniciais editáveis. Preencha `platform`, `runtime` e `machine` com o ambiente real para salvar esse contrato. Um tempo no título do teste não define um orçamento.
 
-O assistente usa padrões de texto. Pode perder asserções complexas, confundir literais ou reconhecer testes desativados. Eventos, capturas visuais e comparações JSON exigem configuração manual. A entrada inicial identifica o teste pelo caminho e, quando aplicável, pela linha. Adapte-a ao executor antes de aprovar. Os [adaptadores de referência](../../adapters/README.md) calculam preço por quantidade. Para medir outro comportamento, prepare e valide um adaptador confiável fora das branches avaliadas. O assistente mantém a configuração do executor e não executa testes nem instala dependências.
+O assistente ignora comentários no fim da asserção e preserva a linha original. Por exemplo, `assert p95_ms <= 120  # ms` mantém o limite de 120 ms. Um `#` ou `//` dentro de um argumento entre aspas continua fazendo parte do argumento.
+
+Ao encontrar uma marca explícita como `it.skip(...)`, `@pytest.mark.skip`, `t.Skip(...)` ou `#[ignore]`, o assistente envia o arquivo inteiro para **Itens para conferir**, mesmo quando há testes ativos nele. Revise esses casos manualmente. A análise usa padrões de texto e pode perder asserções complexas, literais multilinha ou condições dinâmicas que desativam um teste.
+
+Eventos, capturas visuais e comparações JSON exigem configuração manual. A entrada inicial identifica o teste pelo caminho e, quando aplicável, pela linha. Adapte-a ao executor antes de aprovar. Os [adaptadores de referência](../../adapters/README.md) calculam preço por quantidade. Para medir outro comportamento, prepare e valide um adaptador confiável fora das branches avaliadas. O assistente mantém a configuração do executor e não executa testes nem instala dependências.
 
 ## Dados e repetição
 
@@ -30,7 +34,9 @@ O navegador lê localmente até 300 arquivos relevantes, com até 128 KiB por ar
 
 Ao salvar, o painel envia os campos da regra, o projeto, o destino escolhido e a origem declarada (`test`, `manifest`, `runtime`, `kind`, `line`). Os arquivos e a raiz local ficam no navegador. A API valida o formato da origem. Ela não verifica a existência do arquivo no Git. A origem explica a sugestão inicial mesmo que a regra tenha sido editada.
 
-Use a mesma raiz nas próximas leituras. Cada caminho é relativo a ela. No mesmo projeto, repetir uma proposta idêntica recupera a revisão existente, inclusive se arquivada. Uma nova leitura do mesmo teste preserva as edições já salvas. Uma substituição explícita pode criar outro rascunho para uma versão aprovada. Dois envios concorrentes para o mesmo teste e destino compartilham o rascunho. Se ele tiver outro destino e a mesma revisão, confira a regra existente antes de prosseguir.
+Use a mesma raiz nas próximas leituras. Cada caminho é relativo a ela. No mesmo projeto, uma nova leitura preserva a edição salva para o mesmo teste e destino. Dois envios concorrentes compartilham esse rascunho. A versão atual tem prioridade sobre uma revisão idêntica arquivada. Na ausência de uma versão atual, repetir uma proposta recusada recupera a revisão arquivada.
+
+Se houver uma regra ativa e uma substituição pendente para o teste, **Ver regra** abre a regra ativa. Para recuperar o rascunho, escolha a mesma versão a substituir na prévia. Se houver apenas uma substituição pendente, use **Ver substituição pendente**. Nesse caso, tentar salvar uma proposta independente gera um aviso de conflito (HTTP 409) e preserva as duas versões.
 
 ## Verificação e reversão
 
