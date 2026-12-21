@@ -11,7 +11,7 @@ import { client, mcpSite } from './mcp-client.mjs'
 import { pgOnly } from './postgres.mjs'
 import { openPanel, until } from './panel-helpers.mjs'
 
-function fixture(t) {
+function repository(t) {
   const dir = mkdtempSync(join(tmpdir(), 'counter-impact-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   git(dir, 'init', '-q')
@@ -24,6 +24,11 @@ function fixture(t) {
     git(dir, 'commit', '-qm', 'fixture')
     return git(dir, 'rev-parse', 'HEAD')
   }
+  return { dir, add, commit }
+}
+
+function fixture(t) {
+  const { dir, add, commit } = repository(t)
   add(
     'src/cart.js',
     "import { pay } from './pay.js'\nexport function total() { return pay() }\nbus.emit('order.created', payload)\napp.post('/cart', handler)\nconst extension = import(moduleName)\n// bus.emit('ignored')\nconst note = 'PRIVATE_TEST_MARKER'",
@@ -56,6 +61,119 @@ const approved = {
 }
 const paths = (snapshot, file) => traceImpact(snapshot, file, [approved])
 const target = (paths, label) => paths.find((p) => p.steps.at(-1).label === label)
+
+function competingImports(t) {
+  const { dir, add, commit } = repository(t)
+  add('tests/cart.test.js', "// teste da regra\nimport '../src/cart'")
+  add('src/cart/index.js', 'export const total = 1')
+  const base = collectImpact(dir, commit())
+  add('src/cart.ts', 'export const total = 2')
+  const sha = commit()
+  return { dir, commit, base, delta: collectImpact(dir, sha, base.sha) }
+}
+
+test('#45 · um import ambíguo preserva os dois caminhos até a regra com origem e incerteza', (t) => {
+  const { dir, base, delta } = competingImports(t)
+  const first = materialize(base)
+  const next = materialize(delta, first)
+  assert.deepEqual(
+    delta.files.map((f) => f.path),
+    ['src/cart.ts'],
+  )
+  assert.deepEqual(next, materialize(collectImpact(dir, delta.sha)))
+  const imports = paths(next, approved.test).filter((p) => p.steps.at(-1).kind === 'import')
+  assert.equal(imports.length, 1)
+  assert.equal(imports[0].steps[0].label, '../src/cart')
+  assert.equal(imports[0].uncertain, true)
+  for (const file of ['src/cart/index.js', 'src/cart.ts']) {
+    const hit = target(paths(next, file), approved.name)
+    assert.ok(hit, file)
+    assert.equal(hit.uncertain, true)
+    assert.equal(hit.steps[0].resolution, 'ambiguous')
+    assert.equal(hit.steps[0].specifier, '../src/cart')
+    assert.equal(hit.steps[0].at, approved.test)
+    assert.equal(hit.steps[0].line, 2)
+    assert.equal(hit.steps[0].uncertain, true)
+    assert.equal(hit.steps[1].uncertain, false)
+  }
+  assert.equal(target(paths(first, 'src/cart/index.js'), approved.name).uncertain, false)
+})
+
+test('#45 · o delta resolve o novo index sem reler o teste e invalida a última remoção', (t) => {
+  const { dir, commit, base, delta } = competingImports(t)
+  const previous = materialize(delta, materialize(base))
+  rmSync(join(dir, 'src/cart.ts'))
+  renameSync(join(dir, 'src/cart/index.js'), join(dir, 'src/cart/index.mjs'))
+  const moved = collectImpact(dir, commit(), delta.sha)
+  assert.deepEqual(
+    moved.files.map((f) => f.path),
+    ['src/cart/index.mjs'],
+  )
+  assert.deepEqual(moved.removed, ['src/cart.ts', 'src/cart/index.js'])
+  const next = materialize(moved, previous)
+  const rebuilt = materialize(collectImpact(dir, moved.sha))
+  for (const file of next.files) assert.deepEqual(paths(next, file.path), paths(rebuilt, file.path))
+  const hit = target(paths(next, 'src/cart/index.mjs'), approved.name)
+  assert.ok(hit)
+  assert.equal(hit.uncertain, false)
+  assert.equal(target(paths(next, approved.test), 'src/cart/index.mjs').uncertain, false)
+  rmSync(join(dir, 'src/cart/index.mjs'))
+  const removed = collectImpact(dir, commit(), moved.sha)
+  assert.deepEqual(removed.files, [])
+  const last = materialize(removed, next)
+  assert.deepEqual(last, materialize(collectImpact(dir, removed.sha)))
+  assert.equal(target(paths(last, approved.test), '../src/cart').uncertain, true)
+  assert.throws(() => paths(last, 'src/cart/index.mjs'), /fora desta revisão/)
+})
+
+test('#45 · import dinâmico de diretório não seleciona o arquivo vizinho e continua incerto', (t) => {
+  const { dir, add, commit } = repository(t)
+  add('src/lazy.ts', "const page = import('./cart/')")
+  add('src/cart.ts', '')
+  add('src/cart/index.mts', "import '../lazy'")
+  const snapshot = materialize(collectImpact(dir, commit()))
+  const hit = paths(snapshot, 'src/cart/index.mts').find((p) => p.steps[0].relation === 'lazyBy')
+  assert.ok(hit)
+  assert.equal(hit.uncertain, true)
+  assert.equal(hit.steps[0].label, 'src/lazy.ts')
+  assert.equal(target(paths(snapshot, 'src/cart.ts'), 'src/lazy.ts'), undefined)
+  assert.equal(target(paths(snapshot, 'src/cart/index.mts'), 'src/cart/index.mts'), undefined)
+})
+
+test('#45 · mod de Rust respeita o diretório do módulo pai e encontra mod.rs', (t) => {
+  const { dir, add, commit } = repository(t)
+  add('src/lib.rs', 'pub mod shop;')
+  add('src/shop.rs', 'mod price;')
+  add('src/price.rs', 'pub fn unrelated() {}')
+  add('src/shop/price/mod.rs', 'pub fn total() {}')
+  const snapshot = materialize(collectImpact(dir, commit()))
+  assert.equal(target(paths(snapshot, 'src/price.rs'), 'src/shop.rs'), undefined)
+  const hit = target(paths(snapshot, 'src/shop/price/mod.rs'), 'src/lib.rs')
+  assert.ok(hit)
+  assert.deepEqual(
+    hit.steps.map((step) => step.at),
+    ['src/shop.rs', 'src/lib.rs'],
+  )
+  assert.equal(hit.uncertain, false)
+})
+
+test('#45 · substituição de extensão em TypeScript é incerta e cede ao destino explícito', (t) => {
+  const { dir, add, commit } = repository(t)
+  add('src/api.ts', "import './cart.js'")
+  add('src/cart.ts', '')
+  add('src/client.js', "import './cart.js'")
+  const base = materialize(collectImpact(dir, commit()))
+  const hit = target(paths(base, 'src/cart.ts'), 'src/api.ts')
+  assert.ok(hit)
+  assert.equal(hit.uncertain, true)
+  assert.equal(hit.steps[0].resolution, 'substitution')
+  assert.equal(hit.steps[0].specifier, './cart.js')
+  assert.equal(target(paths(base, 'src/cart.ts'), 'src/client.js'), undefined)
+  add('src/cart.js', '')
+  const exact = materialize(collectImpact(dir, commit(), base.sha), base)
+  assert.equal(target(paths(exact, 'src/cart.js'), 'src/api.ts').uncertain, false)
+  assert.equal(target(paths(exact, 'src/cart.ts'), 'src/api.ts'), undefined)
+})
 
 test('#45 · Git, ciclos, origem e integrações. Import dinâmico mantém a incerteza', (t) => {
   const { full } = fixture(t)
@@ -220,7 +338,37 @@ test('#45 · MCP e painel usam o mesmo projeto, os mesmos caminhos e a mesma rev
   const other = await owner.request('project', { name: 'Sem catálogo' })
   const outsider = client(root, (await create('leitor', 'read', other.id)).key)
   await outsider.tool('get_project_context', { impact }, 404)
+  const { base, delta } = competingImports(t)
+  await action('impact', { index: base })
+  await action('impact', { index: delta })
+  const query = { sha: delta.sha, file: 'src/cart.ts', kind: 'rule' }
+  const uncertain = await m.tool('get_project_context', { impact: query })
+  const api = await owner.request(route(p.id, query.sha, query.file) + '&kind=rule')
+  assert.deepEqual(uncertain.impact.paths, api.paths)
+  assert.equal(uncertain.impact.paths.length, 1)
+  assert.equal(uncertain.impact.paths[0].steps[0].resolution, 'ambiguous')
+  assert.equal(uncertain.impact.paths[0].uncertain, true)
 })
+
+test('#45 · painel explica o import ambíguo na etapa que chega ao teste', async (t) => {
+  const { root, owner, action } = await site(t)
+  const { base, delta } = competingImports(t)
+  const { id } = await action('rule', rule)
+  await action('decide', { ruleId: id, status: 'approved' })
+  await action('impact', { index: base })
+  await action('impact', { index: delta })
+  const { q } = await openPanel(t, root, owner, root + '/#auditoria')
+  q('[data-act=impact]').click()
+  await until(() => q('[name=impactSha]')?.value === delta.sha)
+  const path = q('.impact-path')
+  assert.ok(path)
+  assert.match(path.textContent, /Total do carrinho/)
+  assert.match(path.textContent, /Incerto/)
+  assert.match(path.textContent, /mais de um destino/i)
+  assert.match(path.textContent, /\.\.\/src\/cart/)
+  assert.match(path.textContent, /tests\/cart\.test\.js · linha 2/)
+})
+
 test('#45 · painel importa um índice, explica o caminho, sinaliza incerteza e alterna as revisões', async (t) => {
   const { root, owner, action, browser } = await site(t)
   const { full, delta } = fixture(t)
