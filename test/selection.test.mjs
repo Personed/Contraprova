@@ -336,3 +336,40 @@ test('#46 · limites de política não migram para outro vínculo e entradas des
   await f.action('disconnect')
   assert.equal((await f.state()).current.selection, undefined)
 })
+
+test('#46 · página cheia sem o alvo, troca concorrente e escolha idêntica em três ordens', async (t) => {
+  const f = await fixture(t)
+  batch(f, 101)
+  change(f, 101, 'src/1.js')
+  const page = f.prs.slice(1)
+  f.remote.list = page
+  const changes = f.remote.files[101]
+  Object.defineProperty(f.remote.files, 101, {
+    configurable: true,
+    get() {
+      f.prs[0].head.sha = 'f'.repeat(40)
+      delete f.remote.files[101]
+      f.remote.files[101] = changes
+      return changes
+    },
+  })
+  await f.pull()
+  await f.api.github.tick()
+  assert.equal((await f.state()).usage, 0)
+  await f.api.github.tick(Date.now() + 90000)
+  const before = await f.claim()
+  assert.deepEqual(numbers(before), [1, 101, 2, 3, 4])
+  const reference = (await f.state()).jobs[0].checks
+  assert.equal(reference.partial, true)
+  assert.equal(reference.excluded.length, 96)
+  f.remote.list = page.toReversed()
+  const next = await analyze(f, 'synchronize')
+  assert.deepEqual(next.heads, before.heads)
+  assert.deepEqual((await f.state()).jobs[0].checks.selection, reference.selection)
+  f.remote.list = Array.from({ length: 100 }, (_, i) => page[(i * 41 + 27) % 100])
+  await f.complete(next)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  assert.match(f.checks.at(-1).output.summary, /lista parcial de PRs/)
+  assert.equal((await f.state()).usage, 2)
+})
