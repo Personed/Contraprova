@@ -1,4 +1,3 @@
-import { trial } from './trial.mjs'
 import { verifyOnce } from './verify.mjs'
 import { randomBytes } from 'node:crypto'
 import { Pool } from 'pg'
@@ -57,7 +56,6 @@ async function start() {
     console.log('Homologação 71 pronta. Convites ativos, cobrança desligada.'),
   )
   diagnoseLab(api).catch((e) => console.warn('Diagnóstico do App pendente', safe(e)))
-  trial(api, settings, secret, db).catch(() => console.warn('Ensaio dinâmico não iniciado.'))
   process.once('SIGTERM', () => {
     server.close(async () => {
       await api.close()
