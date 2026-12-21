@@ -62,6 +62,22 @@ const { chromium } = require('playwright')
       await page.goto(root)
       await page.getByText('Primeiros passos').first().waitFor()
       await measure('guia')
+      await page.goto(root + '/#integracoes')
+      await page.getByRole('button', { name: 'IA e políticas' }).click()
+      const settings = page.locator('form[data-action=settings]')
+      await settings.locator('[name=budget]').selectOption('3')
+      await settings.locator('[name=pinned]').fill('#12')
+      await settings.locator('[name=excluded]').fill('15, 17')
+      await settings.locator('[name=reason]').fill('Conferir o contrato')
+      await settings.getByRole('button', { name: 'Salvar configurações' }).click()
+      await settings.locator('[name=pinned][value="12"]').waitFor()
+      assert.deepEqual((await state()).current.selection, {
+        budget: 3,
+        pinned: [12],
+        excluded: [15, 17],
+        reason: 'Conferir o contrato',
+      })
+      await measure('seleção de PRs')
       const { id: ruleId } = await action('rule', rule)
       await action('decide', { ruleId, status: 'approved' })
       const report = sample(false)

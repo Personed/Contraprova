@@ -66,4 +66,31 @@ node --test test/selection.test.mjs test/checks.test.mjs test/integrations.test.
 
 O lote sintético de oito PRs seleciona #1, #8, #7, #6 e #2. A #8 compartilha uma regra, a #7 um evento e a #6 um arquivo. A #2 desempata por número. O ensaio de página cheia coloca o alvo fora das cem candidatas e testa a troca de commit durante a leitura. A suíte inclui mudança de base, publicação e edição no painel. A variante PostgreSQL usa `CP_TEST_POSTGRES` em uma base descartável com pgvector.
 
+### Custo da consulta ao grafo
+
+O Counter monta o grafo da base uma vez por seleção e usa uma busca em largura com todas as origens de cada PR. Cada revisão de uma candidata tem seu próprio grafo. A busca considera até oito etapas a partir de cada arquivo e preserva a preferência por evidência estática. O servidor descarta os grafos ao fim da seleção. A consulta de caminhos individuais continua disponível em **Impacto por revisão**.
+
+O [benchmark de seleção](../../scripts/bench-selection.mjs) mede o cálculo local. Usa oito PRs com 100 caminhos alterados por PR e um índice sintético de 500 arquivos com 5.000 referências por revisão. O armazenamento e as respostas do GitHub são simulados em memória. Uma rodada de aquecimento precede cinco medições.
+
+| Revisão | Medições em ms | Mediana |
+| --- | --- | ---: |
+| [8f402d6](https://github.com/Personed/Counter/commit/8f402d666080049f8860d91a5719f1f34b089ff8) | 2968, 2899, 2892, 2992, 2935 | 2935 ms |
+| Busca conjunta | 49, 37, 29, 59, 30 | 37 ms |
+
+Em Linux com Node.js 24.24.0, as duas versões selecionaram `[1, 2, 8, 3, 7]` e produziram o mesmo resumo SHA-256 de todas as decisões e pontuações. Os tempos variam por máquina e não incluem o executor, o banco ou a rede.
+
+Para comparar em um clone com a revisão anterior disponível, faça a leitura dos dois diretórios com o mesmo script. Confira se o campo `digest` coincide antes de comparar `medianMs`.
+
+```sh
+git worktree add --detach ../counter-base-selecao 8f402d666080049f8860d91a5719f1f34b089ff8
+node scripts/bench-selection.mjs ../counter-base-selecao
+node scripts/bench-selection.mjs
+git worktree remove ../counter-base-selecao
+node --test test/impact.test.mjs test/selection.test.mjs test/coverage.test.mjs
+```
+
+### Reversão
+
+Para desfazer somente a otimização, restaure o pacote web da revisão `8f402d6` ou reverta a alteração da busca conjunta. A seleção e o formato dos índices são compatíveis.
+
 Para restringir o próximo ensaio ao alvo, desligue a combinação de PRs. Para voltar ao algoritmo anterior, limpe as listas, restaure o orçamento de cinco vagas e salve. Conclua ou cancele os trabalhos em trânsito antes de restaurar o pacote web da [revisão anterior](https://github.com/Personed/Counter/commit/6c22dea8b050a0c4ebf969216ee67ac81215f9d2). Solicite nova análise dos PRs em aberto. A reversão preserva as provas e os índices, sem migração de banco nem alteração do executor.
