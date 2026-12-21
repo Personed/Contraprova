@@ -1,5 +1,7 @@
 # Plano de execução · v1.0 Comercial
 
+> Histórico da v1.0. Consulte o [plano da v1.1 à v2.0](../ROADMAP.md) para o escopo vigente.
+
 [SDD](SDD.md) · [Cenários P0](P0.md) · [Validação](VALIDACAO.md) · [Milestones](https://github.com/Personed/Counter/milestones) · [Decisão de lançamento](https://github.com/Personed/Counter/issues/26)
 
 **M0, M2 e M3 encerrados.** A [PR #27](https://github.com/Personed/Counter/pull/27) concluiu #1, #2 e #3 com [CI verde na main](https://github.com/Personed/Counter/actions/runs/50561117060). A [PR #28](https://github.com/Personed/Counter/pull/28) concluiu #9, #7 e #8 com [CI verde na main](https://github.com/Personed/Counter/actions/runs/50562702654). A [PR #29](https://github.com/Personed/Counter/pull/29) concluiu #10 a #13 do [M3](M3.md) com [CI verde na main](https://github.com/Personed/Counter/actions/runs/50565015334). Se um P0 reabrir, interromper a entrega da versão.
@@ -88,16 +90,18 @@ As 14 issues abaixo ficam em P2. Nenhuma é pré-requisito direto ou indireto da
 - [#17 · Detectar remoção e enfraquecimento de testes embutidos em Krygo](https://github.com/Personed/Counter/issues/17)
 - [#18 · Vincular o primeiro efeito divergente à matriz e proteger as gravações](https://github.com/Personed/Counter/issues/18)
 
-### [M5 · Pós-v1 — Experiência e piloto ampliado](https://github.com/Personed/Counter/milestone/6)
+- [#24 · Avaliar o piloto ampliado com Krygo após a retomada do M4](https://github.com/Personed/Counter/issues/24)
+
+### [v1.1 · Instalação, revisão e operação](https://github.com/Personed/Counter/milestone/6)
 
 - [#19 · Oferecer instalação guiada e configuração única por projeto](https://github.com/Personed/Counter/issues/19)
 - [#20 · Construir a revisão da entrega com decisão, matriz e comparação da correção](https://github.com/Personed/Counter/issues/20)
 - [#21 · Garantir atendimento da fila e medir o custo de cada etapa](https://github.com/Personed/Counter/issues/21)
 - [#22 · Reduzir preparações repetidas sem perder cobertura ou detecção de instabilidade](https://github.com/Personed/Counter/issues/22)
 - [#23 · Ensaiar atualização, restauração e reversão das integrações](https://github.com/Personed/Counter/issues/23)
-- [#24 · Avaliar o piloto ampliado com Krygo após a retomada do M4](https://github.com/Personed/Counter/issues/24)
+- [#39 · Validar o candidato e a paridade de publicação](https://github.com/Personed/Counter/issues/39)
 
-A #24 decide se o piloto posterior merece ampliação. A única decisão sobre a primeira versão comercial é a #26.
+O piloto opcional #24 permanece no M4. A decisão comercial da v1.0 foi registrada em #26.
 
 ## Como registrar a conclusão
 
