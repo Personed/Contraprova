@@ -1,0 +1,284 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { catalog, format } from '../lib/impact.mjs'
+import { fixture, oldBase, newBase } from './checks-fixture.mjs'
+import { openPanel, until } from './panel-helpers.mjs'
+import { isolatedPostgres, pgOnly } from './postgres.mjs'
+
+function batch(f, count = 8) {
+  for (let number = 3; number <= count; number++) {
+    const pr = structuredClone(f.prs[0])
+    pr.number = number
+    pr.head.sha = number.toString(16).padStart(40, '0')
+    f.prs.push(pr)
+  }
+  f.remote.files = {}
+  for (const pr of f.prs) change(f, pr.number, 'src/' + pr.number + '.js')
+}
+function change(f, number, ...names) {
+  f.prs[number - 1].changed_files = names.length
+  f.remote.files[number] = names.map((filename) => ({ filename, patch: '+const x=1' }))
+}
+async function index(f, sha, entries) {
+  const files = Object.entries(entries).map(([path, facts], i) => ({
+    path,
+    facts,
+    blob: String(i + 1).padStart(40, '0'),
+  }))
+  await f.action('impact', {
+    index: { format, sha, files, base: null, removed: [], catalog: catalog(files) },
+  })
+}
+const numbers = (job) => job.heads.map((h) => h.pr)
+async function analyze(f, event = 'opened') {
+  await f.pull(0, event)
+  await f.drain()
+  const job = await f.claim()
+  assert.ok(job.id)
+  return job
+}
+const policy = (changes = {}) => ({
+  budget: 3,
+  pinned: [5],
+  excluded: [8],
+  reason: 'Validar a correção do total',
+  ...changes,
+})
+const detail = (selection, pr) => selection.candidates.find((x) => x.pr === pr)
+
+test('#46 · oito PRs, contrato distante, recurso, código, desempate e ordem independente da lista', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  change(f, 1, 'src/cart.js', 'src/pay.js', 'src/common.js')
+  change(f, 6, 'src/common.js')
+  change(f, 7, 'src/order.js')
+  change(f, 8, 'src/coupon.js')
+  const { id } = await f.action('rule', {
+    name: 'Preço',
+    unit: 'centavos',
+    input: { test: 'test/price.js' },
+    expected: 1,
+  })
+  await f.action('decide', { ruleId: id, status: 'approved' })
+  await index(f, oldBase, {
+    'src/cart.js': [],
+    'src/coupon.js': [],
+    'test/price.js': [
+      ['import', '../src/cart.js', 1],
+      ['import', '../src/coupon.js', 2],
+    ],
+    'src/pay.js': [['emit', 'order.created', 1]],
+    'src/order.js': [['listen', 'order.created', 1]],
+  })
+  const first = await analyze(f)
+  assert.deepEqual(numbers(first), [1, 8, 7, 6, 2])
+  const { checks } = (await f.state()).jobs[0]
+  assert.deepEqual(checks.excluded, [3, 4, 5])
+  const s = checks.selection
+  assert.equal(s.budget, 5)
+  assert.equal(s.states, 32)
+  assert.equal(detail(s, 8).contracts, 1)
+  assert.equal(detail(s, 7).resources, 1)
+  assert.equal(detail(s, 6).files, 1)
+  assert.equal(detail(s, 3).decision, 'budget')
+  assert.match(f.checks[0].output.summary, /#8.*contrato/i)
+  assert.doesNotMatch(JSON.stringify(s), /order\.created|price\.js|const x/)
+  f.remote.list = f.prs.toReversed()
+  const second = await analyze(f, 'synchronize')
+  assert.deepEqual(second.heads, first.heads)
+  assert.deepEqual((await f.state()).jobs[0].checks.selection, s)
+  await f.complete(first, 409)
+})
+
+test('#46 · um mínimo confirmado do executor tem prioridade sobre coincidência de arquivo', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  f.remote.list = [f.prs[0], f.prs[2], f.prs[7]]
+  const old = await analyze(f)
+  assert.deepEqual(numbers(old), [1, 3, 8])
+  await f.complete(old, 200, { 5: 900 })
+  await f.drain()
+  delete f.remote.list
+  change(f, 7, 'src/1.js')
+  const job = await analyze(f, 'synchronize')
+  assert.deepEqual(numbers(job), [1, 8, 7, 2, 3])
+  const { selection } = (await f.state()).jobs[0].checks
+  assert.equal(detail(selection, 8).history, 1)
+  assert.equal(detail(selection, 3).history, 0)
+  // O novo resultado não pode mudar a escolha da própria execução.
+  f.remote.list = f.prs.toReversed()
+  await f.complete(job, 200, { 17: 600 })
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'failure')
+  assert.match(f.checks.at(-1).output.summary, /#8.*histórico/i)
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#46 · os dois SHAs do grafo, o nome anterior e as incertezas contam sem divulgar o patch', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  change(f, 8, 'src/new.js')
+  f.remote.files[8][0].previous_filename = 'src/1.js'
+  f.remote.files[8][0].patch = '+const PRIVATE_PATCH = 99'
+  await index(f, oldBase, { 'src/1.js': [['table', 'orders', 1]] })
+  await index(f, f.prs[6].head.sha, { 'src/7.js': [['table', 'orders', 2]] })
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1, 7, 8, 2, 3])
+  const { selection } = (await f.state()).jobs[0].checks
+  assert.equal(detail(selection, 7).uncertain, true)
+  assert.equal(detail(selection, 8).files, 1)
+  assert.doesNotMatch(JSON.stringify(await f.state()), /PRIVATE_PATCH/)
+  assert.match(f.checks[0].output.summary, /incert/i)
+})
+
+test('#46 · orçamento, fixação e exclusão prevalecem, preservam o alvo e invalidam gerações', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  change(f, 8, 'src/1.js')
+  const first = await analyze(f)
+  await f.action('settings', { selection: policy({ excluded: [8, 1] }) })
+  await f.complete(first, 409)
+  await f.drain()
+  const job = await f.claim()
+  assert.deepEqual(numbers(job), [1, 5, 2])
+  const { checks } = (await f.state()).jobs[0]
+  assert.deepEqual(checks.excluded, [3, 4, 6, 7, 8])
+  assert.equal(detail(checks.selection, 5).decision, 'pinned')
+  assert.equal(detail(checks.selection, 8).decision, 'excluded')
+  assert.equal(checks.selection.states, 8)
+  await f.action('settings', { selection: policy({ excluded: [1, 8] }) })
+  await f.complete(job)
+  await f.drain()
+  const published = f.checks.at(-1)
+  assert.equal(published.conclusion, 'success')
+  assert.match(published.output.summary, /orçamento.*3.*8 estados/i)
+  assert.match(published.output.summary, /#5.*fixad/i)
+  assert.match(published.output.summary, /#8.*exclu/i)
+  assert.doesNotMatch(published.output.summary, /Validar a correção/)
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#46 · só o titular pode configurar listas válidas e justificadas dentro do orçamento', async (t) => {
+  const f = await fixture(t)
+  for (const invalid of [
+    { budget: 0 },
+    { budget: 6 },
+    { budget: 1.5 },
+    { pinned: [1, 2, 3] },
+    { pinned: [8] },
+    { excluded: [2, 2] },
+    { pinned: ['2'] },
+    { excluded: [-1] },
+    { reason: '  ' },
+    { reason: 'a\nb' },
+  ])
+    await f.action('settings', { selection: policy(invalid) }, 400)
+  const guest = f.browser()
+  await guest.signup('editor', (await f.action('invite', { role: 'editor' })).code)
+  await guest.request('settings', { project: f.p.id, selection: policy() }, 403)
+  await f.action('settings', { selection: policy({ pinned: [42] }), parallel: false })
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1])
+  assert.equal((await f.state()).jobs[0].checks.selection.states, 2)
+  assert.equal(
+    f.calls.some(([, path]) => path.endsWith('/pulls')),
+    false,
+  )
+})
+
+async function changedBase(t, store) {
+  const f = await fixture(t, store)
+  batch(f)
+  await index(f, oldBase, { 'src/1.js': [['route', '/cart', 1]], 'src/8.js': [['request', '/cart', 2]] })
+  await index(f, newBase, { 'src/1.js': [['route', '/pay', 1]], 'src/6.js': [['request', '/pay', 2]] })
+  const before = await analyze(f)
+  assert.deepEqual(numbers(before), [1, 8, 2, 3, 4])
+  await f.complete(before)
+  f.move()
+  await f.push()
+  await f.drain()
+  const after = await f.claim()
+  assert.equal(after.base, newBase)
+  assert.deepEqual(numbers(after), [1, 6, 2, 3, 4])
+  assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+  f.remote.list = f.prs.toReversed()
+  await f.complete(after)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  assert.equal((await f.state()).usage, 2)
+}
+test('#46 · mudar a base cancela a escolha e refaz os vínculos do SHA correto', (t) => changedBase(t))
+test('#46 · PostgreSQL preserva a nova seleção até a publicação do Check', pgOnly, async (t) => {
+  const { connect } = await isolatedPostgres(t)
+  await changedBase(t, await connect())
+})
+
+for (const notify of [true, false]) {
+  test(
+    '#46 · uma candidata antes fora da matriz muda de SHA ' + (notify ? 'com evento' : 'sem aviso'),
+    async (t) => {
+      const f = await fixture(t)
+      batch(f)
+      const first = await analyze(f)
+      assert.deepEqual(numbers(first), [1, 2, 3, 4, 5])
+      await f.complete(first)
+      if (notify) await f.drain()
+      f.prs[7].head.sha = 'e'.repeat(40)
+      change(f, 8, 'src/1.js')
+      if (notify) await f.pull(7, 'synchronize')
+      await f.drain()
+      const { jobs } = await f.state()
+      const replacement = jobs.find((j) => j.checks.pr === 1 && j.id !== first.id)
+      assert.ok(replacement)
+      assert.deepEqual(numbers(replacement), [1, 8, 2, 3, 4])
+      assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+    },
+  )
+}
+
+test('#46 · fixar não contorna a base, a origem, o rascunho nem a unicidade dos commits', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  f.prs[1].draft = true
+  f.prs[2].head.repo.id = 1111
+  f.prs[3].head.sha = oldBase
+  f.prs[5].head.sha = f.prs[7].head.sha
+  f.prs[6].base.ref = 'dev'
+  await f.action('settings', { selection: policy({ budget: 5, pinned: [2, 3, 4, 8], excluded: [] }) })
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1, 8, 5])
+  const { selection, excluded } = (await f.state()).jobs[0].checks
+  assert.deepEqual(excluded, [4, 6])
+  assert.deepEqual(selection.unavailable, [2, 3, 4])
+  assert.equal(detail(selection, 6).decision, 'duplicate')
+  assert.ok(!f.calls.some(([, path]) => /\/pulls\/(2|3|4|7)\/files/.test(path)))
+})
+
+test('#46 · painel grava a política e detalha orçamento, motivo e candidatas que ficaram de fora', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#integracoes')
+  q('[data-value=provider]').click()
+  const form = q('form[data-action=settings]')
+  assert.ok(form.elements.budget)
+  form.elements.budget.value = '3'
+  form.elements.pinned.value = '#5'
+  form.elements.excluded.value = '8, 7'
+  form.elements.reason.value = 'Conferir <bloco> de preços'
+  form.requestSubmit()
+  await until(() => !form.isConnected || form.querySelector('.form-error').textContent)
+  assert.equal(form.querySelector('.form-error').textContent, '')
+  assert.deepEqual(
+    (await f.state()).current.selection,
+    policy({ excluded: [7, 8], reason: 'Conferir <bloco> de preços' }),
+  )
+  const job = await analyze(f)
+  assert.deepEqual(numbers(job), [1, 5, 2])
+  const audit = await openPanel(t, f.root, f.owner, f.root + '/#auditoria')
+  const view = audit.q('#view')
+  assert.match(view.textContent, /orçamento.*3.*8 estados/i)
+  assert.match(view.textContent, /Conferir <bloco> de preços/)
+  assert.equal(view.querySelector('bloco'), null)
+  assert.match(view.textContent, /#5.*fixad/i)
+  assert.match(view.textContent, /#8.*exclu/i)
+})
