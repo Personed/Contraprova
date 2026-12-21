@@ -1,5 +1,7 @@
 import { JSDOM } from 'jsdom'
 import assert from 'node:assert/strict'
+import { mountLab } from '../web/app.mjs'
+import * as results from '../client/results.mjs'
 import * as matrix from '../lib/matrix.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -28,12 +30,12 @@ export async function openPanel(t, root, owner, url = root, prepare = () => {}) 
   }
   // O fetch do Node só aceita sinais do AbortController do mesmo ambiente.
   w.AbortController = AbortController
-  w.fetch = (path, opts) =>
+  w.fetch = (path, opts = {}) =>
     fetch(root + path, { ...opts, headers: { ...opts.headers, cookie: owner.cookie } })
-  Object.assign(w, matrix)
+  Object.assign(w, matrix, results, { mountLab })
   prepare(w)
   const code = await fetch(root + '/console.mjs').then((r) => r.text())
-  w.eval(code.replace(/^import [^\n]+/m, ''))
+  w.eval(code.replace(/^import [^\n]+/gm, ''))
   await until(() => q('#view'))
   return { w, q }
 }

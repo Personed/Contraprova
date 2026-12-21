@@ -9,7 +9,11 @@ import { projectRequest } from './platform/mcp.mjs'
 import { dispatch, versions } from './lib/agent.mjs'
 const load = (path) => readFileSync(new URL(path, import.meta.url))
 const examples = JSON.parse(load('./web/demo.json'))
+const fonts = ['inter-latin-400-normal', 'inter-latin-700-normal', 'dm-mono-latin-400-normal']
 const pages = new Map([
+  ...fonts.map((name) => ['/fonts/' + name + '.woff2', ['font/woff2', load('./client/fonts/' + name + '.woff2')]]),
+  ['/theme.css', ['text/css', load('./client/theme.css')]],
+  ['/results.mjs', ['text/javascript', load('./client/results.mjs')]],
   ['/', ['text/html', load('./client/index.html')]],
   ['/console.css', ['text/css', load('./client/console.css')]],
   ['/console.mjs', ['text/javascript', load('./client/console.mjs')]],
@@ -26,7 +30,7 @@ export function makeServer({ api, token = process.env.MCP_TOKEN, origin = proces
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+      "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
     )
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -49,7 +53,10 @@ export function makeServer({ api, token = process.env.MCP_TOKEN, origin = proces
     if (['GET', 'HEAD'].includes(req.method)) {
       if (pages.has(path)) {
         const [type, body] = pages.get(path)
-        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8', 'Content-Length': body.length })
+        res.writeHead(200, {
+          'Content-Type': type.startsWith('font/') ? type : type + '; charset=utf-8',
+          'Content-Length': body.length,
+        })
         return res.end(req.method === 'HEAD' ? undefined : body)
       }
       if (path === '/healthz') {

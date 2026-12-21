@@ -1,8 +1,18 @@
-import { analyze, code, size, FORMAT } from '/lib/matrix.mjs'
+import { mountLab } from '/app.mjs'
+import { code, size, FORMAT } from '/lib/matrix.mjs'
+import { number, difference, measurement, trend } from '/results.mjs'
 const el = (id) => document.getElementById(id)
 const app = el('app'),
   dlg = el('dialog')
 const iconPaths = {
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  passed: 'M3 12a9 9 0 1 1 18 0a9 9 0 1 1-18 0 M8 12l3 3 5-6',
+  bad: 'M12 3L2 21h20z M12 10v4m0 3h.01',
+  pending: 'M3 12a9 9 0 1 1 18 0a9 9 0 1 1-18 0 M12 7v5l3 2',
+  search: 'M3 10a7 7 0 1 1 14 0a7 7 0 1 1-14 0M15 15l6 6',
+  box: 'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10',
+  download: 'M12 3v12m-5-5 5 5 5-5M3 15v6h18v-6',
+
   home: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   runs: 'M4 12h4l3-8 4 16 3-8h3',
   rules: 'M6 4h12v17H6z M9 4V2h6v2 M9 12l2 2 4-5',
@@ -25,17 +35,12 @@ const iconPaths = {
 const icon = (name, w = 18) =>
   `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`
 const edition = 'Counter · v1.0.1 Comercial'
-const brand = `<div class="brand" title="${edition}"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c3f696"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#153a31" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Counter</div>`
-const art = `<svg class="hero-art" viewBox="0 0 490 180" fill="none" role="img" aria-label="Três mudanças convergem. Uma etapa diverge e outra mantém a regra."><g stroke-width="2.8" stroke-linecap="round"><path stroke="#619a85" d="M18 92H452M42 92Q66 92 93 48T151 12H194Q224 12 246 52T292 92"/><path stroke="#bbef8f" d="M18 92H54C108 92 92 162 154 162H312C368 162 363 92 412 92H472"/><path stroke="#ff976b" d="M194 12Q224 12 246 52T292 92H339" stroke-dasharray="6 6"/></g><g stroke="#bff28d" stroke-width="3" fill="#153833">${[
-  [18, 92],
-  [153, 162],
-  [312, 162],
-  [473, 92],
-]
-  .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="8"/>`)
-  .join(
-    '',
-  )}</g><circle cx="193" cy="12" r="8" fill="#1a5145" stroke="#93c5ad" stroke-width="3"/><circle cx="337" cy="92" r="17" fill="#ff9a76"/><path d="m331 86 12 12m-12 0 12-12" stroke="#5f2418" stroke-width="3"/><g font-size="13" font-family="monospace" fill="#b6dacb"><text x="6" y="70">base</text><text x="290" y="59" fill="#ffac8d">2.500</text><text x="201" y="148" fill="#c3f696">1.200 tokens</text></g></svg>`
+const brand = `<div class="brand" title="${edition}"><svg viewBox="0 0 36 36" width="28" height="28" fill="#ff7529" aria-hidden="true"><path d="M18 1.8 35 10.5 18 19.2 1 10.5zM1 18l4.8-2.45L18 21.8l12.2-6.25L35 18l-17 8.7zM1 25.5l4.8-2.45L18 29.3l12.2-6.25L35 25.5l-17 8.7z"/></svg>Counter</div>`
+const art = `<figure class="login-chart"><figcaption class="between">Cobrança por geração <small>Exemplo</small></figcaption><svg viewBox="0 0 440 174" role="img" aria-label="Exemplo. A cobrança sobe de 1.200 para 2.500 tokens e volta a 1.200 na versão final.">
+<defs><linearGradient id="peak" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff7529" stop-opacity=".4"/><stop offset="1" stop-color="#ff7529" stop-opacity="0"/></linearGradient></defs>
+<path stroke="#444" stroke-dasharray="4 4" d="M10 42H430M10 89H430M10 136H430"/>
+<path fill="url(#peak)" d="M174 136L254 42L334 136Z"/><path fill="none" stroke="#ff7529" stroke-width="2.5" d="M26 136H174L254 42L334 136H414"/>
+<circle cx="254" cy="42" r="5" fill="#ff7529"/><text x="230" y="23" class="accent">2.500</text><text x="15" y="120">1.200</text><text x="375" y="120">1.200</text></svg></figure>`
 const h = (v) =>
   String(v ?? '').replace(
     /[&<>"']/g,
@@ -62,7 +67,10 @@ const statuses = {
   editor: 'Editor',
   owner: 'Titular',
 }
-const tag = (s, cls = '') => `<span class="tag ${cls}">${h(s)}</span>`
+const tag = (s, cls = '') => {
+  const symbol = { good: 'passed', bad: 'bad', warn: 'pending' }[cls]
+  return `<span class="tag ${cls}">${symbol ? icon(symbol, 15) : ''}${h(s)}</span>`
+}
 const status = (s) =>
   tag(
     statuses[s] || s,
@@ -75,9 +83,7 @@ const status = (s) =>
           : '',
   )
 const runStatus = (s) =>
-  s.status === 'failed-base' && s.finalPassed
-    ? tag('Base divergente · final passou', 'warn')
-    : status(s.status)
+  s.status === 'failed-base' && s.finalPassed ? tag('Base divergente · final passou', 'warn') : status(s.status)
 const btn = (k, t, cls = '', id = '', ic = '') =>
   `<button type="button" class="btn ${cls}" data-act="${k}" data-id="${h(id)}">${ic ? icon(ic, 16) : ''}${h(t)}</button>`
 const link = (k, t, id = '') =>
@@ -97,7 +103,7 @@ const row = (main, sub, right = '') =>
 const form = (action, content, label, id = '') =>
   `<form data-action="${action}" data-id="${h(id)}">${content}<p class="form-error" role="alert"></p><button class="btn" type="submit">${label}</button></form>`
 const table = (heads, rows) =>
-  `<div class="table"><table><thead><tr>${heads.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map((c) => '<tr>' + c.map((x) => `<td>${x}</td>`).join('') + '</tr>').join('')}</tbody></table></div>`
+  `<div class="table"><table><thead><tr>${heads.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${rows.map((c) => '<tr>' + c.map((x, i) => `<td data-label="${h(heads[i])}">${x}</td>`).join('') + '</tr>').join('')}</tbody></table></div>`
 const empty = (ic, title, sub, action = '') =>
   `<div class="empty"><span class="ico">${icon(ic, 26)}</span><h3>${title}</h3><p>${sub}</p>${action}</div>`
 const card = (title, body, act = '') =>
@@ -109,6 +115,7 @@ const pages = {
   inicio: ['home', 'Visão geral'],
   execucoes: ['runs', 'Execuções'],
   regras: ['rules', 'Regras'],
+  laboratorio: ['lab', 'Laboratório'],
   auditoria: ['review', 'Auditoria'],
   fila: ['jobs', 'Executor'],
   agentes: ['agent', 'Agentes e custos'],
@@ -116,9 +123,12 @@ const pages = {
   equipe: ['team', 'Equipe'],
   planos: ['bill', 'Planos'],
 }
-const section = () => (Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'inicio')
+const detail = () => location.hash.match(/^#(execucoes|laboratorio)\/([a-f0-9]{24})\/([a-f0-9]{24})$/)
+const section = () =>
+  detail()?.[1] || (Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'inicio')
 const checkoutReturn = section() === 'planos' && new URLSearchParams(location.search).get('checkout')
 if (checkoutReturn) history.replaceState(null, '', '/#planos')
+const selectedPanels = new Map()
 let session,
   data,
   p,
@@ -129,7 +139,12 @@ let session,
   offset = 0,
   confirmation,
   timer,
-  activeRun
+  activeRun,
+  unmountLab,
+  selectedRule,
+  historyRows = [],
+  resultFilter = '',
+  sourceFilter = ''
 function flash(t, error = false) {
   const toast = el('toast')
   toast.hidden = false
@@ -169,6 +184,8 @@ async function api(path, obj, signal) {
 }
 function access(create) {
   stopConfirmation()
+  unmountLab?.()
+  activeRun = null
   data = null
   const first = session?.setup
   create = create || first
@@ -180,13 +197,7 @@ function access(create) {
         )
       : form(
           create ? 'signup' : 'login',
-          field(
-            'name',
-            'Usuário',
-            '',
-            'text',
-            'required minlength="3" maxlength="40" autocomplete="username"',
-          ) +
+          field('name', 'Usuário', '', 'text', 'required minlength="3" maxlength="40" autocomplete="username"') +
             field(
               'password',
               'Senha',
@@ -209,16 +220,31 @@ function access(create) {
                 : ''),
           first ? 'Configurar meu espaço' : create ? 'Criar conta' : 'Entrar',
         )
-  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>${edition}</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
+  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><h1>A entrega passou.<br><span>E o caminho até lá?</span></h1><p>Teste as mudanças em conjunto e descubra a menor combinação que quebra uma regra.</p>${art}</article><div class="between hero-foot"><span>${edition}</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
 }
 async function boot() {
   session = await api('session')
   if (!session.name) return access(false)
   ws = session.workspace
-  await refresh()
+  pid = detail()?.[2] || ''
+  try {
+    await refresh()
+  } catch (e) {
+    if (!detail() || !ws) throw e
+    history.replaceState(null, '', '#execucoes')
+    pid = ''
+    await refresh()
+    flash('Não foi possível abrir esta execução neste espaço.', true)
+  }
 }
 async function refresh() {
   const current = await api('state' + (pid ? '?p=' + encodeURIComponent(pid) : ''))
+  if (p?.id !== current.current?.id || ws !== data?.workspace.id) {
+    selectedPanels.clear()
+    resultFilter = sourceFilter = ''
+    selectedRule = null
+  }
+  historyRows = current.runs || []
   data = current
   p = data.current
   pid = p?.id || ''
@@ -229,29 +255,82 @@ async function refresh() {
   draw()
 }
 const actionNew = () => (owner ? btn('project', 'Novo projeto', '', '', 'new') : '')
+const groups = [
+  ['Projeto', ['inicio', 'execucoes', 'regras', 'laboratorio']],
+  ['Operação', ['auditoria', 'fila', 'agentes', 'integracoes']],
+  ['Espaço', ['equipe', 'planos']],
+]
+const navigation = (tab) =>
+  groups
+    .map(
+      ([name, ids]) =>
+        `<section><h2>${name}</h2>${ids.map((id) => `<a href="#${id}" ${id === tab ? 'aria-current="page"' : ''}>${icon(pages[id][0])}${pages[id][1]}</a>`).join('')}</section>`,
+    )
+    .join('')
 function draw() {
   if (!data) return
+  if (detail() && detail()[2] !== pid) history.replaceState(null, '', '#' + section())
+  app.classList.remove('menu-open')
   watchCheckout()
+  unmountLab?.()
+  unmountLab = null
   const tab = section(),
     plan = data.plans[data.workspace.plan]
-  app.innerHTML = `<div class="shell"><aside class="sidebar">${brand}<div><div class="eyebrow">Espaço</div><select aria-label="Espaço" id="workspace">${opts(
-    data.spaces.map((x) => [x.workspace, x.label]),
-    ws,
-  )}</select></div><nav>${Object.entries(pages)
-    .map(([id, [ic, t]]) => `<a href="#${id}" class="${tab === id ? 'current' : ''}">${icon(ic)}${t}</a>`)
-    .join(
-      '',
-    )}<a href="/lab" target="_blank" rel="noopener">${icon('lab')}Laboratório ↗</a></nav><div class="balance"><div class="between"><strong>${h(plan.name)}</strong><small>${h(data.month)}</small></div><progress max="${plan.runs}" value="${data.usage}"></progress><small>${data.usage} de ${plan.runs} análises mensais</small></div></aside><section class="body"><header class="top"><div class="flex"><select id="project" aria-label="Projeto">${
-    p
-      ? opts(
-          data.projects.map((x) => [x.id, x.name]),
-          pid,
+  app.innerHTML = `<div class="shell">
+    <aside class="sidebar" id="sidebar">
+      ${brand}
+      <nav aria-label="Navegação do Counter">${navigation(tab)}</nav>
+      <a class="balance" href="#planos"><div class="between"><span>Plano <strong>${h(plan.name)}</strong></span><small>${h(data.month)}</small></div>
+      <progress max="${plan.runs}" value="${data.usage}" aria-label="Análises mensais"></progress><small>${number(data.usage)} de ${number(plan.runs)} análises</small></a>
+    </aside>
+    <div class="veil" data-act="menu"></div>
+    <section class="body">
+      <header class="top">
+        <button type="button" class="icon-btn mobile-menu" data-act="menu" aria-expanded="false" aria-controls="sidebar" aria-label="Menu">${icon('menu', 22)}</button>
+        ${brand}
+        <div class="picker space"><span class="space-icon">${h(data.workspace.name.slice(0, 1).toUpperCase())}</span>
+        <select aria-label="Espaço" id="workspace">${opts(
+          data.spaces.map((x) => [x.workspace, x.label]),
+          ws,
+        )}</select></div>
+        <div class="picker">${icon('box', 17)}<select id="project" aria-label="Projeto">${
+          p
+            ? opts(
+                data.projects.map((x) => [x.id, x.name]),
+                pid,
+              )
+            : '<option>Sem projeto</option>'
+        }</select>
+        ${owner ? `<button class="icon-btn" data-act="project" aria-label="Novo projeto" title="Novo projeto">${icon('new')}</button>` : ''}</div>
+        <div class="tools">
+          <button class="quick-find" data-act="search" aria-label="Buscar telas e regras">${icon('search', 16)}<span>Buscar</span><kbd>/</kbd></button>
+          <button class="icon-btn" data-act="refresh" aria-label="Atualizar" title="Atualizar">${icon('sync')}</button>
+          <button class="avatar" data-act="account" aria-label="Conta de ${h(data.username)}">${h(data.username.slice(0, 1).toUpperCase())}</button>
+          <button class="icon-btn signout" data-act="logout" aria-label="Sair" title="Sair">${icon('exit')}</button>
+        </div>
+      </header><div class="content" id="view"></div>
+    </section></div>`
+  const view = el('view')
+  if (tab === 'laboratorio') {
+    view.innerHTML = '<p role="status">Abrindo o laboratório…</p>'
+    openLab(view).catch((e) => {
+      if (view.isConnected)
+        view.innerHTML = empty(
+          'lab',
+          'Laboratório indisponível',
+          h(e.message),
+          '<a class="link" href="/lab">Abrir demonstração</a>',
         )
-      : '<option>Sem projeto</option>'
-  }</select>${owner ? btn('project', 'Novo', 'alt tiny', '', 'new') : ''}</div><div class="flex"><button type="button" class="icon-btn" data-act="refresh" aria-label="Atualizar">${icon('sync')}</button><span class="avatar">${h(data.username.slice(0, 1).toUpperCase())}</span><button class="link hideSm" data-act="password">${h(data.username)}</button><button class="icon-btn" data-act="logout" aria-label="Sair">${icon('exit')}</button></div></header><div class="content" id="view"></div></section></div>`
+    })
+    return
+  }
   if (!p && !['equipe', 'planos'].includes(tab)) {
-    el('view').innerHTML =
-      `<article class="welcome"><div class="stack"><h2>Comece com uma regra do seu produto</h2><p>Escolha o que precisa continuar funcionando depois de cada entrega. O Counter mede essa regra entre versões e identifica a menor combinação que falha.</p><div class="flex">${actionNew()}<a class="btn" href="/lab">Testar exemplo</a></div></div>${art}</article>`
+    view.innerHTML = `<article class="welcome stack">${icon('box', 32)}<h1>Seu primeiro projeto</h1>
+      <p>Escolha uma regra que deve continuar valendo depois de cada entrega.</p>
+      ${row('Crie um projeto', owner ? 'Dê um nome ao projeto. Você poderá configurar a branch de referência em Integrações.' : 'Peça ao titular do espaço para criar um projeto.')}
+      ${row('Descreva uma regra', 'Defina a entrada e o valor esperado. O titular aprova a regra.')}
+      ${row('Faça a primeira medição', 'Importe um relatório ou conecte o executor.')}
+      <div class="flex">${actionNew()}<a class="btn alt" href="#laboratorio">${icon('lab')}Testar exemplo</a></div></article>`
     return
   }
   const [subtitle, body, actions] = {
@@ -265,21 +344,79 @@ function draw() {
     equipe: team,
     planos: billing,
   }[tab]()
-  el('view').innerHTML =
-    `<section class="between title"><div><div class="eyebrow">${h(['equipe', 'planos'].includes(tab) ? data.workspace.name : p.name)}</div><h1>${pages[tab][1]}</h1><p>${subtitle}</p></div><div class="flex">${actions || ''}</div></section><div class="stack">${body}</div>`
+  view.innerHTML = `<section class="between title"><div><h1>${pages[tab][1]}</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div><div class="flex">${actions || ''}</div></section><div class="stack">${body}</div>`
+  if (tab === 'inicio' && data.runs.length) loadLatest(el('latest'), data.runs[0])
+  if (tab === 'execucoes' && detail() && !dlg.open) openDetail()
+}
+function menu(open) {
+  const toggle = app.querySelector('button[data-act="menu"]')
+  if (!toggle) return
+  app.classList.toggle('menu-open', open)
+  toggle.setAttribute('aria-expanded', String(open))
+  if (open) el('sidebar').querySelector('[aria-current]')?.focus()
+  else toggle.focus()
+}
+function search() {
+  const items = Object.keys(pages).map((k) => `<a class="row" href="#${k}">${icon(pages[k][0])}${pages[k][1]}</a>`)
+  for (const rule of data.rules || [])
+    items.push(`<a class="row" data-rule="${h(rule.id)}" href="#regras">${icon('rules')}${h(rule.name)}</a>`)
+  modal(
+    'Buscar no Counter',
+    `<input id="lookup" type="search" autocomplete="off" aria-label="Tela ou regra" placeholder="Tela ou regra"><div id="matches">${items.join('')}</div><p id="no-matches" hidden>Nenhuma tela ou regra encontrada.</p>`,
+  )
+  const normalize = (s) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+  el('lookup').oninput = () => {
+    const value = normalize(el('lookup').value.trim())
+    for (const x of el('matches').children) x.hidden = !normalize(x.textContent).includes(value)
+    el('no-matches').hidden = !!el('matches').querySelector('a:not([hidden])')
+  }
+  el('lookup').focus()
+}
+const runRequest = (id) => api('run?p=' + encodeURIComponent(pid) + '&id=' + encodeURIComponent(id))
+async function openLab(view) {
+  const route = detail()
+  const [html, examples, run] = await Promise.all([
+    fetch('/lab').then((r) => r.text()),
+    fetch('/demo.json').then((r) => r.json()),
+    route && route[2] === pid ? runRequest(route[3]) : null,
+  ])
+  if (!view.isConnected) return
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const panel = doc.querySelector('.laboratory')
+  if (!panel) throw Error('O conteúdo do laboratório não está disponível.')
+  view.replaceChildren(panel)
+  unmountLab = mountLab(panel, examples, run?.report)
+}
+function segments(group, options, selected) {
+  return `<div class="segments" role="group" aria-label="${h(group)}">${options
+    .map(
+      ([id, label]) =>
+        `<button type="button" data-group="${h(group)}" data-value="${h(id)}" aria-pressed="${id === selected}">${h(label)}</button>`,
+    )
+    .join('')}</div>`
+}
+function panels(items) {
+  const current = selectedPanels.get(section()) || items[0][0]
+  return `<div class="panels stack">${segments('Seção', items, current)}${items.map(([id, , content]) => `<div data-panel="${id}"${id === current ? '' : ' hidden'}>${content}</div>`).join('')}</div>`
 }
 const addRun = () => (write ? btn('import', 'Importar relatório', 'alt', '', 'file') : '')
 const addRule = () => (write ? btn('rule', 'Nova regra', '', '', 'new') : '')
+const originLabel = (r) => (r.source === 'worker' ? 'Executor' : 'Importado')
 const recent = (list) =>
   list.length
     ? table(
-        ['Regra', 'Resultado', 'Estados válidos', 'Data', ''],
-        list.map((x) => [
-          h(x.title) + (x.pr ? ' · #' + x.pr : ''),
-          runStatus(x.summary),
-          x.summary.passed + ' / ' + x.summary.count,
-          date(x.at),
-          link('run', 'Detalhes', x.id),
+        ['Regra', 'Resultado', 'Passaram', 'Origem', 'Data', ''],
+        list.map((r) => [
+          `<strong>${h(r.title)}${r.pr ? ' · #' + h(r.pr) : ''}</strong>`,
+          runStatus(r.summary),
+          `<code>${r.summary.passed} / ${r.summary.count}</code>`,
+          `<span class="origin">${icon(r.source === 'worker' ? 'jobs' : 'file', 15)}${originLabel(r)}</span>`,
+          date(r.at),
+          link('run', 'Detalhes', r.id),
         ]),
       )
     : empty(
@@ -290,57 +427,91 @@ const recent = (list) =>
       )
 function overview() {
   const { runs, analysis, rules, jobs } = data
-  const last = runs[0],
-    issues = analysis.filter((x) => x.status === 'open'),
-    active = rules.filter((x) => x.status === 'approved')
+  const active = rules.filter((r) => r.status === 'approved').length
   const guide = [
-    ['Definir e aprovar uma regra', 'regras', active.length],
+    ['Definir e aprovar uma regra', 'regras', active],
     ['Vincular o repositório', 'integracoes', p.github],
-    ['Conectar um executor', 'fila', p.runner],
+    ['Emitir a chave do executor', 'fila', p.runner],
     ['Executar o primeiro teste', 'execucoes', runs.length],
   ]
-  const chart = last
-    ? card(
-        'Última medição',
-        `<div class="stack"><div class="between"><h3>${h(last.title)}</h3>${runStatus(last.summary)}</div>${plot(last.summary)}<div class="flex">${tag(last.summary.passed + ' passaram', 'good')}${tag(last.summary.count - last.summary.passed - last.summary.unknown + ' divergiram', 'bad')}${tag(last.summary.unknown + ' incertos', 'warn')}</div><p>${last.summary.rollout.failed} das ${last.summary.rollout.total} ordens simuladas passaram por uma divergência.</p>${last.summary.minimal.length ? note('Combinações mínimas · ' + last.summary.minimal.join(', '), 'bad') : ''}</div>`,
-        link('run', 'Abrir', last.id),
-      )
+  const last = runs[0]
+  const counts = last?.summary
+  const failed = counts ? counts.count - counts.passed - counts.unknown : 0
+  const latest = last
+    ? `<section class="latest" aria-label="Última medição"><div class="signal">
+    <div class="flex"><span class="sr-only">Última medição</span>${runStatus(last.summary)}${last.summary.finalPassed && last.summary.status !== 'passed' && last.summary.status !== 'failed-base' ? tag('Versão final passou', 'good') : ''}</div>
+    <h2>${h(last.title)}</h2>
+    <div id="readout" aria-live="polite"><p>Carregando valores…</p></div>
+    <div class="flex investigation">${btn('run', last.summary.status === 'passed' ? 'Ver medição' : 'Investigar', '', last.id, 'search')}
+    <small>${failed ? `${failed} de ${counts.count} com divergência` : `${counts.passed} de ${counts.count} passaram`}${counts.unknown ? ' · ' + counts.unknown + ' inconclusiva' + (counts.unknown > 1 ? 's' : '') : ''}</small></div>
+    </div><div id="latest"><p>Calculando a sequência…</p></div></section>`
     : card(
         'Primeiros passos',
         guide
-          .map(([t, k, done]) => row(h(t), '', `<a href="#${k}">${done ? '✓ Concluído' : 'Abrir →'}</a>`))
+          .map(([t, k, done]) => row(t, '', `<a class="link" href="#${k}">${done ? '✓ Concluído' : 'Abrir'}</a>`))
           .join(''),
       )
+  const stats = [
+    ['execucoes', 'Execuções', data.historyTotal, 'Histórico do projeto'],
+    ['regras', 'Regras aprovadas', active, 'Em uso no executor'],
+    ['execucoes', 'Regressões abertas', analysis.filter((x) => x.status === 'open').length, 'Nas últimas 30'],
+    [
+      'fila',
+      'Trabalhos pendentes',
+      jobs.filter((x) => ['running', 'waiting'].includes(x.status)).length,
+      'Últimos 50 ensaios',
+    ],
+  ]
   return [
-    'Qualidade das entregas e regras acompanhadas.',
-    statGrid([
-      ['Execuções', data.historyTotal, 'Histórico do projeto'],
-      ['Regras aprovadas', active.length, 'Em uso no executor'],
-      ['Regressões abertas', issues.length, 'Entre as 30 mais recentes'],
-      [
-        'Trabalhos pendentes',
-        jobs.filter((j) => ['waiting', 'running'].includes(j.status)).length,
-        'Entre os últimos 50',
-      ],
-    ]) +
-      `<div class="two">${chart}${card(
-        'Atividade do espaço',
-        data.activity
-          .slice(0, 4)
-          .map((x) => row(h(x.event), h(x.actor) + ' · ' + date(x.at)))
-          .join('') || '<p>Nenhuma atividade.</p>',
-      )}</div>` +
+    '',
+    latest +
+      `<div class="stats shortcuts">${stats.map(([k, t, v, sub]) => `<a class="stat" href="#${k}"><span>${icon(pages[k][0], 16)}${t}</span><strong>${number(v)}</strong><small>${sub}</small></a>`).join('')}</div>` +
+      card('Execuções recentes', recent(runs.slice(0, 5)), '<a class="link" href="#execucoes">Ver histórico</a>') +
       card(
-        'Execuções recentes',
-        recent(runs.slice(0, 5)),
-        '<a class="link" href="#execucoes">Histórico →</a>',
+        'Atividade do espaço',
+        activity(data.activity.slice(0, 4)),
+        '<a class="link" href="#equipe">Ver equipe</a>',
       ),
-    addRun() + addRule(),
+    addRun() + (write ? btn('rule', 'Nova regra', 'alt', '', 'new') : ''),
   ]
 }
-function plot(s) {
-  const width = 520 / s.count
-  return `<svg viewBox="0 0 520 55" class="barChart" role="img" aria-label="Distribuição dos resultados por quantidade">${Array.from({ length: s.count }, (_, i) => `<rect x="${i * width}" y="4" width="${width - 3}" height="47" fill="${i < s.passed ? '#5d9e87' : i < s.count - s.unknown ? '#df7455' : '#daa64d'}" rx="3"/>`).join('')}</svg>`
+const combination = ({ summary, mask }) => {
+  if (summary.minimal.length) return summary.minimal.length === 1 ? 'Combinação mínima' : 'Um dos mínimos'
+  if (!mask) return 'Base'
+  return mask === summary.count - 1 ? 'Versão final' : 'Combinação'
+}
+async function loadLatest(target, last) {
+  try {
+    const run = await runRequest(last.id)
+    if (!target.isConnected) return
+    const { report } = run
+    const sample = measurement(report)
+    const { row, mask } = sample
+    const diff = difference(row.value, report.expected)
+    el('readout').innerHTML =
+      `<div class="big-value"><strong>${number(row.value)}</strong> ${row.value === null ? 'Sem medição' : h(report.unit)}
+      ${diff !== '0' && row.value !== null ? `<code class="accent">${diff}</code>` : ''}</div>
+      <p>Esperado <b>${number(report.expected)}</b> ${h(report.unit)}</p>
+      <p class="minimal">${combination(sample)} <code>${code(mask)}</code></p>`
+    target.innerHTML = trend(sample, report.expected)
+  } catch {
+    if (!target.isConnected) return
+    el('readout').textContent = 'Valores indisponíveis. Abra a execução para tentar novamente.'
+    target.textContent = last.summary.passed + ' de ' + last.summary.count + ' combinações passaram.'
+  }
+}
+function filteredHistory() {
+  if (!historyRows.length) return recent([])
+  const matches = historyRows.filter((r) => {
+    const status = r.summary.status
+    const group =
+      status === 'passed' ? 'passed' : ['failed-base', 'failed'].includes(status) ? 'failed' : 'incomplete'
+    return (!resultFilter || group === resultFilter) && (!sourceFilter || sourceFilter === r.source)
+  })
+  return (
+    (matches.length ? recent(matches) : note('Nenhuma execução corresponde aos filtros nesta página.')) +
+    `<p class="history-caption" role="status">${matches.length} de ${historyRows.length} nesta página · ${number(data.historyTotal)} no histórico</p>`
+  )
 }
 function runs() {
   const findings = data.analysis
@@ -360,66 +531,130 @@ function runs() {
       ),
     )
     .join('')
+  const filters =
+    segments(
+      'Resultado',
+      [
+        ['', 'Todos'],
+        ['failed', 'Divergiu'],
+        ['passed', 'Passou'],
+        ['incomplete', 'Inconclusivo'],
+      ],
+      resultFilter,
+    ) +
+    segments(
+      'Origem',
+      [
+        ['', 'Todas as origens'],
+        ['upload', 'Importado'],
+        ['worker', 'Executor'],
+      ],
+      sourceFilter,
+    )
+  const paging =
+    data.historyTotal > 60
+      ? `<div class="between">${link('prev', 'Voltar')}${link('more', 'Próxima página')}</div>`
+      : ''
   return [
-    'Acompanhe falhas, crie testes de regressão e comprove a correção.',
+    'Acompanhe falhas, proteja casos e comprove correções.',
     card('Regressões recentes', findings || '<p>Nenhuma regressão registrada.</p>') +
       card(
         'Histórico',
-        `<div id="history">${recent(data.runs)}</div>${data.historyTotal > 60 ? '<div class="between">' + link('prev', '← Voltar') + link('more', 'Próxima página →') + '</div>' : ''}`,
+        `<div class="between filters">${filters}</div><div id="history">${filteredHistory()}</div>${paging}`,
       ),
     addRun(),
   ]
 }
+
 function rules() {
+  const current =
+    data.rules.find((r) => r.id === selectedRule) || data.rules.find((r) => r.status === 'draft') || data.rules[0]
   const list = data.rules
     .map(
       (r) =>
-        `<section class="card stack"><div class="between"><div class="rule-title"><h3>${h(r.name)}</h3><small>${h(r.author)} · ${date(r.created)} ${r.source ? '· ' + h(r.source) : ''}</small></div>${status(r.status)}</div><p>${h(r.description || 'Sem descrição')}</p><div class="between"><span>Esperado <strong>${r.expected} ${h(r.unit)}</strong></span>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div><details><summary>Entrada e justificativa</summary><pre>${h(JSON.stringify(r.input, null, 2))}</pre>${r.suggestion ? note(r.suggestion) : ''}${r.usage ? `<small>${h(r.usage.model)} · ${r.usage.inputTokens} tokens de entrada · ${r.usage.outputTokens} de saída</small>` : ''}${r.supersedes ? '<small>Revisão de ' + h(r.supersedes) + '</small>' : ''}</details><div class="flex">${owner && r.status === 'draft' ? btn('approve', 'Aprovar', 'tiny', r.id) : ''}${write ? btn('rule', 'Nova versão', 'tiny alt', r.id) : ''}${owner && r.status !== 'archived' ? link('archive', 'Arquivar', r.id) : ''}</div></section>`,
+        `<button data-act="selectRule" data-id="${h(r.id)}" aria-pressed="${r === current}"><strong>${h(r.name)}</strong>${status(r.status)}</button>`,
     )
     .join('')
+  const content = current
+    ? `<div class="master"><div class="item-list" aria-label="Regras">${list}</div><div id="rule-detail">${ruleDetail(current)}</div></div>`
+    : card(
+        'Memória do projeto',
+        empty(
+          'rules',
+          'Que comportamento precisa ser preservado?',
+          'Exemplo — uma geração de 1.200 tokens deve descontar exatamente 1.200, mesmo com eventos parciais.',
+          addRule(),
+        ),
+      )
   return [
-    'A cada aprovação, o executor recebe uma nova regra de teste.',
-    note(
-      'As propostas da IA ficam em revisão. Confira a entrada, o valor esperado e a justificativa antes de aprovar.',
-    ) +
-      (list
-        ? '<div class="grid">' + list + '</div>'
-        : card(
-            'Memória do projeto',
-            empty(
-              'rules',
-              'Que comportamento precisa ser preservado?',
-              'Exemplo — uma geração de 1.200 tokens deve descontar exatamente 1.200, mesmo com eventos parciais.',
-              addRule(),
-            ),
-          )),
+    'As regras aprovadas ficam disponíveis para o executor.',
+    content,
     (write ? btn('generate', 'Gerar com IA', 'alt', '', 'spark') : '') + addRule(),
   ]
 }
+function ruleDetail(r) {
+  const actions =
+    (owner && r.status === 'draft' ? btn('approve', 'Aprovar', '', r.id, 'passed') : '') +
+    (write ? btn('rule', 'Nova versão', 'alt', r.id) : '') +
+    (owner && r.status !== 'archived' ? link('archive', 'Arquivar', r.id) : '')
+  return `<section class="card stack">
+    <div class="between"><h2>${h(r.name)}</h2>${status(r.status)}</div>
+    <p>${h(r.description || 'Sem descrição')}</p>
+    <div class="between"><small>${h(r.author)} · ${date(r.created)} ${h(r.source)}</small>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div>
+    <div><h3>Entrada JSON</h3><pre>${h(JSON.stringify(r.input, null, 2))}</pre></div>
+    <div><small>Valor esperado</small><h3>${number(r.expected)} ${h(r.unit)}</h3></div>
+    ${r.suggestion ? note(r.suggestion) : ''}
+    ${r.usage ? `<small>${h(r.usage.model)} · ${r.usage.inputTokens} tokens de entrada · ${r.usage.outputTokens} de saída</small>` : ''}
+    ${r.supersedes ? '<small>Revisão de ' + h(r.supersedes) + '</small>' : ''}
+    ${r.status === 'draft' ? note('O titular deve conferir a entrada, a justificativa e o valor esperado antes de aprovar. As propostas da IA também passam por revisão.') : ''}
+    <div class="flex">${actions}</div></section>`
+}
 function reviews() {
+  const filters = segments(
+    'Nível',
+    [
+      ['', 'Todos'],
+      ['high', 'Fortes'],
+      ['review', 'Revisar'],
+    ],
+    '',
+  )
+  const results = data.reviews
+    .map((r) => {
+      const alerts = r.findings
+        .map(
+          (f) =>
+            `<div data-finding="${f.level === 'high' ? 'high' : 'review'}">${row(h(f.message), h(f.file) + (f.line ? ' · linha ' + f.line : ''), tag(f.level === 'high' ? 'Forte' : 'Revisar', f.level === 'high' ? 'bad' : 'warn'))}</div>`,
+        )
+        .join('')
+      return card(
+        h(r.title),
+        `<div class="stack">
+     <div class="flex">${tag(r.files + ' arquivos')}${tag(r.tests + ' de teste')}${tag(r.high + ' fortes', r.high ? 'bad' : 'good')}${tag((r.review ?? r.total - r.high) + ' para revisar')}${tag(r.omitted + ' sem diff', (r.blockingOmitted ?? r.omitted) ? 'warn' : '')}</div>
+     ${r.blockingOmitted ? note('Cobertura incompleta · ' + r.blockingOmitted + ' pendentes de análise.', 'bad') : ''}
+     ${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}
+     ${alerts ? `<div class="findings">${alerts}<p hidden>Nenhum alerta deste nível na amostra.</p></div>` : '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}
+     ${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
+        `<small>${date(r.at)}</small>`,
+      )
+    })
+    .join('')
   return [
     'Sinais de testes enfraquecidos, desativados ou removidos.',
-    note(
-      'Confira as evidências antes de decidir. Um recurso retirado com seus testes ou uma verificação transformada em tabela pode exigir revisão manual.',
-    ) +
-      (data.reviews.length
-        ? data.reviews
-            .map((r) =>
-              card(
-                h(r.title),
-                `<div class="stack"><div class="flex">${tag(r.files + ' arquivos')}${tag(r.tests + ' de teste')}${tag(r.high + ' fortes', r.high ? 'bad' : 'good')}${tag((r.review ?? r.total - r.high) + ' para revisar')}${tag(r.omitted + ' sem diff', (r.blockingOmitted ?? r.omitted) ? 'warn' : '')}${r.blockingOmitted ? tag(r.blockingOmitted + ' pendentes', 'bad') : ''}</div>${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}<div>${r.findings.map((f) => row(h(f.message), h(f.file) + (f.line ? ' · linha ' + f.line : ''), tag(f.level === 'high' ? 'Forte' : 'Revisar', f.level === 'high' ? 'bad' : 'warn'))).join('') || '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}</div>${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
-                `<small>${date(r.at)}</small>`,
-              ),
-            )
-            .join('')
-        : card(
-            'Auditorias',
-            empty(
-              'review',
-              'Nenhuma alteração analisada',
-              'Cole a saída de git diff ou vincule um repositório para avaliar cada PR.',
-            ),
-          )),
+    results
+      ? filters +
+        results +
+        note(
+          'Confira o contexto de cada sinal. A remoção de um recurso ou uma verificação transformada em tabela pode exigir revisão manual.',
+        )
+      : card(
+          'Auditorias',
+          empty(
+            'review',
+            'Nenhuma alteração analisada',
+            'Cole a saída de git diff ou vincule um repositório para avaliar cada PR.',
+          ),
+        ),
     write ? btn('audit', 'Analisar diff', '', '', 'review') : '',
   ]
 }
@@ -433,27 +668,35 @@ CP_AUTHORS=autor-confiavel
 CP_FETCH=1</pre><p>Salve as variáveis fora do repositório. Com Docker ativo e a imagem já baixada, use o comando abaixo.</p><pre>node --env-file=.env.worker worker.mjs</pre><small>O adaptador recebe a entrada como JSON pela entrada padrão e imprime um inteiro. Consulte o exemplo do pacote.</small></div>`
   return [
     'O executor busca trabalhos e devolve os valores medidos.',
-    card(
-      'Fila e resultados',
-      data.jobs
-        .map((j) =>
-          row(
-            'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
-            date(j.at) +
-              ' · ' +
-              j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
-              (j.note ? '<br>' + h(j.note) : ''),
-            status(j.status) +
-              (owner && ['running', 'waiting'].includes(j.status) ? link('cancel', 'Cancelar', j.id) : ''),
-          ),
-        )
-        .join('') || '<p>Nenhum trabalho na fila.</p>',
-    ) + card('Conectar máquina', instructions),
+    panels([
+      [
+        'queue',
+        'Fila e resultados',
+        card(
+          'Fila e resultados',
+          data.jobs
+            .map((j) =>
+              row(
+                'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
+                date(j.at) +
+                  ' · ' +
+                  j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
+                  (j.note ? '<br>' + h(j.note) : ''),
+                status(j.status) +
+                  (owner && ['running', 'waiting'].includes(j.status) ? link('cancel', 'Cancelar', j.id) : ''),
+              ),
+            )
+            .join('') || '<p>Nenhum trabalho na fila.</p>',
+        ) + note('A emissão de uma chave não confirma que a máquina está conectada.'),
+      ],
+      ['machine', 'Configuração', card('Conectar máquina', instructions)],
+    ]),
     owner ? btn('schedule', 'Agendar ensaio', '', '', 'new') : '',
   ]
 }
 function metrics() {
   const stats = data.metrics,
+    maxSpend = stats.reduce((a, b) => Math.max(a, b.spend), 1),
     sum = (k) => stats.reduce((a, b) => a + b[k], 0)
   return [
     'Participação em falhas e gastos registrados por modelo.',
@@ -473,7 +716,7 @@ function metrics() {
                 x.runs,
                 x.runs ? x.failures + ' · ' + Math.round((x.failures * 100) / x.runs) + '%' : '—',
                 x.generations,
-                money(x.spend),
+                `<span class="cost-bar"><progress aria-label="Custo em relação ao maior valor" value="${x.spend}" max="${maxSpend}"></progress>${money(x.spend)}</span>`,
                 money(x.repair),
               ]),
             )
@@ -493,22 +736,37 @@ function metrics() {
 }
 function mcpSettings() {
   const url = '<pre>' + h(location.origin) + '/mcp</pre>'
-  const access = (t) => t.access === 'coordinate' ? 'Coordenação' : 'Leitura'
-  const tokens = data.mcpTokens?.map(t => row(
-    h(t.agent) + ' ' + tag(access(t)),
-    (Date.parse(t.expiresAt) <= Date.now() ? 'Expirou em ' : 'Expira em ') + date(t.expiresAt),
-    btn('rotateToken', 'Trocar', 'alt tiny', t.id) + btn('revokeToken', 'Revogar', 'danger tiny', t.id),
-  )).join('')
-  const agents = !owner ? note('O titular gerencia o acesso de agentes.') :
-    data.mcpTokens ? (tokens || '<p>Nenhum agente conectado a este projeto.</p>') +
-      btn('createToken', 'Emitir token de agente', 'alt') :
-      note('Para conectar agentes ao Brain, configure PostgreSQL com pgvector.')
-  const legacy = tag(p.mcp ? 'Chave clássica ativa' : 'Sem chave clássica') +
-    (owner ? btn('mcpkey', p.mcp ? 'Trocar chave' : 'Gerar chave', 'alt tiny') +
-      (p.mcp ? btn('mcprevoke', 'Revogar', 'danger tiny') : '') : '')
-  return card('MCP · Agentes', '<div class="stack"><p>Configure o cliente com Streamable HTTP e um token Bearer por agente.</p>' +
-    url + agents + '<strong>Leitura clássica</strong><p>Consultar regras aprovadas e até 30 regressões abertas, sem acesso ao Brain.</p><div class="flex">' +
-    legacy + '</div></div>')
+  const access = (t) => (t.access === 'coordinate' ? 'Coordenação' : 'Leitura')
+  const tokens = data.mcpTokens
+    ?.map((t) =>
+      row(
+        h(t.agent) + ' ' + tag(access(t)),
+        (Date.parse(t.expiresAt) <= Date.now() ? 'Expirou em ' : 'Expira em ') + date(t.expiresAt),
+        btn('rotateToken', 'Trocar', 'alt tiny', t.id) + btn('revokeToken', 'Revogar', 'danger tiny', t.id),
+      ),
+    )
+    .join('')
+  const agents = !owner
+    ? note('O titular gerencia o acesso de agentes.')
+    : data.mcpTokens
+      ? (tokens || '<p>Nenhum agente conectado a este projeto.</p>') +
+        btn('createToken', 'Emitir token de agente', 'alt')
+      : note('Para conectar agentes ao Brain, configure PostgreSQL com pgvector.')
+  const legacy =
+    tag(p.mcp ? 'Chave clássica ativa' : 'Sem chave clássica') +
+    (owner
+      ? btn('mcpkey', p.mcp ? 'Trocar chave' : 'Gerar chave', 'alt tiny') +
+        (p.mcp ? btn('mcprevoke', 'Revogar', 'danger tiny') : '')
+      : '')
+  return card(
+    'MCP · Agentes',
+    '<div class="stack"><p>Configure o cliente com Streamable HTTP e um token Bearer por agente.</p>' +
+      url +
+      agents +
+      '<strong>Leitura clássica</strong><p>Consultar regras aprovadas e até 30 regressões abertas, sem acesso ao Brain.</p><div class="flex">' +
+      legacy +
+      '</div></div>',
+  )
 }
 
 function settings() {
@@ -517,10 +775,7 @@ function settings() {
     p.github
       ? `<p>PRs internos para <b>${h(p.base)}</b> são verificados por webhook.</p>${owner ? btn('disconnect', 'Desconectar GitHub', 'danger') : ''}`
       : !c.github
-        ? note(
-            'Configure o GitHub App no servidor. O guia de implantação contém as permissões e eventos.',
-            'warn',
-          )
+        ? note('Configure o GitHub App no servidor. O guia de implantação contém as permissões e eventos.', 'warn')
         : owner
           ? `<p>Instale o aplicativo e grave o código abaixo em <code>.counter/connect.txt</code> na branch padrão. O arquivo confirma o controle do repositório.</p>${c.app ? `<a class="link" href="https://github.com/apps/${encodeURIComponent(c.app)}/installations/new" target="_blank" rel="noopener">Instalar GitHub App ↗</a>` : ''}<pre>${h(data.proof)}</pre>${form('connect', field('repo', 'Proprietário/repositório'), 'Verificar e conectar')}`
           : ''
@@ -547,6 +802,7 @@ function settings() {
               : '') +
             `<div class="cols">${field('inputRate', 'Entrada · R$', p.inputRate / 100, 'number', 'min="0" step=".01" required')}${field('outputRate', 'Saída · R$', p.outputRate / 100, 'number', 'min="0" step=".01" required')}</div>` +
             area('spec', 'Contrato de entrada do adaptador', p.spec, 4, false) +
+            '<fieldset><legend>Políticas de revisão</legend>' +
             tick('parallel', 'Combinar até cinco PRs internos com a mesma base', p.parallel) +
             tick('blockAudit', 'Bloquear por alertas fortes ou arquivos pendentes', p.blockAudit) +
             tick('requireRuns', 'Exigir regras aprovadas e um executor no GitHub', p.requireRuns) +
@@ -558,41 +814,57 @@ function settings() {
             note(
               'Ativar o envio pode gerar despesas no provedor. A filtragem local não elimina todos os dados sensíveis.',
               'warn',
-            ),
+            ) +
+            '</fieldset>',
           'Salvar configurações',
         )
       : note('Apenas o titular altera as configurações.')
   }</div>`
   return [
     'Gerencie GitHub, modelos e políticas do projeto.',
-    `<div class="grid"><div class="stack">${card('GitHub App', gh)}${mcpSettings()}</div>${card('Provedor e regras de revisão', config)}</div>`,
+    panels([
+      ['github', 'GitHub', card('GitHub App', gh)],
+      ['mcp', 'Agentes e MCP', mcpSettings()],
+      ['provider', 'IA e políticas', card('Provedor e regras de revisão', config)],
+    ]),
     '',
   ]
 }
+function activity(items) {
+  return (
+    items
+      .map((x) =>
+        row(
+          h(x.event.replace(/^Mediu (.+)$/, (_, s) => 'Medição · ' + (statuses[s] || s))),
+          h(x.actor) + ' · ' + h(x.target),
+          '<small>' + date(x.at) + '</small>',
+        ),
+      )
+      .join('') || '<p>Nenhuma atividade recente.</p>'
+  )
+}
 function team() {
+  const permissions = {
+    owner: 'Administra o espaço e aprova as regras.',
+    editor: 'Cria rascunhos e realiza medições.',
+    viewer: 'Consulta os projetos, as regras e os resultados.',
+  }
   const members = data.members
-    .map((m) =>
-      row(
-        h(m.name),
-        '',
-        status(m.role) +
-          (owner && m.role !== 'owner'
-            ? link('role', m.role === 'editor' ? 'Apenas leitura' : 'Tornar editor', m.uid) +
-              link('remove', 'Remover', m.uid)
-            : ''),
-      ),
+    .map(
+      (m) => `<details class="member">
+    <summary><strong>${h(m.name)}</strong>${status(m.role)}</summary>
+    <div class="between"><p>${permissions[m.role]}</p><div class="flex">
+    ${owner && m.role !== 'owner' ? link('role', m.role === 'editor' ? 'Apenas leitura' : 'Tornar editor', m.uid) + link('remove', 'Remover', m.uid) : ''}
+    </div></div></details>`,
     )
     .join('')
   return [
     'Controle quem pode consultar, testar e aprovar.',
-    card('Pessoas', members, owner ? btn('invite', 'Convidar', 'alt tiny') : '') +
-      card(
-        'Atividade recente',
-        data.activity
-          .map((x) => row(h(x.event), h(x.actor) + ' · ' + h(x.target), '<small>' + date(x.at) + '</small>'))
-          .join(''),
-      ),
-    '<div class="flex">' + btn('password', 'Alterar senha', 'alt') + btn('join', 'Usar convite') + '</div>',
+    panels([
+      ['people', 'Pessoas', card('Pessoas', members, owner ? btn('invite', 'Convidar', '', '', 'new') : '')],
+      ['activity', 'Atividade recente', card('Atividade recente', activity(data.activity))],
+    ]),
+    btn('password', 'Alterar senha', 'alt') + btn('join', 'Usar convite', 'alt'),
   ]
 }
 function stopConfirmation() {
@@ -644,15 +916,25 @@ function billing() {
         '</div>'
       : '<div class="note" role="status">Confirmando assinatura… Seu plano será atualizado automaticamente.</div>'
   const canBuy = owner && c.stripe && !w.hasSubscription && !w.selfHosted && !confirmation
-  const prices = Object.entries(data.plans)
-    .map(
-      ([k, v]) =>
-        `<div class="card stack"><div class="between"><h3>${v.name}</h3>${w.plan === k ? tag('Atual', 'good') : ''}</div><div class="price">${money(v.brl)} <small>por mês</small></div><p>${v.projects} projeto(s) · ${v.runs} análises · ${v.members} pessoa(s)</p>${canBuy && c.prices.includes(k) ? btn('pay', 'Escolher ' + v.name, 'alt', k) : ''}</div>`,
-    )
-    .join('')
+  const limit = data.plans[w.plan].runs
+  const prices = table(
+    ['Plano', 'Mensalidade', 'Projetos', 'Análises por mês', 'Pessoas', ''],
+    Object.entries(data.plans).map(([k, v]) => [
+      '<strong>' + h(v.name) + '</strong>' + (w.plan === k ? ' ' + tag('Atual', 'good') : ''),
+      money(v.brl),
+      v.projects,
+      number(v.runs),
+      v.members,
+      canBuy && c.prices.includes(k) ? btn('pay', 'Escolher ' + v.name, 'alt', k) : '',
+    ]),
+  )
   return [
     'Consumo do mês em UTC e limites de uso.',
     waiting +
+      card(
+        'Plano ' + h(data.plans[w.plan].name),
+        `<div class="stack"><progress aria-label="Consumo mensal" max="${limit}" value="${data.usage}"></progress><p>${number(Math.max(0, limit - data.usage))} análises restantes</p></div>`,
+      ) +
       note(
         'Você utilizou ' +
           data.usage +
@@ -673,57 +955,159 @@ function billing() {
                       : 'Tem um cupom? Informe o código ao escolher um plano e confira o total na Stripe.'
                     : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
       ) +
-      `<div class="grid">${prices}</div>`,
+      card('Comparar planos', prices),
     owner && w.billing ? btn('portal', 'Abrir portal de cobrança') : '',
   ]
 }
+async function openDetail() {
+  const route = detail()
+  if (!route || route[2] !== pid) return
+  const target = el('view')
+  const pending = document.createElement('p')
+  pending.setAttribute('role', 'status')
+  pending.textContent = 'Carregando evidência…'
+  target.prepend(pending)
+  try {
+    const run = await runRequest(route[3])
+    if (target.isConnected && !dlg.open && detail()?.[3] === run.id) showRun(run)
+  } catch (e) {
+    if (target.isConnected) {
+      history.replaceState(null, '', '#execucoes')
+      failure(e)
+    }
+  } finally {
+    pending.remove()
+  }
+}
+function filterMatrix(selected) {
+  for (const tr of dlg.querySelectorAll('.matrix-results tbody tr')) {
+    tr.hidden = selected !== '' && tr.dataset.outcome !== selected
+  }
+}
 function showRun(r) {
-  activeRun = r
   const { report } = r,
-    s = analyze(report)
+    sample = measurement(report)
+  const { summary: s, mask, row: focus } = sample
   const lines = [...report.rows].sort((a, b) => size(a.mask) - size(b.mask) || a.mask - b.mask)
+  const outcome = (x) => (x.value === null ? 'incomplete' : x.value === report.expected ? 'passed' : 'failed')
+  const options = [
+    ...(s.failed.length ? [['failed', `Divergiram (${s.failed.length})`]] : []),
+    ...(s.unknown.length ? [['incomplete', `Inconclusivas (${s.unknown.length})`]] : []),
+    ['', `Todas (${s.count})`],
+  ]
+  const reference =
+    s.status === 'failed-base'
+      ? note(
+          'A base já violava a regra. Esta medição não abre uma nova regressão. Confira os estados intermediários.',
+          'warn',
+        )
+      : s.status === 'unknown-base'
+        ? note('A base não pôde ser medida. Revise a referência antes de atribuir a falha.', 'warn')
+        : s.minimal.length
+          ? note('Combinações mínimas · ' + s.minimal.map(code).join(', '), 'bad')
+          : s.unknown.length
+            ? note('Há medições inconclusivas. Confira os erros da execução.', 'warn')
+            : note('As medições passaram para esta entrada.')
+  const chart = trend(sample, report.expected)
+  const o = s.rollout
+  activeRun = r
   modal(
     r.title,
-    `<div class="flex">${runStatus(s)}${tag(s.passed + ' / ' + s.count + ' estados válidos')}${tag(r.source === 'worker' ? 'Executor' : 'Importado')}</div>
-  <code>● ${h(r.id)}</code><p>Referência de <strong>${report.expected} ${h(report.unit)}</strong>. ${h(date(r.at))}.</p>
-  ${note(s.minimal.length ? 'Combinações mínimas · ' + s.minimal.map(code).join(', ') : s.status === 'failed-base' ? 'A base já violava a regra. Esta medição não abre uma nova regressão. Confira os estados intermediários.' : s.status === 'passed' ? 'As medições passaram para esta entrada.' : 'Revise a base e as medições inconclusivas.', s.minimal.length ? 'bad' : '')}
-  <div>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents[i]))).join('')}</div>
-  <h3>Sequências simuladas</h3><p>${s.rollout.failed} de ${s.rollout.total} com falha e ${s.rollout.unknown} inconclusivas. Cada etapa considera somente o conjunto ativo. O merge usa uma ordem fixa.</p>
-  ${s.rollout.firstBad ? note(s.rollout.firstBad.sequence + ' · primeira divergência em ' + s.rollout.firstBad.group + ' com ' + s.rollout.firstBad.value, 'bad') : ''}
-  ${s.rollout.firstGood ? note('Passou · ' + s.rollout.firstGood) : ''}
-  ${table(
-    ['Combinação', 'Valor medido', 'Resultado'],
-    lines.map((x) => [
-      code(x.mask),
-      x.value ?? h(x.error),
-      status(x.value === null ? 'incomplete' : x.value === report.expected ? 'passed' : 'failed'),
-    ]),
-  )}
-  ${btn('download', 'Baixar relatório JSON', 'alt')}`,
+    `<div class="between">
+   <div class="flex">${runStatus(s)}${s.finalPassed && s.status !== 'passed' ? tag('Versão final passou', 'good') : ''}
+   ${tag(originLabel(r))}<code>${h(r.id)}</code><small>${date(r.at)}</small></div>
+   <div class="flex">${btn('download', 'Baixar JSON', 'alt', '', 'download')}
+   <a class="btn" href="#laboratorio/${pid}/${h(r.id)}">${icon('lab')}Testar no laboratório</a></div></div>
+   ${statGrid([
+     [combination(sample), code(mask), 'Mudanças ativas'],
+     ['Esperado', number(report.expected), h(report.unit)],
+     [
+       'Observado',
+       number(focus.value),
+       focus.value === null ? 'Sem medição' : difference(focus.value, report.expected) + ' ' + h(report.unit),
+     ],
+     ['Passaram', s.passed + ' / ' + s.count, s.unknown.length + ' inconclusivas'],
+   ])}${reference}
+   <section class="matrix-results stack"><div class="between"><h3>Combinações medidas</h3>${segments('Combinações', options, options[0][0])}</div>
+   ${table(
+     ['Combinação', 'Valor medido', 'Diferença', 'Resultado'],
+     lines.map((x) => [
+       `<code>${code(x.mask)}</code>`,
+       x.value === null ? h(x.error) : number(x.value) + ' ' + h(report.unit),
+       `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${difference(x.value, report.expected)}</code>`,
+       status(outcome(x)),
+     ]),
+   )}</section>
+   <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
+   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + ' com ' + number(o.firstBad.value), 'bad') : ''}
+   ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
+   <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents[i]))).join('')}</details>`,
     true,
   )
+  dlg.classList.add('evidence')
+  dlg.querySelectorAll('.matrix-results tbody tr').forEach((tr, i) => (tr.dataset.outcome = outcome(lines[i])))
+  filterMatrix(options[0][0])
 }
 function ruleForm(r) {
+  const fields =
+    field('name', 'Regra', r?.name, 'text', 'required maxlength="140"') +
+    area('description', 'Motivo e comportamento esperado', r?.description, 3, false) +
+    area('input', 'Entrada JSON', JSON.stringify(r?.input || { total: 1200 }, null, 2)) +
+    `<div class="cols">${field('expected', 'Valor esperado', r?.expected ?? 1200, 'number', 'required min="-1000000000000" max="1000000000000"')}${field('unit', 'Unidade', r?.unit || 'tokens', 'text', 'required maxlength="24"')}</div>`
   modal(
     r ? 'Nova versão da regra' : 'Nova regra',
-    form(
-      'rule',
-      field('name', 'Regra', r?.name) +
-        area('description', 'Motivo e comportamento esperado', r?.description, 3, false) +
-        area('input', 'Entrada JSON', JSON.stringify(r?.input || { total: 1200 }, null, 2)) +
-        `<div class="cols">${field('expected', 'Valor esperado', r?.expected ?? 1200, 'number')}${field('unit', 'Unidade', r?.unit || 'tokens')}</div>`,
-      'Salvar para revisão',
-      r?.id || '',
-    ),
+    `<div class="editor">
+   ${form('rule', fields, 'Salvar para revisão', r?.id || '')}
+   <section class="card stack"><h3>Prévia da regra</h3><div id="preview"></div>
+   <p>O titular confere o rascunho antes de disponibilizá-lo ao executor.</p></section></div>`,
+    true,
   )
+  const f = dlg.querySelector('form')
+  f.addEventListener('input', () => previewRule(f))
+  previewRule(f)
+}
+function previewRule(f) {
+  const { name, description, unit, expected, input } = Object.fromEntries(new FormData(f))
+  let value,
+    error = ''
+  try {
+    const obj = JSON.parse(input)
+    if (!obj || Array.isArray(obj) || typeof obj !== 'object') error = 'Use um objeto JSON.'
+    else if (new Blob([JSON.stringify(obj)]).size > 5000) error = 'A entrada excede 5.000 bytes.'
+    value = JSON.stringify(obj, null, 2)
+  } catch {
+    error = 'Corrija a entrada JSON para continuar.'
+  }
+  const preview = el('preview')
+  preview.innerHTML = `<h3>${h(name || 'Sem nome')}</h3><p>${h(description)}</p>
+    ${error ? '' : `<pre>${h(value)}</pre>`}
+    <p>Esperado <strong>${expected === '' ? '—' : number(Number(expected))} ${h(unit)}</strong></p>
+    <div role="status">${error ? tag(error, 'bad') : tag('Entrada JSON válida', 'good')}</div>`
+  f.elements.namedItem('input').setCustomValidity(error)
 }
 function confirmAction(action, id, text) {
   modal('Confirmar alteração', form(action, '<p>' + h(text) + '</p>', 'Confirmar', id))
 }
 async function change(action, id) {
+  if (action === 'menu') return menu(!app.classList.contains('menu-open'))
+  if (action === 'search') return search()
+  if (action === 'account')
+    return modal(
+      data.username,
+      `<div class="flex">${status(data.role)}${h(data.workspace.name)}</div><div class="flex">${btn('password', 'Alterar senha', 'alt')}${btn('logout', 'Sair', 'alt')}</div>`,
+    )
+  if (action === 'selectRule') {
+    selectedRule = id
+    for (const b of app.querySelectorAll('[data-act="selectRule"]'))
+      b.setAttribute('aria-pressed', String(b.dataset.id === id))
+    el('rule-detail').innerHTML = ruleDetail(data.rules.find((r) => r.id === id))
+    return
+  }
   if (action === 'login' || action === 'signup') return access(action === 'signup')
   if (action === 'logout') {
     await api('logout', {})
+    dlg.close()
+    history.replaceState(null, '', '#inicio')
     stopConfirmation()
     data = null
     p = null
@@ -737,22 +1121,47 @@ async function change(action, id) {
     return draw()
   }
   if (action === 'close') {
+    if (activeRun && detail()?.[1] === 'execucoes') history.replaceState(null, '', '#execucoes')
+    activeRun = null
     dlg.close()
     dlg.replaceChildren()
     return
   }
   if (action === 'createToken' || action === 'rotateToken') {
-    const current = data.mcpTokens.find(t => t.id === id)
-    const details = current ?
-      note('O token de ' + current.agent + ' será invalidado imediatamente. O acesso permanece igual.', 'warn') :
-      field('agent', 'Identificador do agente', '', 'text', 'required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*"') +
-      select('access', 'Acesso', [['read', 'Leitura'], ['coordinate', 'Coordenação']], 'read') +
-      note('Leitura consulta o contexto. Coordenação também registra decisões, reserva tarefas e salva checkpoints.')
-    return modal(current ? 'Trocar token' : 'Conectar agente', form(action, details +
-      field('days', 'Validade em dias', 30, 'number', 'min="1" max="365" required'), 'Emitir token', id))
+    const current = data.mcpTokens.find((t) => t.id === id)
+    const details = current
+      ? note('O token de ' + current.agent + ' será invalidado imediatamente. O acesso permanece igual.', 'warn')
+      : field(
+          'agent',
+          'Identificador do agente',
+          '',
+          'text',
+          'required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]*"',
+        ) +
+        select(
+          'access',
+          'Acesso',
+          [
+            ['read', 'Leitura'],
+            ['coordinate', 'Coordenação'],
+          ],
+          'read',
+        ) +
+        note(
+          'Leitura consulta o contexto. Coordenação também registra decisões, reserva tarefas e salva checkpoints.',
+        )
+    return modal(
+      current ? 'Trocar token' : 'Conectar agente',
+      form(
+        action,
+        details + field('days', 'Validade em dias', 30, 'number', 'min="1" max="365" required'),
+        'Emitir token',
+        id,
+      ),
+    )
   }
   if (action === 'revokeToken') {
-    const current = data.mcpTokens.find(t => t.id === id)
+    const current = data.mcpTokens.find((t) => t.id === id)
     return confirmAction(action, id, 'Revogar o acesso de ' + current.agent + ' a este projeto?')
   }
   if (action === 'project')
@@ -808,9 +1217,7 @@ async function change(action, id) {
         'audit',
         field('title', 'Título', 'Alterações locais') +
           area('diff', 'Cole a saída de git diff', '', 9) +
-          note(
-            'O servidor armazena os alertas e os nomes dos arquivos. O diff manual não é enviado a um modelo.',
-          ),
+          note('O servidor armazena os alertas e os nomes dos arquivos. O diff manual não é enviado a um modelo.'),
         'Examinar alterações',
       ),
     )
@@ -841,13 +1248,16 @@ async function change(action, id) {
           ]) +
           field('agents', 'Agentes na ordem das branches, separados por vírgula', '', 'text', '') +
           `<div class="cols">${field('totalCents', 'Criação · R$', '0', 'number', 'required step=".01" min="0"')}${field('repairCents', 'Correções · R$', '0', 'number', 'required step=".01" min="0"')}</div>` +
-          note(
-            'Esta importação envia o JSON para o espaço da equipe. Para análise local, use o laboratório.',
-          ),
+          note('Esta importação envia o JSON para o espaço da equipe. Para análise local, use o laboratório.'),
         'Importar e analisar',
       ),
     )
-  if (action === 'run') return showRun(await api('run?p=' + pid + '&id=' + id))
+  if (action === 'run') {
+    const hash = '#execucoes/' + pid + '/' + id
+    if (location.hash === hash) return openDetail()
+    location.hash = hash
+    return
+  }
   if (action === 'download') {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(
@@ -861,8 +1271,12 @@ async function change(action, id) {
   if (action === 'prev' || action === 'more') {
     const next = Math.max(0, offset + (action === 'more' ? 60 : -60))
     if (next >= data.historyTotal) return flash('Última página.')
-    el('history').innerHTML = recent(await api('history?p=' + pid + '&offset=' + next))
+    const target = el('history')
+    const rows = await api('history?p=' + pid + '&offset=' + next)
+    if (!target.isConnected) return
     offset = next
+    historyRows = rows
+    target.innerHTML = filteredHistory()
     return
   }
   if (action === 'protect')
@@ -956,8 +1370,7 @@ async function change(action, id) {
               '',
               'text',
               'maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="characters"',
-            )) +
-          '<p>Confira o total de hoje e o valor das renovações na Stripe antes de confirmar.</p>',
+            )) + '<p>Confira o total de hoje e o valor das renovações na Stripe antes de confirmar.</p>',
         'Continuar para a Stripe',
         id,
       ),
@@ -977,7 +1390,18 @@ async function change(action, id) {
     cancel: 'Cancelar este trabalho?',
     portal: 'Abrir o portal de cobrança no Stripe?',
   }
-  if (Object.hasOwn(verbs, action)) confirmAction(action, id, verbs[action])
+  if (Object.hasOwn(verbs, action)) {
+    const resource = ['approve', 'archive'].includes(action)
+      ? data.rules.find((x) => x.id === id)?.name
+      : ['role', 'remove'].includes(action)
+        ? data.members.find((x) => x.uid === id)?.name
+        : action === 'cancel'
+          ? id.slice(0, 8)
+          : action === 'disconnect'
+            ? p.github?.repo
+            : ''
+    confirmAction(action, id, (resource ? resource + ' · ' : '') + verbs[action])
+  }
 }
 async function submit(f) {
   const a = f.dataset.action,
@@ -1023,8 +1447,7 @@ async function submit(f) {
         return { sha, agent: name.join(' ') }
       })
   if (a === 'settings') {
-    for (const k of ['autoAI', 'blockAudit', 'requireRuns', 'parallel', 'removeKey'])
-      b[k] = values[k] === 'on'
+    for (const k of ['autoAI', 'blockAudit', 'requireRuns', 'parallel', 'removeKey']) b[k] = values[k] === 'on'
     for (const k of ['inputRate', 'outputRate']) b[k] = Math.round(Number(b[k]) * 100)
   }
   if (a === 'import') {
@@ -1037,12 +1460,12 @@ async function submit(f) {
     b.uid = id
     b.role = data.members.find((x) => x.uid === id)?.role === 'editor' ? 'viewer' : 'editor'
   }
-  if (['createToken','rotateToken','revokeToken'].includes(a)) {
+  if (['createToken', 'rotateToken', 'revokeToken'].includes(a)) {
     route = 'mcp-token'
     b.action = { createToken: 'create', rotateToken: 'rotate', revokeToken: 'revoke' }[a]
     if (id) {
       b.id = id
-      b.agent = data.mcpTokens.find(t => t.id === id).agent
+      b.agent = data.mcpTokens.find((t) => t.id === id).agent
     }
     if (a !== 'revokeToken') b.days = Number(b.days)
   }
@@ -1077,8 +1500,13 @@ async function submit(f) {
   }
   dlg.close()
   if (route === 'mcp-token' && result.key)
-    modal('Token de ' + result.agent, note('Copie agora para os segredos do cliente. O token só aparece aqui.') +
-      '<pre>' + h(result.key) + '</pre>')
+    modal(
+      'Token de ' + result.agent,
+      note('Copie agora para os segredos do cliente. O token só aparece aqui.') +
+        '<pre>' +
+        h(result.key) +
+        '</pre>',
+    )
   if (a === 'invite' || a === 'key' || a === 'mcpkey')
     modal(
       a === 'invite'
@@ -1086,14 +1514,12 @@ async function submit(f) {
         : a === 'mcpkey'
           ? 'Chave de leitura do projeto'
           : 'Chave privada do executor',
-      note('Copie agora. O valor não será exibido outra vez.') +
-        '<pre>' +
-        h(result.key || result.code) +
-        '</pre>',
+      note('Copie agora. O valor não será exibido outra vez.') + '<pre>' + h(result.key || result.code) + '</pre>',
     )
-  if (a === 'import') showRun(result)
+  if (a === 'rule') selectedRule = result.id
+  if (a === 'import') history.pushState(null, '', '#execucoes/' + pid + '/' + result.id)
   await refresh()
-  if (!dlg.open) flash('Alteração salva.')
+  if (!dlg.open && a !== 'import') flash('Alteração salva.')
 }
 function failure(e, f) {
   const msg = e instanceof SyntaxError ? 'JSON inválido. Revise os dados.' : e.message
@@ -1101,8 +1527,59 @@ function failure(e, f) {
   if (box) box.textContent = msg
   else flash(msg, true)
 }
+function switchView(button) {
+  const { group, value } = button.dataset
+  for (const b of button.parentElement.children) b.setAttribute('aria-pressed', String(b === button))
+  if (group === 'Seção') {
+    selectedPanels.set(section(), value)
+    for (const panel of button.closest('.panels').querySelectorAll('[data-panel]'))
+      panel.hidden = panel.dataset.panel !== value
+  } else if (group === 'Combinações') {
+    filterMatrix(value)
+  } else if (group === 'Nível') {
+    for (const group of app.querySelectorAll('.findings')) {
+      for (const row of group.querySelectorAll('[data-finding]'))
+        row.hidden = !!value && row.dataset.finding !== value
+      group.querySelector('p').hidden = !!group.querySelector('[data-finding]:not([hidden])')
+    }
+  } else {
+    if (group === 'Resultado') resultFilter = value
+    if (group === 'Origem') sourceFilter = value
+    el('history').innerHTML = filteredHistory()
+  }
+}
+document.addEventListener('keydown', (e) => {
+  if (dlg.open || el('guidance')?.open || !data) return
+  if (e.key === 'Escape' && app.classList.contains('menu-open')) menu(false)
+  if (
+    e.key === '/' &&
+    !e.altKey &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.target.closest('input,textarea,select,[contenteditable]')
+  ) {
+    e.preventDefault()
+    search()
+  }
+})
+document.addEventListener('click', (e) => {
+  const button = e.target.closest('[data-group]')
+  if (button) return switchView(button)
+  const a = e.target.closest('a[href^="#"]')
+  if (!a) return
+  if (a.closest('#matches')) {
+    if (a.dataset.rule) selectedRule = a.dataset.rule
+    dlg.close()
+    if (a.hash === location.hash) draw()
+  }
+  if (app.classList.contains('menu-open')) menu(false)
+})
 dlg.addEventListener('close', () => {
-  if (!dlg.open) dlg.replaceChildren()
+  if (!dlg.open) {
+    if (activeRun && detail()?.[1] === 'execucoes') history.replaceState(null, '', '#execucoes')
+    activeRun = null
+    dlg.replaceChildren()
+  }
 })
 document.addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-act]')
@@ -1147,6 +1624,7 @@ document.addEventListener('change', async (ev) => {
     await refresh()
   } catch (e) {
     ;[pid, ws] = old
+    ev.target.value = id === 'workspace' ? ws : pid
     if (data) watchCheckout()
     failure(e)
   }
@@ -1157,16 +1635,15 @@ window.addEventListener('pageshow', (ev) => {
 })
 window.addEventListener('hashchange', () => {
   if (section() !== 'planos') stopConfirmation()
+  if (dlg.open && activeRun) {
+    activeRun = null
+    dlg.close()
+  }
   if (data && !dlg.open) {
     draw()
     window.scrollTo(0, 0)
   }
 })
 boot().catch((e) => {
-  app.innerHTML = empty(
-    'sync',
-    'Não foi possível abrir o painel',
-    h(e.message),
-    '<a href="/">Tentar de novo</a>',
-  )
+  app.innerHTML = empty('sync', 'Não foi possível abrir o painel', h(e.message), '<a href="/">Tentar de novo</a>')
 })

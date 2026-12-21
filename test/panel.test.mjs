@@ -18,9 +18,9 @@ test('Painel compara as versões, muda grupos e abre relatórios locais',async()
   const elements=new Map([...load('index.html').matchAll(/ id="([\w-]+)"/g)].map(m=>[m[1],new Element()]))
   const get=id=>elements.get(id)
   const byClass=cl=>[...elements.values()].flatMap(e=>e.walk()).filter(e=>e.className.split(' ').includes(cl.slice(1)))
-  const doc={getElementById:get,querySelectorAll:byClass,createElement:()=>new Element()}
+  const doc={defaultView:{addEventListener(){}},getElementById:get,querySelector:selector=>get(selector.slice(1)),querySelectorAll:byClass,createElement:()=>new Element()}
   const context={...matrix,prompt,document:doc,window:{addEventListener(){}},examples:JSON.parse(load('demo.json'))}
-  const js=load('app.mjs').replace(/^import .*$/gm,'').replace("await fetch('/demo.json').then(response=>response.json())",'examples')
+  const js=load('app.mjs').replace(/^import .*$/gm,'').replace(/^export /gm,'').replace("await fetch('/demo.json').then(response=>response.json())",'examples')
   vm.runInNewContext(js,context,{timeout:1000})
   assert.equal(byClass('.cell').length,32)
   assert.equal(byClass('.phase').length,10)
