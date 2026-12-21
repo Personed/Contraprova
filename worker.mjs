@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
 import { revisionContent } from './lib/measurement.mjs'
+import { selectRuntime, isolation } from './adapters/runtimes.mjs'
 import { ref } from './platform/ref.mjs'
 const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-trusted'
 export function measureJob(job, env, timing = { probeMs: 0 }) {
@@ -32,7 +33,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha)
       throw Error('Commit ausente no clone local.')
   const local = env.CP_MODE === 'local-trusted'
-  const image = env.CP_DOCKER_IMAGE || 'node:24-alpine'
+  const { image, command } = selectRuntime(env)
   const adapterId = createHash('sha256')
     .update(readFileSync(adapter))
     .update(local ? 'local-trusted' : image)
@@ -51,40 +52,33 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     const input = JSON.stringify(
       contract ? { version: contract.version, ruleRevision, input: rule.input } : rule.input,
     )
+    // O contador pertence a esta regra e à árvore de uma única combinação do lote.
+    const repetitions = new Map()
     const measure = (cwd) => {
+      const repetition = repetitions.get(cwd) ?? 0
+      if (env.CP_RUNTIME) repetitions.set(cwd, repetition + 1)
       const flags = local
         ? [adapter]
         : [
-            'run',
-            '--rm',
-            '--pull=never',
-            '--network',
-            'none',
-            '--read-only',
-            '--cap-drop=ALL',
-            '--security-opt=no-new-privileges',
-            '--pids-limit',
-            '64',
+            ...isolation,
+            ...(env.CP_RUNTIME ? ['-e', 'COUNTER_REPETITION=' + repetition] : []),
             '--memory',
             '384m',
             '--cpus',
             '1',
-            '--user',
-            '1000:1000',
             '--tmpfs',
             '/tmp:rw,noexec,nosuid,size=32m',
             '--mount',
             'type=bind,src=' + cwd + ',dst=/workspace,readonly',
             '--mount',
-            'type=bind,src=' + adapter + ',dst=/adapter.mjs,readonly',
+            'type=bind,src=' + adapter + ',dst=' + command.at(-1) + ',readonly',
             '-w',
             '/workspace',
             '-i',
             image,
             'timeout',
             '18',
-            'node',
-            '/adapter.mjs',
+            ...command,
           ]
       const options = {
         cwd,
@@ -141,6 +135,7 @@ async function measureWithLease(job, env, renew) {
       'CP_ADAPTER',
       'CP_MODE',
       'CP_DOCKER_IMAGE',
+      'CP_RUNTIME',
       'CP_AUTHORS',
       'CP_GITHUB_REPO',
       'CP_FETCH',
@@ -217,9 +212,10 @@ export function inspectWorker(env, project) {
     }
   }
   if (!/^[1-5]$/.test(env.CP_REPEAT || '2')) throw Error('Use CP_REPEAT de 1 a 5.')
+  const { image } = selectRuntime(env)
   if (env.CP_MODE !== 'local-trusted') {
     try {
-      execFileSync('docker', ['image', 'inspect', '--', env.CP_DOCKER_IMAGE || 'node:24-alpine'], {
+      execFileSync('docker', ['image', 'inspect', '--', image], {
         stdio: 'ignore',
         timeout: 10000,
       })

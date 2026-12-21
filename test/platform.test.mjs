@@ -278,6 +278,57 @@ test('Execução local · #22 · duas regras preservam todas as medições nos d
   }
 })
 
+test('Execução local · #43 · mesmo corpus nos quatro adaptadores de referência', async (t) => {
+  const kit = await import('../adapters/kit.mjs')
+  if (process.env.CP_TEST_DOCKER === '1') {
+    await kit.prepare()
+    kit.build()
+    kit.conformance()
+    return
+  }
+  const home = mkdtempSync(join(tmpdir(), 'counter-kit-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const { version } = kit.reference.contract
+  const { ruleRevision, input } = kit.reference
+  const { execFileSync } = await import('node:child_process')
+  for (const [, price, expected] of kit.corpus) {
+    writeFileSync(join(home, 'unit-price.txt'), price + '\n')
+    for (const repetition of [0, 1]) {
+      const out = execFileSync(
+        process.execPath,
+        [fileURLToPath(new URL('../adapters/adapter.mjs', import.meta.url))],
+        {
+          cwd: home,
+          env: { COUNTER_REPETITION: String(repetition) },
+          input: JSON.stringify({ version, ruleRevision, input }),
+        },
+      )
+      const result =
+        expected === 'invalid_output'
+          ? { error: expected }
+          : { value: expected === 'unstable' ? 1200 + repetition * 2 : expected }
+      assert.deepEqual(JSON.parse(out), { version, ruleRevision, ...result })
+    }
+  }
+})
+
+test('#43 · seleção fixa, isolamento e compatibilidade com o executor anterior', async () => {
+  const { runtimes, selectRuntime, isolation } = await import('../adapters/runtimes.mjs')
+  assert.equal(selectRuntime({}).image, 'node:24-alpine')
+  assert.equal(selectRuntime({ CP_DOCKER_IMAGE: 'local' }).image, 'local')
+  assert.throws(() => selectRuntime({ CP_RUNTIME: '__proto__' }), /CP_RUNTIME/)
+  assert.throws(() => selectRuntime({ CP_RUNTIME: 'node', CP_MODE: 'local-trusted' }), /Docker/)
+  assert.throws(() => selectRuntime({ CP_RUNTIME: 'rust', CP_DOCKER_IMAGE: 'local' }), /CP_DOCKER_IMAGE/)
+  for (const name of ['python', 'node', 'rust', 'go']) {
+    const runtime = selectRuntime({ CP_RUNTIME: name })
+    assert.equal(runtime, runtimes[name])
+    assert.match(runtime.image, /:\d+\.\d+\.\d+-.*@sha256:[0-9a-f]{64}$/)
+  }
+  assert.equal(isolation[isolation.indexOf('--network') + 1], 'none')
+  for (const flag of ['--pull=never', '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges'])
+    assert.ok(isolation.includes(flag))
+})
+
 test('Execução local · #40 · lote misto mantém inteiro legado e booleano v2 isolados', async (t) => {
   const { settings, sha } = await gitFixture(t)
   const home = mkdtempSync(join(tmpdir(), 'counter-mixed-'))
