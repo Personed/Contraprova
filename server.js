@@ -36,6 +36,7 @@ const pages = new Map([
   ['/console.mjs', ['text/javascript', load('./client/console.mjs')]],
   ['/lab', ['text/html', load('./web/index.html')]],
   ['/app.mjs', ['text/javascript', load('./web/app.mjs')]],
+  ['/lib/discovery.mjs', ['text/javascript', load('./lib/discovery.mjs')]],
   ['/lib/profiles.mjs', ['text/javascript', load('./lib/profiles.mjs')]],
   ['/lib/events.mjs', ['text/javascript', load('./lib/events.mjs')]],
   ['/lib/measurement.mjs', ['text/javascript', load('./lib/measurement.mjs')]],

@@ -16,6 +16,7 @@ const parts = {
     'web',
     'platform',
     'lib/agent.mjs',
+    'lib/discovery.mjs',
     'lib/profiles.mjs',
     'lib/events.mjs',
     'lib/measurement.mjs',

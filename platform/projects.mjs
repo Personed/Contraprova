@@ -23,6 +23,7 @@ import {
 } from './common.mjs'
 import { analyze, code, indices, FORMAT, validate } from '../lib/matrix.mjs'
 import { audit, parseDiff } from '../lib/audit.mjs'
+import { validOrigin } from '../lib/discovery.mjs'
 import { validateRule, generate, modelName } from './ai.mjs'
 
 export function aiEnv(env, ws) {
@@ -177,9 +178,27 @@ export async function workerKey(db, ctx, p, revoke) {
   return { key: revoke ? null : raw }
 }
 export async function createRule(db, p, actor, b, extra = {}) {
-  check((await db.count('rule', p.id)) < 500, 'Limite de 500 regras por projeto.', 409)
   const row = { ...validateRule(b), id: id(), status: 'draft', author: actor, created: now(), ...extra }
   if (row.contract) row.ruleRevision = contractOf(row)
+  if (b.discovery !== undefined) {
+    check(row.contract && validOrigin(b.discovery), 'Origem da sugestão inválida.', 422)
+    // A busca e a gravação usam a mesma transação serializada. Uma repetição nunca reescreve a edição.
+    const rules = await db.list('rule', p.id, 500)
+    if (row.supersedes) {
+      const base = rules.find((r) => r.id === row.supersedes)
+      check(base?.status === 'approved', 'A regra escolhida mudou. Revise a proposta novamente.', 409)
+    }
+    const sameTest = (r) => r.discovery?.test === b.discovery.test
+    const previous =
+      rules.find((r) => r.ruleRevision === row.ruleRevision) ||
+      rules.find(
+        (r) => sameTest(r) && (!row.supersedes || (r.status === 'draft' && r.supersedes === row.supersedes)),
+      )
+    if (previous) return { ...previous, reused: true }
+    row.discovery = b.discovery
+    row.source = 'Assistente de testes'
+  }
+  check((await db.count('rule', p.id)) < 500, 'Limite de 500 regras por projeto.', 409)
   await db.put('rule', p.id, row.id, row)
   await log(db, p.w, actor, 'Propôs regra', row.name)
   return row
@@ -208,6 +227,14 @@ export async function changeRule(db, ctx, p, b) {
     'Crie nova versão para alterar uma regra arquivada.',
     409,
   )
+  if (value === 'approved' && r.discovery && r.supersedes) {
+    const base = await db.get('rule', p.id, r.supersedes)
+    check(
+      base?.status === 'approved' && b.impact !== undefined,
+      'Confira novamente a versão e os casos afetados antes de aprovar a substituição.',
+      409,
+    )
+  }
   if (b.impact !== undefined) {
     const impact = await ruleImpact(db, p, value === 'approved' ? r.supersedes : r.id)
     check(
