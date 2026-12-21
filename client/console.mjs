@@ -1,4 +1,4 @@
-import { inspectFolder, runtimeLabels, explainOrigin } from '/lib/discovery.mjs'
+import { inspectFolder, runtimeLabels, explainOrigin, discoveryTarget } from '/lib/discovery.mjs'
 import { usesProfile, profileMetric, pixelChange } from '/lib/profiles.mjs'
 import { mountLab } from '/app.mjs'
 import { code, size, FORMAT, validate } from '/lib/matrix.mjs'
@@ -1673,13 +1673,20 @@ function discoverTests() {
           : '') +
         suggestions
           .map(({ origin, rule, budget, reason }, index) => {
-            const existing = data.rules.find((r) => r.discovery?.test === origin.test)
+            const existing =
+              discoveryTarget(data.rules, origin.test) ??
+              data.rules.find((r) => r.discovery?.test === origin.test && r.status === 'draft') ??
+              data.rules.find((r) => r.discovery?.test === origin.test)
+            const label =
+              existing?.status === 'draft' && existing.supersedes
+                ? 'Ver substituição pendente'
+                : 'Ver regra · ' + statuses[existing?.status]
             return `<article class="test-candidate">
             <div class="between"><strong>${h(origin.test)}</strong><div class="flex">${tag(runtimeLabels[origin.runtime])}${tag(rule.contract.type)}</div></div>
             <small>${h(origin.manifest)} · teste na linha ${origin.line}</small>
             <p>${h(reason)}</p>
             <div class="between"><code>${h(budget)}</code><div class="flex">
-            ${existing ? btn('viewDiscovery', 'Ver regra · ' + (statuses[existing.status] || existing.status), 'alt tiny', existing.id) : ''}
+            ${existing ? btn('viewDiscovery', label, 'alt tiny', existing.id) : ''}
             <button type="button" class="btn tiny" data-candidate="${index}">Revisar sugestão</button></div></div>
           </article>`
           })
