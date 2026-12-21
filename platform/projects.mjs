@@ -21,7 +21,7 @@ import {
   object,
   requireThat as check,
 } from './common.mjs'
-import { analyze, code, indices, FORMAT } from '../lib/matrix.mjs'
+import { analyze, code, indices, FORMAT, validate } from '../lib/matrix.mjs'
 import { audit, parseDiff } from '../lib/audit.mjs'
 import { validateRule, generate, modelName } from './ai.mjs'
 
@@ -241,7 +241,7 @@ export function reportOf(value) {
   try {
     object(value, 50000)
     const { format, rule, unit, expected, branches, rows, commits, repeat, contract, ruleRevision } = value
-    const r = {
+    const r = validate({
       format,
       rule,
       unit,
@@ -253,8 +253,7 @@ export function reportOf(value) {
         check(value === null || error == null, 'Medição com valor e erro simultâneos.', 422)
         return value === null ? { mask, value, error } : { mask, value }
       }),
-    }
-    analyze(r)
+    })
     if (r.format === 'contraprova/1') r.format = FORMAT
     if (commits) {
       check(

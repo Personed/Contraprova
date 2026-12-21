@@ -286,7 +286,7 @@ export async function work(env, once = false, inspect = false) {
     }
   }
   do {
-    const job = await api('claim', { protocol: 1, contracts: [2] })
+    const job = await api('claim', { protocol: 1, contracts: [2], profiles: ['events'] })
     if (job.incompatible) throw Error('Versão do executor incompatível.')
     if (job.idle) {
       if (once) return

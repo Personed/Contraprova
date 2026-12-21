@@ -16,6 +16,7 @@ const parts = {
     'web',
     'platform',
     'lib/agent.mjs',
+    'lib/events.mjs',
     'lib/measurement.mjs',
     'lib/matrix.mjs',
     'lib/audit.mjs',
@@ -29,6 +30,7 @@ const parts = {
   worker: [
     'worker.mjs',
     'lib/runner.mjs',
+    'lib/events.mjs',
     'lib/measurement.mjs',
     'lib/matrix.mjs',
     'platform/common.mjs',

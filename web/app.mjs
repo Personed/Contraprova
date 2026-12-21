@@ -1,4 +1,4 @@
-import {analyze,letters,code,indices,sortedMasks,size,FORMAT} from '../lib/matrix.mjs'
+import {analyze,validate,letters,code,indices,sortedMasks,size,FORMAT} from '../lib/matrix.mjs'
 import {prompt} from '../lib/agent.mjs'
 // O painel e a página avulsa compartilham a mesma matriz. Um relatório fica só na memória.
 export function mountLab(root,demo,report=null){
@@ -6,7 +6,12 @@ export function mountLab(root,demo,report=null){
   const window=document.defaultView
   const $=id=>root.querySelector('#'+id)
   const put=(id,v)=>$(id).textContent=v
-  const fmt=n=>n===null?'—':(typeof n==='number'||typeof n==='bigint')?n.toLocaleString('pt-BR'):JSON.stringify(n)
+  function fmt(n){
+    if(n===null)return '—'
+    if(typeof n==='number'||typeof n==='bigint')return n.toLocaleString('pt-BR')
+    if(r?.contract?.type==='events')return n.steps?n.steps.length+' etapas':n.events.length+' eventos'
+    return JSON.stringify(n)
+  }
   const list=(parent,tag,text,cl='')=>{
     const elem=document.createElement(tag)
     elem.className=cl
@@ -16,11 +21,13 @@ export function mountLab(root,demo,report=null){
   }
   const titles=['Streaming','Roteamento','Créditos','Rastreamento','Modelo']
   const descriptions=['Emite totais parciais','Encaminha eventos parciais','Soma o valor de cada evento','Adiciona um ID de rastreio','Inclui o nome do modelo']
+  if(report) report=validate(report)
   let imported=report, batch=true, version=0, selected=7, r, result, rows
   function initialMask(s){
     return s.status.endsWith('-base')?0:s.minimal[0]??s.failed[0]??s.unknown[0]??s.count-1
   }
   function metric(m){return rows[m].value}
+  function metricLabel(m){return fmt(metric(m))+(r.contract?.type==='events'?'':' '+r.unit)}
   const kind=m=>metric(m)===null?'na':result.failed.includes(m)?'bad':'good'
   const symbols={good:'✓',bad:'×',na:'?'}
   const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'As repetições geraram valores diferentes.'}
@@ -36,7 +43,7 @@ export function mountLab(root,demo,report=null){
     put('group',code(mask))
     put('value',fmt(v))
     $('value').className=fmt(v).length>10?'long':''
-    put('unit',r.unit)
+    put('unit',r.contract?.type==='events'?'':r.unit)
     put('delta',k==='na'?'Sem medição':k==='good'?'Dentro do esperado':d===null?'Fora do esperado':(d>0n?'+':'')+fmt(d)+' vs. esperado')
     $('delta').className=k==='bad'?'loss':''
     if(!imported){
@@ -50,6 +57,17 @@ export function mountLab(root,demo,report=null){
       $('graph').replaceChildren()
       const table=list($('graph'),'div',null,'table')
       const addRow=(label,value)=>{const row=list(table,'div',null);list(row,'span',label); list(row,'b',value)}
+      const first=result.deviations?.find(d=>d.mask===mask)
+      if(first){
+        addRow('Esperado',first.expected)
+        addRow('Observado',first.observed)
+        for(const position of first.positions){
+          const e=v.events[position-1]
+          addRow('Evento '+position,e.name+' · +'+e.at+' ms'+(e.id?' · '+e.id:'')+(e.from?' · '+e.from+' → '+e.to:''))
+        }
+        put('note',first.reason==='missing'?'Captura encerrada sem todas as observações obrigatórias.':'Primeiro desvio da captura. A sequência mostra as posições que comprovam a diferença.')
+        return
+      }
       addRow('Esperado',fmt(r.expected))
       addRow('Base',fmt(metric(0)))
       for(const i of indices(mask)) addRow('Sem '+letters[i],fmt(metric(mask^(1<<i))))
@@ -95,7 +113,8 @@ export function mountLab(root,demo,report=null){
     $('after').setAttribute('aria-pressed',version===1)
     put('mode',imported?(imported===report?'Relatório do projeto':'Relatório local')+' · '+n+' mudanças':'Exemplo de cobrança · Dados sintéticos')
     put('title',imported?r.rule:'Cobrança por geração')
-    put('summary',imported?'Valor esperado de '+fmt(r.expected)+' '+r.unit+' em cada combinação.'+(r.contract?' Revisão '+r.ruleRevision:''):'Uma resposta gerou 1.200 tokens. Quantos o app descontou?')
+    put('summary',r.contract?.type==='events'?fmt(r.expected)+' · relógio relativo em ms · revisão '+r.ruleRevision:
+      imported?'Valor esperado de '+fmt(r.expected)+' '+r.unit+' em cada combinação.'+(r.contract?' Revisão '+r.ruleRevision:''):'Uma resposta gerou 1.200 tokens. Quantos o app descontou?')
     put('measuredLabel',imported?'Medição':'Débito observado')
     $('choices').replaceChildren()
     r.branches.forEach((name,i)=>{
@@ -103,7 +122,7 @@ export function mountLab(root,demo,report=null){
       list(el,'span',letters[i],'letter')
       const txt=list(el,'span',null,'branch-label')
       list(txt,'b',imported?name:batch&&i===3?'Consolidação em lote':titles[i])
-      list(txt,'small',imported?'Isolada · '+fmt(metric(1<<i))+' '+r.unit:version&&i===2?'Soma apenas os incrementos':batch&&i===3?'Só repassa o último total por geração':descriptions[i])
+      list(txt,'small',imported?'Isolada · '+metricLabel(1<<i):version&&i===2?'Soma apenas os incrementos':batch&&i===3?'Só repassa o último total por geração':descriptions[i])
       list(el,'span',null,'toggle')
       el.onclick=()=>select(selected^(1<<i))
     })
@@ -123,7 +142,7 @@ export function mountLab(root,demo,report=null){
         list(b,'span',symbols[kind(m)])
         list(b,'code',code(m))
         b.dataset.mask=m
-        b.title=code(m)+' · '+(metric(m)===null?'Inconclusivo':fmt(metric(m))+' '+r.unit)
+        b.title=code(m)+' · '+(metric(m)===null?'Inconclusivo':metricLabel(m))
         b.setAttribute('aria-label',b.title+' · '+({good:'Passou',bad:'Divergiu',na:'Inconclusivo'})[kind(m)])
         b.onclick=()=>select(m)
       }
@@ -164,7 +183,7 @@ export function mountLab(root,demo,report=null){
         b.dataset.mask=m
         list(b,'b','+'+letter)
         list(b,'span',fmt(metric(m)))
-        b.title=code(m)+' · '+fmt(metric(m))+' '+r.unit
+        b.title=code(m)+' · '+metricLabel(m)
         b.setAttribute('aria-label',b.title+' · '+({good:'Passou',bad:'Divergiu',na:'Inconclusivo'})[kind(m)])
         b.onclick=()=>select(m)
       }
@@ -196,7 +215,7 @@ export function mountLab(root,demo,report=null){
     if(!f)return
     try{
       if(f.size>256*1024)throw Error('O tamanho máximo é 256 KB.')
-      const data=JSON.parse(await f.text())
+      const data=validate(JSON.parse(await f.text()))
       const s=analyze(data)
       imported=data.contract?data:{...data,format:FORMAT}
       selected=initialMask(s)

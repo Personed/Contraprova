@@ -112,7 +112,9 @@ export async function runner(db, key, action, b) {
       }
       if (
         j.request.some(
-          (r) => r.contract && !(Array.isArray(b.contracts) && b.contracts.includes(r.contract.version)),
+          (r) =>
+            (r.contract && !(Array.isArray(b.contracts) && b.contracts.includes(r.contract.version))) ||
+            (r.contract?.type === 'events' && !(Array.isArray(b.profiles) && b.profiles.includes('events'))),
         )
       ) {
         await db.put('workerStatus', p.id, 'last', { at: Date.now(), status: 'incompatible' })
