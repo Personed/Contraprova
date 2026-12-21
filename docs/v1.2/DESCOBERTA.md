@@ -18,7 +18,7 @@ Em **Regras → Analisar testes → Escolher pasta**, selecione a raiz do reposi
 | `CP_RUNTIME=go` | `go.mod` | `cart_test.go` | `if ready() != true { t.Fatal() }` |
 | `CP_RUNTIME=rust` | `Cargo.toml` | `tests/cart.rs` | `assert_eq!(total(2), 1200);` |
 
-Uma comparação simples, em uma linha, sugere igualdade exata de inteiro ou booleano. Se o teste contiver várias chamadas distintas ou só marcadores de teste reconhecidos, a proposta exige que o conjunto passe, com zero falhas. Valores contraditórios para a mesma chamada, manifestos de linguagens diferentes no mesmo diretório e limites incompatíveis geram avisos. Nenhuma sugestão é aplicada automaticamente.
+Uma comparação simples, em uma linha, sugere igualdade exata de inteiro ou booleano. Quando há vários casos ou outras asserções, a proposta exige que o conjunto passe, com zero falhas. Um arquivo em uma pasta de testes sem nome convencional precisa declarar um caso de teste para gerar sugestão. Valores contraditórios para a mesma chamada, manifestos de linguagens diferentes no mesmo diretório e limites incompatíveis geram avisos. Nenhuma sugestão é aplicada automaticamente.
 
 Um limite explícito como `assert p95_ms <= 120` sugere [p95 de até 120 ms](DESEMPENHO-E-VISUAL.md). Duas medições de aquecimento, pelo menos 20 amostras e dispersão máxima de 20% são parâmetros iniciais editáveis. Preencha `platform`, `runtime` e `machine` com o ambiente real para salvar esse contrato. Um tempo no título do teste não define um orçamento.
 

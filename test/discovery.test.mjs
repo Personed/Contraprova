@@ -126,6 +126,29 @@ test('#44 · exemplos em comentários e textos multilinha não geram um contrato
   assert.equal(result.suggestions[0].origin.line, 4)
   assert.equal(result.suggestions[0].rule.expected, 3)
 })
+test('#44 · ignora asserções de auxiliares e preserva a intenção do conjunto de testes', async () => {
+  const result = await inspectFolder([
+    manifest,
+    file('test/helpers.mjs', 'export function check() {\n  assert.equal(valid(), false)\n}'),
+    file(
+      'test/panel.mjs',
+      'test("painel", () => {\n  assert.equal(valid(), false)\n})\ntest("salvar", save)',
+    ),
+    file('test/value.test.mjs', 'assert.equal(ready(), true)\nassert.ok(saved)'),
+    file('api/pytest.ini', '[pytest]'),
+    file('api/tests/util.py', 'def check():\n    assert valid() == False'),
+    file('api/tests/cost.py', 'def test_cost():\n    assert cost() == 3'),
+  ])
+  assert.deepEqual(result.notices, [])
+  assert.deepEqual(
+    result.suggestions.map(({ origin, rule }) => [origin.test, origin.kind, rule.expected]),
+    [
+      ['api/tests/cost.py', 'equals', 3],
+      ['test/panel.mjs', 'pass', true],
+      ['test/value.test.mjs', 'pass', true],
+    ],
+  )
+})
 test('#44 · orçamento de p95 exige limite explícito em ms e a máquina real na prévia', async () => {
   const tests = [
     file('a.test.js', 'expect(p95Ms).toBeLessThanOrEqual(120)'),
