@@ -93,6 +93,53 @@ export function github(env, store, fetcher = fetch) {
         repoId ? { repository_ids: [repoId] } : {},
       )
     ).token
+  function checkInstallation(inst) {
+    check(!inst.suspended_at, 'Reative a instalação suspensa do GitHub App.', 409)
+    const missing = ['contents', 'metadata', 'pull_requests', 'checks'].filter(
+      (name) => !(name === 'checks' ? ['write'] : ['read', 'write']).includes(inst.permissions?.[name]),
+    )
+    check(
+      !missing.length,
+      'Confira permissões do GitHub App (' +
+        missing.join(', ') +
+        '). Checks exige escrita e as demais exigem leitura.',
+      409,
+    )
+    check(
+      Array.isArray(inst.events) && ['pull_request', 'push'].every((event) => inst.events.includes(event)),
+      'Assine os eventos Pull request e Push no GitHub App.',
+      409,
+    )
+  }
+  async function checkBase(repo, base, access) {
+    const branch = await api(
+      '/repos/' + repo + '/git/ref/heads/' + base.split('/').map(encodeURIComponent).join('/'),
+      access,
+    )
+    check(
+      branch.ref === 'refs/heads/' + base && branch.object?.type === 'commit',
+      'Confira a branch de referência no GitHub.',
+      409,
+    )
+    return ref(branch.object.sha)
+  }
+  async function diagnose(p) {
+    ready()
+    check(p.github, 'Vincule o repositório antes de validar o GitHub App.', 409)
+    const { repo, install, repoId } = p.github
+    const inst = await api('/repos/' + nameOf(repo) + '/installation', appJwt(env))
+    check(inst.id === install, 'A instalação mudou. Confira o vínculo do GitHub App.', 409)
+    checkInstallation(inst)
+    const access = await installation(install, repoId)
+    const info = await api('/repos/' + repo, access)
+    check(
+      info.id === repoId && nameOf(info.full_name) === repo,
+      'O repositório diverge do vínculo aprovado.',
+      409,
+    )
+    const sha = await checkBase(repo, p.base, access)
+    return { repo, base: p.base, sha }
+  }
   async function connect(auth, w, pid, b) {
     ready()
     const p = await store.tx(async (db) => {
@@ -102,6 +149,7 @@ export function github(env, store, fetcher = fetch) {
     })
     const repo = nameOf(b.repo)
     const inst = await api('/repos/' + repo + '/installation', appJwt(env))
+    checkInstallation(inst)
     const access = await installation(inst.id)
     const info = await api('/repos/' + repo, access)
     check(nameOf(info.full_name) === repo, 'Nome do repositório divergente.')
@@ -121,6 +169,7 @@ export function github(env, store, fetcher = fetch) {
       'Código de vínculo ausente na branch padrão.',
       403,
     )
+    await checkBase(repo, info.default_branch, access)
     return store.tx(async (db) => {
       const c = await context(db, auth, w)
       may(c, 'owner')
@@ -402,6 +451,7 @@ export function github(env, store, fetcher = fetch) {
     const conclusion =
       { passed: 'success', failed: 'failure', canceled: 'cancelled' }[task.status] || 'action_required'
     try {
+      const started = performance.now()
       await patch(c.checkId, {
         status: 'completed',
         conclusion,
@@ -419,6 +469,7 @@ export function github(env, store, fetcher = fetch) {
           summary: safe(task.note),
         },
       })
+      task.publishMs = Math.round(performance.now() - started)
       if (conclusion === 'success' && !(await valid())) await invalidate()
     } catch (error) {
       // PATCH pode ter sido aplicado mesmo em caso de timeout. Nunca deixar um
@@ -657,7 +708,15 @@ export function github(env, store, fetcher = fetch) {
     try {
       await processTask(task)
       await store.tx(async (db) => {
-        if (await owned(db, task)) await db.remove('task', '', task.id)
+        if (!(await owned(db, task))) return
+        if (task.type === 'publish' && Number.isInteger(task.publishMs)) {
+          const job = await db.get('job', task.p, task.id)
+          if (job?.timing) {
+            job.timing.publishMs = task.publishMs
+            await db.put('job', task.p, task.id, job, Date.parse(job.finished))
+          }
+        }
+        await db.remove('task', '', task.id)
       })
     } catch (e) {
       await store.tx(async (db) => {
@@ -682,5 +741,5 @@ export function github(env, store, fetcher = fetch) {
     }
     return true
   }
-  return { hook, connect, tick, disconnect }
+  return { hook, connect, diagnose, tick, disconnect }
 }

@@ -4,9 +4,11 @@ import { createHash } from 'node:crypto'
 import { realpathSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
-import { scan, git } from './lib/runner.mjs'
-import { ref } from './platform/jobs.mjs'
-export function measureJob(job, env) {
+import { scanBatch, git } from './lib/runner.mjs'
+import { ref } from './platform/ref.mjs'
+const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-trusted'
+export function measureJob(job, env, timing = { probeMs: 0 }) {
+  const started = performance.now()
   const repo = realpathSync(env.CP_REPO),
     adapter = realpathSync(env.CP_ADAPTER)
   const refs = [ref(job.base), ...job.heads.map((h) => ref(h.sha))]
@@ -21,12 +23,7 @@ export function measureJob(job, env) {
     throw Error('Autor do PR fora de CP_AUTHORS.')
   if (env.CP_FETCH === '1' && job.repo) {
     const remote = git(repo, 'remote', 'get-url', 'origin').toLowerCase()
-    if (
-      !['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].some((x) =>
-        [x + job.repo, x + job.repo + '.git'].includes(remote),
-      )
-    )
-      throw Error('O origin deve apontar para o repositório aprovado.')
+    if (!trustedOrigin(remote, job.repo)) throw Error('O origin deve apontar para o repositório aprovado.')
     git(repo, 'fetch', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', 'origin', ...refs)
   }
   for (const sha of refs)
@@ -42,7 +39,7 @@ export function measureJob(job, env) {
     const [, parent, ...others] = git(repo, 'rev-list', '--parents', '-n', '1', sha).split(' ')
     return others.length ? null : parent || null
   })
-  const reports = job.rules.map((rule) => {
+  const rules = job.rules.map((rule) => {
     const measure = (cwd) => {
       const flags = local
         ? [adapter]
@@ -95,27 +92,34 @@ export function measureJob(job, env) {
         )
       return execFileSync(local ? process.execPath : 'docker', flags, options).trim()
     }
-    const report = scan({
+    return { measure, expected: rule.expected, rule: rule.name, unit: rule.unit }
+  })
+  const batches = reuseTrees(env) ? [rules] : rules.map((rule) => [rule])
+  const reports = batches.flatMap((batch) =>
+    scanBatch({
       repo,
       base: job.base,
       branches: refs.slice(1),
-      measure,
-      expected: rule.expected,
-      rule: rule.name,
-      unit: rule.unit,
+      rules: batch,
+      timing,
       repeat: Number(env.CP_REPEAT || 2),
       onError: (m, s) => console.error('Medição inconclusiva', m, s),
-    })
+    }),
+  )
+  timing.gitMs = Math.round(performance.now() - started - timing.probeMs)
+  timing.probeMs = Math.round(timing.probeMs)
+  return reports.map((report) => {
     report.branches = job.heads.map(
       (h, i) => String.fromCharCode(65 + i) + ' ' + (h.pr ? 'PR #' + h.pr : h.sha.slice(0, 12)),
     )
     return { ...report, adapter: adapterId, parents }
   })
-  return reports
 }
 // As medições de Git e Docker são síncronas. A thread principal continua renovando a reserva.
 if (!isMainThread && workerData?.measure) {
-  parentPort.postMessage(measureJob(workerData.job, workerData.settings))
+  const timing = { probeMs: 0 }
+  const reports = measureJob(workerData.job, workerData.settings, timing)
+  parentPort.postMessage({ reports, timing })
 }
 async function measureWithLease(job, env, renew) {
   // A thread recebe só as variáveis locais de execução. Não compartilhe CP_KEY com a medição.
@@ -129,6 +133,7 @@ async function measureWithLease(job, env, renew) {
       'CP_GITHUB_REPO',
       'CP_FETCH',
       'CP_REPEAT',
+      'CP_REUSE_TREE',
     ].map((k) => [k, env[k]]),
   )
   const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CP_')))
@@ -154,10 +159,76 @@ async function measureWithLease(job, env, renew) {
     await thread.terminate()
   }
 }
-export async function work(env, once = false) {
+export function inspectWorker(env, project) {
+  if (project.protocol !== 1) throw Error('Versão do executor incompatível.')
+  if (env.CP_PROJECT && project.project !== env.CP_PROJECT) throw Error('Chave de outro projeto.')
+  if (project.repo && project.repo.toLowerCase() !== env.CP_GITHUB_REPO?.toLowerCase())
+    throw Error('Confira CP_GITHUB_REPO e a instalação do GitHub App.')
+  if (project.repo && !env.CP_AUTHORS?.split(',').some((x) => x.trim()))
+    throw Error('Defina CP_AUTHORS antes de aceitar PRs.')
+  let repo
+  try {
+    repo = realpathSync(env.CP_REPO)
+    readFileSync(realpathSync(env.CP_ADAPTER))
+    git(repo, 'rev-parse', '--git-dir')
+  } catch {
+    throw Error('Confira o Git, CP_REPO e a leitura de CP_ADAPTER.')
+  }
+  if (project.repo) {
+    let origin
+    try {
+      origin = git(repo, 'remote', 'get-url', 'origin')
+    } catch {}
+    if (!trustedOrigin(origin, project.repo)) throw Error('O origin não corresponde ao projeto vinculado.')
+  }
+  try {
+    git(repo, 'rev-parse', '--verify', '--end-of-options', 'refs/heads/' + project.base + '^{commit}')
+  } catch {
+    try {
+      git(
+        repo,
+        'rev-parse',
+        '--verify',
+        '--end-of-options',
+        'refs/remotes/origin/' + project.base + '^{commit}',
+      )
+    } catch {
+      throw Error('A branch de referência não está no clone. Atualize o clone e confira a base.')
+    }
+  }
+  if (project.sha && env.CP_FETCH !== '1') {
+    try {
+      const sha = ref(project.sha)
+      if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha) throw Error()
+    } catch {
+      throw Error('O clone está sem a base atual do GitHub. Atualize a referência e repita o diagnóstico.')
+    }
+  }
+  if (!/^[1-5]$/.test(env.CP_REPEAT || '2')) throw Error('Use CP_REPEAT de 1 a 5.')
+  if (env.CP_MODE !== 'local-trusted') {
+    try {
+      execFileSync('docker', ['image', 'inspect', '--', env.CP_DOCKER_IMAGE || 'node:24-alpine'], {
+        stdio: 'ignore',
+        timeout: 10000,
+      })
+    } catch {
+      throw Error('Confira o Docker e baixe previamente a imagem do executor.')
+    }
+  }
+}
+function trustedOrigin(url, repo) {
+  return ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/'].some((prefix) =>
+    [prefix + repo, prefix + repo + '.git'].some((expected) => expected.toLowerCase() === url?.toLowerCase()),
+  )
+}
+export async function work(env, once = false, inspect = false) {
   const base = new URL(env.CP_URL)
-  if (base.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(base.hostname))
-    throw Error('Use HTTPS.')
+  if (
+    ![base.origin, base.origin + '/'].includes(env.CP_URL) ||
+    (base.protocol !== 'https:' &&
+      !(base.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname)))
+  )
+    throw Error('Use a origem HTTPS do Counter sem caminho ou credenciais.')
   if (!env.CP_KEY || !env.CP_ADAPTER || !env.CP_REPO) throw Error('Defina CP_KEY, CP_ADAPTER e CP_REPO.')
   const api = async (method, payload) => {
     // Depois de um ensaio demorado a conexão anterior pode ter expirado no proxy.
@@ -176,9 +247,18 @@ export async function work(env, once = false) {
           body: JSON.stringify(payload),
         })
         if (!response.ok)
-          throw Object.assign(new Error('Resposta do servidor ' + response.status), {
-            status: response.status,
-          })
+          throw Object.assign(
+            new Error(
+              'Resposta do servidor ' +
+                response.status +
+                (method === 'inspect'
+                  ? ' · Confira a chave e use Integrações para verificar as permissões e a base no GitHub.'
+                  : ''),
+            ),
+            {
+              status: response.status,
+            },
+          )
         return await response.json()
       } catch (e) {
         if (attempt >= retries || e.status < 500) throw e
@@ -186,8 +266,17 @@ export async function work(env, once = false) {
       }
     }
   }
+  if (inspect || env.CP_PROJECT) {
+    const project = await api('inspect', {})
+    inspectWorker(env, project)
+    if (inspect) {
+      console.log('Projeto, protocolo, adaptador e referência conferidos. Nenhum trabalho reservado.')
+      return
+    }
+  }
   do {
-    const job = await api('claim', {})
+    const job = await api('claim', { protocol: 1 })
+    if (job.incompatible) throw Error('Versão do executor incompatível.')
     if (job.idle) {
       if (once) return
       await wait(8000)
@@ -195,14 +284,16 @@ export async function work(env, once = false) {
     }
     const { lease, ...request } = job
     const proof = { id: job.id, lease }
-    let reports
+    const reports = [],
+      timing = { gitMs: 0, probeMs: 0 }
     try {
-      reports = []
-      for (const rule of job.rules) {
+      const batches = reuseTrees(env) ? [job.rules] : job.rules.map((rule) => [rule])
+      for (const rules of batches) {
         await api('extend', proof)
-        reports.push(
-          ...(await measureWithLease({ ...request, rules: [rule] }, env, () => api('extend', proof))),
-        )
+        const batch = await measureWithLease({ ...request, rules }, env, () => api('extend', proof))
+        reports.push(...batch.reports)
+        timing.gitMs += batch.timing.gitMs
+        timing.probeMs += batch.timing.probeMs
       }
     } catch (error) {
       await api('complete', { ...proof, error: true })
@@ -210,14 +301,14 @@ export async function work(env, once = false) {
       if (once) process.exitCode = 2
       continue
     }
-    const result = await api('complete', { ...proof, reports })
+    const result = await api('complete', { ...proof, reports, timing })
     console.log(job.id, result.status)
     if (once && result.status !== 'passed') process.exitCode = 1
   } while (!once)
 }
 if (isMainThread && process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
-    await work(process.env, process.argv.includes('--once'))
+    await work(process.env, process.argv.includes('--once'), process.argv.includes('--check'))
   } catch (e) {
     console.error('Falha do executor.', e.message, e.cause?.code || '')
     process.exitCode = 2

@@ -4,12 +4,9 @@ import { currentJob } from './checks.mjs'
 import { nextSequence } from './evidence.mjs'
 import { record, reportOf, approved } from './projects.mjs'
 import { analyze } from '../lib/matrix.mjs'
+import { ref } from './ref.mjs'
+export { ref }
 const leaseMs = 30 * 60 * 1000
-export function ref(v) {
-  const s = line(v, 64)
-  check(/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s), 'Use o SHA completo do commit.')
-  return s
-}
 export async function enqueue(db, p, actor, details, ruleIds = null) {
   const { heads, base } = details
   ref(base)
@@ -80,21 +77,35 @@ export async function cancel(db, p, ctx, b) {
   await log(db, p.w, ctx.actor, 'Cancelou trabalho', j.id)
   return { ok: true }
 }
-export async function runner(db, key, action, b) {
+export async function runnerProject(db, key) {
   const handle = await db.get('runner', '', hash(key || ''))
   check(handle, 'Chave de executor inválida.', 401)
   const p = await db.get('project', handle.w, handle.p)
   check(p?.workerHash === hash(key), 'Credencial expirada.', 403)
+  return p
+}
+export async function runner(db, key, action, b) {
+  const p = await runnerProject(db, key)
   if (action === 'claim') {
-    const items = (await db.list('queue', p.id, 1000)).reverse()
-    for (const item of items) {
-      const j = await db.get('job', p.id, item.id)
-      if (!j || j.until > Date.now()) continue
+    const compatible = b.protocol === undefined || b.protocol === 1
+    const status = !compatible ? 'incompatible' : b.protocol === undefined ? 'legacy' : 'ready'
+    const seen = await db.get('workerStatus', p.id, 'last')
+    if (seen?.status !== status || Date.now() - seen.at >= 30000)
+      await db.put('workerStatus', p.id, 'last', { at: Date.now(), status })
+    if (!compatible) return { idle: true, incompatible: true }
+    // A transação do store serializa a seleção e a gravação da reserva entre réplicas.
+    // Limite de limpeza por transação para não monopolizar o banco após uma interrupção.
+    for (let cleaned = 0; cleaned < 32; cleaned++) {
+      const item = await db.nextQueued(p.id, Date.now())
+      if (!item) break
+      const j = item.job
       if (j.attempts >= 3) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
       }
       j.status = 'running'
+      j.timing ??= { waitMs: item.waitMs }
+      j.timing.selectMs = item.selectMs
       j.attempts++
       j.until = Date.now() + leaseMs
       const lease = token()
@@ -115,6 +126,8 @@ export async function runner(db, key, action, b) {
   )
   if (j.checks) check(await currentJob(db, p, j), 'Geração do Check expirada.', 409)
   if (action === 'extend') {
+    const seen = await db.get('workerStatus', p.id, 'last')
+    if (seen) await db.put('workerStatus', p.id, 'last', { ...seen, at: Date.now() })
     j.until = Date.now() + leaseMs
     await db.put('job', p.id, j.id, j)
     return { ok: true }
@@ -125,6 +138,13 @@ export async function runner(db, key, action, b) {
     return { ok: true }
   }
   check(Array.isArray(b.reports) && b.reports.length === j.rules.length, 'Faltam resultados.')
+  // Tempos enviados pelo executor são informativos. Não entram na prova nem na cobrança.
+  if (b.timing && j.timing) {
+    for (const field of ['gitMs', 'probeMs']) {
+      const ms = b.timing[field]
+      if (Number.isSafeInteger(ms) && ms >= 0 && ms <= 604800000) j.timing[field] = ms
+    }
+  }
   const refs = [j.base, ...j.heads.map((h) => h.sha)]
   const errors = [],
     results = []

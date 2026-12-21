@@ -4,7 +4,7 @@ import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
 import { github } from './github.mjs'
 import { billing } from './billing.mjs'
-import { runner, schedule, cancel } from './jobs.mjs'
+import { runner, runnerProject, schedule, cancel } from './jobs.mjs'
 import {
   aiEnv,
   state,
@@ -111,12 +111,32 @@ export async function createApi(env, options = {}) {
     }
     if (worker) {
       check(
-        post && ['runner/claim', 'runner/complete', 'runner/extend'].includes(action),
+        post && ['runner/inspect', 'runner/claim', 'runner/complete', 'runner/extend'].includes(action),
         'Rota inválida.',
         404,
       )
       const key = req.headers.authorization?.match(/^Bearer (cp_[a-zA-Z0-9_-]{43})$/)?.[1]
       check(key, 'Executor não autorizado.', 401)
+      if (action === 'runner/inspect') {
+        const p = await store.tx((db) => runnerProject(db, key))
+        rate('inspect:' + p.id, 20)
+        const remote = p.github ? await gh.diagnose(p) : null
+        // Nenhuma consulta externa dentro do bloqueio. A chave pode ter mudado nesse intervalo.
+        await store.tx(async (db) => {
+          const current = await runnerProject(db, key)
+          check(
+            current.id === p.id &&
+              current.w === p.w &&
+              current.base === p.base &&
+              current.github?.install === p.github?.install &&
+              current.github?.repoId === p.github?.repoId &&
+              current.github?.repo === p.github?.repo,
+            'Projeto alterado durante a verificação. Repita o diagnóstico.',
+            409,
+          )
+        })
+        return { protocol: 1, base: p.base, repo: p.github?.repo ?? null, project: p.id, sha: remote?.sha }
+      }
       return store.tx((db) => runner(db, key, action.split('/')[1], b))
     }
     if (!post && action === 'session') {
@@ -177,6 +197,12 @@ export async function createApi(env, options = {}) {
         if (action === 'run') {
           const row = await db.get('run', p.id, line(url.searchParams.get('id'), 24))
           check(row, 'Execução inexistente.', 404)
+          if (db.runDecisions) row.decisions = await db.runDecisions(p, row)
+          const occurrence = await db.get('occurrence', p.id, row.id)
+          if (occurrence) {
+            const issue = await db.get('finding', p.id, occurrence.issueId)
+            if (issue?.lastRun === row.id) row.finding = issue
+          }
           if (row.job && row.pr) {
             const job = await db.get('job', p.id, row.job)
             if (job?.checks && job.runs?.includes(row.id))
@@ -188,6 +214,21 @@ export async function createApi(env, options = {}) {
       })
     }
     if (action === 'connect') return gh.connect(auth, w, pid, b)
+    if (action === 'github-check') {
+      const { ctx, p } = await getContext(auth, w, pid, 'owner')
+      rate('github-check:' + ctx.user, 10)
+      const result = await gh.diagnose(p)
+      const current = (await getContext(auth, w, pid, 'owner')).p
+      check(
+        current.github?.install === p.github.install &&
+          current.github?.repoId === p.github.repoId &&
+          current.github?.repo === p.github.repo &&
+          current.base === p.base,
+        'O vínculo mudou. Confira o projeto e repita.',
+        409,
+      )
+      return result
+    }
     if (action === 'billing') return stripe.start(auth, w, b)
     if (action === 'generate') {
       const { ctx, p } = await getContext(auth, w, pid)

@@ -41,7 +41,13 @@ export async function fixture(t, store) {
   const fetcher = async (url, options) => {
     const path = new URL(url).pathname
     calls.push([options.method, path])
-    if (path.endsWith('/installation')) return reply({ id: 2 })
+    if (path.endsWith('/installation'))
+      return reply({
+        id: 2,
+        permissions: { checks: 'write', metadata: 'read', contents: 'read', pull_requests: 'read' },
+        events: ['push', 'pull_request'],
+        ...remote.installation,
+      })
     if (path.endsWith('/access_tokens')) return reply({ token: 'fixture' })
     if (path === '/repos/org/fixture')
       return reply({ id: 3, full_name: 'org/fixture', default_branch: 'main' })

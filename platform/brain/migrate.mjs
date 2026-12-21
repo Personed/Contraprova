@@ -6,7 +6,7 @@ const migrations = [3, 4].map((version) => ({
 }))
 export const currentVersion = migrations.at(-1).version
 
-export async function migrateBrain(client, version) {
+export async function checkVector(client) {
   // Checar também ao reabrir uma base já migrada, inclusive depois de restaurar um backup.
   const { rowCount } = await client.query(`
     SELECT 1 FROM pg_extension e
@@ -18,6 +18,10 @@ export async function migrateBrain(client, version) {
     )
   // Um catálogo restaurado pode apontar para bibliotecas ausentes no servidor de destino.
   await client.query("SELECT vector_dims('[1]'::vector), '[1]'::vector <-> '[0]'::vector")
+}
+
+export async function migrateBrain(client, version) {
+  await checkVector(client)
   for (const step of migrations) {
     if (version >= step.version) continue
     await client.query(step.sql)

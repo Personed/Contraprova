@@ -33,7 +33,8 @@ export async function readerView(db, key) {
       unit,
     })),
     ...(total > open.length && { regressionsTotal: total, regressionsTruncated: true }),
-    regressions: open.map(({ id, title, ruleId, last, minimal, pending }) => ({
+    regressions: open.map(({ id, title, ruleId, last, minimal, pending, lastRun }) => ({
+      ...(lastRun && { reviewPath: '/#execucoes/' + p.id + '/' + lastRun }),
       id,
       title,
       ruleId,

@@ -1,0 +1,428 @@
+{
+  "node": "v24.24.0",
+  "platform": "linux",
+  "arch": "x64",
+  "git": "git version 2.56.1",
+  "results": [
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 0,
+      "single": {
+        "ms": 273,
+        "gitMs": 35,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39236,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 197,
+        "gitMs": 31,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39112,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 1,
+      "single": {
+        "ms": 183,
+        "gitMs": 29,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39364,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 203,
+        "gitMs": 29,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39368,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 2,
+      "single": {
+        "ms": 194,
+        "gitMs": 30,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39240,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 185,
+        "gitMs": 31,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39240,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 3,
+      "single": {
+        "ms": 229,
+        "gitMs": 33,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39240,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 195,
+        "gitMs": 30,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39236,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 1,
+      "pass": 4,
+      "single": {
+        "ms": 191,
+        "gitMs": 32,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39368,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 207,
+        "gitMs": 29,
+        "calls": 4,
+        "trees": 2,
+        "maxRssKiB": 39240,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 0,
+      "single": {
+        "ms": 569,
+        "gitMs": 89,
+        "calls": 12,
+        "trees": 6,
+        "maxRssKiB": 39880,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 548,
+        "gitMs": 31,
+        "calls": 12,
+        "trees": 2,
+        "maxRssKiB": 39368,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 1,
+      "single": {
+        "ms": 572,
+        "gitMs": 95,
+        "calls": 12,
+        "trees": 6,
+        "maxRssKiB": 40264,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 512,
+        "gitMs": 29,
+        "calls": 12,
+        "trees": 2,
+        "maxRssKiB": 39624,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 2,
+      "single": {
+        "ms": 586,
+        "gitMs": 88,
+        "calls": 12,
+        "trees": 6,
+        "maxRssKiB": 40136,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 537,
+        "gitMs": 30,
+        "calls": 12,
+        "trees": 2,
+        "maxRssKiB": 39624,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 3,
+      "single": {
+        "ms": 556,
+        "gitMs": 86,
+        "calls": 12,
+        "trees": 6,
+        "maxRssKiB": 39880,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 508,
+        "gitMs": 29,
+        "calls": 12,
+        "trees": 2,
+        "maxRssKiB": 39496,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 1,
+      "size": 3,
+      "pass": 4,
+      "single": {
+        "ms": 565,
+        "gitMs": 84,
+        "calls": 12,
+        "trees": 6,
+        "maxRssKiB": 39748,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 526,
+        "gitMs": 29,
+        "calls": 12,
+        "trees": 2,
+        "maxRssKiB": 39112,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 0,
+      "single": {
+        "ms": 2251,
+        "gitMs": 345,
+        "calls": 48,
+        "trees": 24,
+        "maxRssKiB": 42436,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 2059,
+        "gitMs": 116,
+        "calls": 48,
+        "trees": 8,
+        "maxRssKiB": 40772,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 1,
+      "single": {
+        "ms": 2302,
+        "gitMs": 347,
+        "calls": 48,
+        "trees": 24,
+        "maxRssKiB": 42440,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 2096,
+        "gitMs": 119,
+        "calls": 48,
+        "trees": 8,
+        "maxRssKiB": 40776,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 2,
+      "single": {
+        "ms": 2260,
+        "gitMs": 344,
+        "calls": 48,
+        "trees": 24,
+        "maxRssKiB": 42300,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 2097,
+        "gitMs": 140,
+        "calls": 48,
+        "trees": 8,
+        "maxRssKiB": 40900,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 3,
+      "single": {
+        "ms": 2327,
+        "gitMs": 369,
+        "calls": 48,
+        "trees": 24,
+        "maxRssKiB": 42692,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 2024,
+        "gitMs": 123,
+        "calls": 48,
+        "trees": 8,
+        "maxRssKiB": 41032,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 3,
+      "size": 3,
+      "pass": 4,
+      "single": {
+        "ms": 2296,
+        "gitMs": 346,
+        "calls": 48,
+        "trees": 24,
+        "maxRssKiB": 42436,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 1982,
+        "gitMs": 105,
+        "calls": 48,
+        "trees": 8,
+        "maxRssKiB": 40904,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 0,
+      "single": {
+        "ms": 8946,
+        "gitMs": 1531,
+        "calls": 192,
+        "trees": 96,
+        "maxRssKiB": 45644,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 8027,
+        "gitMs": 513,
+        "calls": 192,
+        "trees": 32,
+        "maxRssKiB": 42828,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 1,
+      "single": {
+        "ms": 8902,
+        "gitMs": 1526,
+        "calls": 192,
+        "trees": 96,
+        "maxRssKiB": 45764,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 8032,
+        "gitMs": 516,
+        "calls": 192,
+        "trees": 32,
+        "maxRssKiB": 42568,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 2,
+      "single": {
+        "ms": 9180,
+        "gitMs": 1571,
+        "calls": 192,
+        "trees": 96,
+        "maxRssKiB": 45900,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 8273,
+        "gitMs": 550,
+        "calls": 192,
+        "trees": 32,
+        "maxRssKiB": 42696,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 3,
+      "single": {
+        "ms": 8935,
+        "gitMs": 1536,
+        "calls": 192,
+        "trees": 96,
+        "maxRssKiB": 45896,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 8258,
+        "gitMs": 565,
+        "calls": 192,
+        "trees": 32,
+        "maxRssKiB": 42568,
+        "treeBytes": 677
+      }
+    },
+    {
+      "count": 5,
+      "size": 3,
+      "pass": 4,
+      "single": {
+        "ms": 8986,
+        "gitMs": 1519,
+        "calls": 192,
+        "trees": 96,
+        "maxRssKiB": 45764,
+        "treeBytes": 677
+      },
+      "batch": {
+        "ms": 7963,
+        "gitMs": 515,
+        "calls": 192,
+        "trees": 32,
+        "maxRssKiB": 42572,
+        "treeBytes": 677
+      }
+    }
+  ]
+}

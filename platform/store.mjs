@@ -13,11 +13,38 @@ const versionSchema = [
 const itemSchema = [
   'CREATE TABLE IF NOT EXISTS cp_items (kind text NOT NULL, scope text NOT NULL, id text NOT NULL, stamp bigint NOT NULL, body text NOT NULL, PRIMARY KEY (kind,scope,id))',
   'CREATE INDEX IF NOT EXISTS cp_list ON cp_items (kind,scope,stamp DESC)',
+  "CREATE INDEX IF NOT EXISTS cp_queue_fifo ON cp_items (scope,stamp,id) WHERE kind='queue'",
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
 ]
+// O marcador preserva a ordem de entrada mesmo após uma renovação.
+export function queueQuery(pg) {
+  const field = (name) => (pg ? "(j.body::json->>'" + name + "')" : "json_extract(j.body,'$." + name + "')")
+  // Buscar pelo índice primário antes de decodificar o JSON. Sem LIMIT interno,
+  // o otimizador pode materializar todos os trabalhos para filtrar uma única reserva.
+  const match = "kind='job' AND scope=q.scope AND id=q.id"
+  const join = pg
+    ? `JOIN LATERAL (SELECT body FROM cp_items WHERE ${match} LIMIT 1) j ON true`
+    : "JOIN cp_items j ON j.kind='job' AND j.scope=q.scope AND j.id=q.id"
+  return `SELECT q.stamp,j.body FROM cp_items q
+    ${join}
+    WHERE q.kind='queue' AND q.scope=$1
+      AND ${field('status')} IN ('waiting','running')
+      AND COALESCE(CAST(${field('until')} AS bigint),0) <= $2
+    ORDER BY q.stamp,q.id LIMIT 1`
+}
 function repo(query, pg) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
+    async nextQueued(scope, at) {
+      const start = performance.now()
+      const [row] = await rows(queueQuery(pg), [scope, at])
+      if (!row) return null
+      return {
+        job: JSON.parse(row.body),
+        waitMs: Math.max(0, at - Number(row.stamp)),
+        selectMs: Math.round((performance.now() - start) * 100) / 100,
+      }
+    },
     async dueTask(at) {
       const [task] = await rows(
         "SELECT body FROM cp_items WHERE kind='task' AND scope='' AND stamp<=$1 ORDER BY stamp,id LIMIT 1",
@@ -240,6 +267,21 @@ export async function openStore(env = {}, emulator = null) {
         }
         const db = repo(query, pg)
         if (brain) {
+          db.runDecisions = async (project, run) => {
+            if (run.scope?.project !== project.id || !run.ruleId || !run.scope.contract || !run.started)
+              return []
+            return (
+              await query(
+                `SELECT DISTINCT d.id,d.revision,d.content AS text
+              FROM brain_proofs b JOIN brain_decisions d ON d.workspace_id=b.workspace_id
+                AND d.project_id=b.project_id AND d.id=b.decision_id
+              WHERE b.workspace_id=$1 AND b.project_id=$2 AND b.run_id=$3
+                AND b.run_revision=$4 AND b.rule_id=$5 AND b.rule_revision=$6
+              ORDER BY d.revision DESC,d.id LIMIT 10`,
+                [project.w, project.id, run.id, run.started, run.ruleId, run.scope.contract],
+              )
+            ).rows
+          }
           db.clock = async () => (await query('SELECT clock_timestamp() AS instant')).rows[0].instant
           db.brain = (identity) => brainFor(db, query, identity)
         }

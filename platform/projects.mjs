@@ -71,6 +71,7 @@ export async function state(db, ctx, pid, env) {
     username: actor,
     plans,
     config: {
+      brain: Boolean(db.brain),
       stripe: enabled(env),
       checkoutPaused: paused(env),
       prices: paused(env) ? [] : offers(env),
@@ -107,6 +108,8 @@ export async function state(db, ctx, pid, env) {
     jobs,
     jobsPage,
     queueTotal: await db.count('queue', p.id),
+    oldestWaitMs: (await db.nextQueued(p.id, Date.now()))?.waitMs ?? null,
+    workerStatus: p.workerHash ? await db.get('workerStatus', p.id, 'last') : null,
   }
 }
 export async function createProject(db, ctx, b) {
@@ -163,6 +166,7 @@ export async function workerKey(db, ctx, p, revoke) {
   may(ctx, 'owner')
   const raw = 'cp_' + token()
   if (p.workerHash) await db.remove('runner', '', p.workerHash)
+  await db.remove('workerStatus', p.id, 'last')
   if (revoke) delete p.workerHash
   else {
     p.workerHash = hash(raw)

@@ -274,12 +274,20 @@ export async function candidates(db, p, query) {
       commits: run.report?.commits,
       reason,
       equivalent: Boolean(successor),
+      ...(!reason && cursor !== null && { observations: run.report.rows }),
     })
   }
   // Abas da versão anterior esperam uma lista de provas diretamente vinculáveis.
   if (cursor === null)
     return items.filter((x) => !x.reason && !x.equivalent).map(({ id, at, source }) => ({ id, at, source }))
-  return { ...page, items, lastRun: issue.lastRun, ruleId: issue.protectedBy || issue.ruleId }
+  const previous = await db.get('run', p.id, issue.lastRun)
+  return {
+    ...page,
+    items,
+    lastRun: issue.lastRun,
+    before: previous?.report?.rows,
+    ruleId: issue.protectedBy || issue.ruleId,
+  }
 }
 
 async function closeCase(db, ctx, p, issue, resolution) {
