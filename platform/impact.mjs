@@ -2,6 +2,7 @@ import {
   destinations,
   fileKind,
   isSha,
+  legacyFormat,
   materialize,
   maxDepth,
   supported,
@@ -35,6 +36,11 @@ export async function saveImpact(db, p, actor, index) {
   const old = await db.get('impact', key, index.sha)
   if (old) {
     check(
+      (old.format ?? legacyFormat) === snapshot.format,
+      'Este SHA já usa outra versão do coletor. Importe um índice completo do próximo SHA.',
+      409,
+    )
+    check(
       JSON.stringify(old.files) === JSON.stringify(snapshot.files),
       'Este SHA já tem outro índice. Confira a origem.',
       409,
@@ -45,6 +51,7 @@ export async function saveImpact(db, p, actor, index) {
   const removed = index.removed.toSorted()
   const revision = {
     sha: index.sha,
+    format: snapshot.format,
     base: index.base,
     count: snapshot.files.length,
     changed: changed.length,

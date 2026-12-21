@@ -3,89 +3,192 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { catalog, format, isSha, supported, validFact } from '../lib/impact.mjs'
 
+const maxLine = 4096
+
+// Reconheça regex em posição de expressão, sem consumir o divisor em "a / b".
+// Uma aspa numa classe de caracteres não abre uma string nas linhas seguintes.
+function regexEnd(source, slash) {
+  let prev = slash - 1
+  while (prev >= 0 && /\s/.test(source[prev])) prev--
+  if (
+    prev >= 0 &&
+    !'=(:,;[!&|?{>'.includes(source[prev]) &&
+    !/\breturn$/.test(source.slice(Math.max(0, prev - 6), prev + 1))
+  )
+    return slash
+  let inClass = false
+  const limit = Math.min(source.length, slash + maxLine)
+  for (let i = slash + 1; i < limit && source[i] !== '\n'; i++) {
+    if (source[i] === '\\') {
+      if (source[i + 1] === '\n') break
+      i++
+    } else if (source[i] === '[') inClass = true
+    else if (source[i] === ']') inClass = false
+    else if (source[i] === '/' && !inClass) return i + 1
+  }
+  return slash
+}
+
+// Os blobs aceitos não contêm NUL. Cada literal vira um marcador local
+// \0n\0 para que os padrões de chamadas nunca examinem seu conteúdo.
+// Os saltos de linha mantêm a proveniência, inclusive no fim de blocos.
+function maskSource(source, language) {
+  const python = language === 'py'
+  const sql = language === 'sql'
+  const rust = language === 'rs'
+  const go = language === 'go'
+  const javascript = !python && !sql && !rust && !go
+  const values = [],
+    parts = []
+  let start = 0
+  for (let i = 0; i < source.length;) {
+    const char = source[i]
+    let end,
+      comment = false,
+      raw = false,
+      width = 1
+    if (python ? char === '#' : source.startsWith(sql ? '--' : '//', i)) {
+      parts.push(source.slice(start, i), ' ')
+      const newline = source.indexOf('\n', i)
+      i = start = newline < 0 ? source.length : newline
+      continue
+    }
+    if (!python && source.startsWith('/*', i)) {
+      end = '*/'
+      comment = true
+      width = 2
+    } else if (javascript && char === '/') {
+      const next = regexEnd(source, i)
+      if (next === i) i++
+      else {
+        parts.push(source.slice(start, i), ' ')
+        start = i = next
+      }
+      continue
+    } else if (rust && char === 'r' && /^r#*"/.test(source.slice(i, i + 257))) {
+      // Rust admite até 255 marcas # de cada lado de um literal bruto.
+      const quote = source.indexOf('"', i + 1)
+      end = '"' + source.slice(i + 1, quote)
+      width = quote - i + 1
+      raw = true
+    } else if (char === '"' || char === "'" || (!python && char === '`')) {
+      if (rust && char === "'" && /[a-zA-Z_]/.test(source[i + 1]) && source[i + 2] !== "'") {
+        i++
+        continue
+      }
+      width = python && source.startsWith(char.repeat(3), i) ? 3 : 1
+      end = char.repeat(width)
+      raw = go && char === '`'
+    } else {
+      i++
+      continue
+    }
+    parts.push(source.slice(start, i))
+    i += width
+    const content = i
+    while (i < source.length) {
+      if (sql && source.startsWith("''", i) && end === "'") i += 2
+      else if (source.startsWith(end, i)) break
+      else if (!comment && !raw && source[i] === '\\') i += 2
+      else if (source[i] === '\n' && !comment && !sql && !rust && end.length === 1 && end !== '`') break
+      else i++
+    }
+    const value = source.slice(content, i)
+    const closed = source.startsWith(end, i)
+    if (closed) i += end.length
+    if (comment) parts.push(' ')
+    else if (sql) parts.push(char !== "'" && /^\w+$/.test(value) ? value : ' ')
+    else {
+      parts.push('\0' + values.length + '\0')
+      values.push(closed ? value : '')
+    }
+    parts.push(value.replace(/[^\n]/g, ''))
+    start = i
+  }
+  parts.push(source.slice(start))
+  return { code: parts.join(''), values }
+}
+
+const sqlStart =
+  /^\s*(?:SELECT|WITH|INSERT\s+INTO|UPDATE|(?:CREATE|ALTER|DROP)\s+TABLE|DELETE\s+FROM)\b|\(\s*SELECT\b/i
+function tables(source, start, add) {
+  const { code } = maskSource(source, 'sql')
+  const original = source.split(/\r?\n/)
+  for (const [offset, line] of code.split(/\r?\n/).entries()) {
+    if (original[offset].length > maxLine) continue
+    for (const match of line.matchAll(
+      /\b(?:(?:CREATE|DROP|ALTER)\s+TABLE|INSERT\s+INTO|UPDATE|FROM|JOIN)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?(?!(?:SET|OF|ON|OR|LATERAL)\b)([A-Za-z_]\w*(?:\.\w+)?|\$\{)/gi,
+    )) {
+      if (match[1] === '$' + '{') add('dynamic', 'table', start + offset)
+      else add('table', match[1].toLowerCase(), start + offset)
+    }
+  }
+}
+
 export function extractFacts(path, source) {
   const facts = []
-  const python = path.endsWith('.py')
-  const sql = path.endsWith('.sql')
-  let block
+  const language = path.split('.').at(-1).toLowerCase()
+  const addFact = (kind, name, line) => {
+    const fact = [kind, name, line]
+    if (validFact(fact)) facts.push(fact)
+  }
+  if (language === 'sql') {
+    tables(source, 1, addFact)
+    return facts
+  }
+  const { code, values } = maskSource(source, language)
+  const original = source.split(/\r?\n/)
   let testFound = false
-  for (const [i, raw] of source.split(/\r?\n/).entries()) {
+  for (const [i, raw] of code.split(/\r?\n/).entries()) {
     const text = raw.trim()
-    if (block) {
-      if (text.includes(block)) block = null
-      continue
+    if (!text || original[i].length > maxLine || text.length > maxLine) continue
+    const add = (kind, value) => addFact(kind, value, i + 1)
+    if (!testFound && /^(?:(?:it|test)\s*\(|(?:async )?def test_|func Test\w*\s*\(|#\[test\])/.test(text)) {
+      add('test', 'case')
+      testFound = true
     }
-    if (!text || /^(?:\/\/|--|#(?!\[))/.test(text)) continue
-    const start = text.match(python ? /^("""|''')/ : /^(\/\*)/)
-    if (start) {
-      const end = python ? start[1] : '*/'
-      if (!text.slice(start[1].length).includes(end)) block = end
-      continue
-    }
-    if (text.length > 4096) continue
-    const add = (kind, value) => {
-      const fact = [kind, value, i + 1]
-      if (validFact(fact)) facts.push(fact)
-    }
-    if (!sql) {
-      if (!testFound && /^(?:(?:it|test)\s*\(|(?:async )?def test_|func Test\w*\s*\(|#\[test\])/.test(text)) {
-        add('test', 'case')
-        testFound = true
-      }
-      const declaration = text.match(
-        /^(?:(?:export|default|async|pub|public|abstract)\s+)*(?:function\*?|class|interface|type|const|let|var|def|func|fn|struct|enum)\s+([\w$]+)/,
-      )
-      if (declaration) add('symbol', declaration[1])
-      if (python) {
-        const name = text.match(/^(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/)
-        if (name) {
-          const module = name[1] || name[2]
-          const dots = module.match(/^\.+/)?.[0].length || 0
-          add(
-            'import',
-            dots
-              ? (dots === 1 ? './' : '../'.repeat(dots - 1)) + module.slice(dots).replaceAll('.', '/')
-              : module,
-          )
-        }
-      } else {
-        const name = text.match(
-          /^(?:(?:import|export)\s+(?:[^'"()]*?\s+from\s*)?|}\s*from\s*)['"]([^'"]+)['"]/,
+    const declaration = text.match(
+      /^(?:(?:export|default|async|pub|public|abstract)\s+)*(?:function\*?|class|interface|type|const|let|var|def|func|fn|struct|enum)\s+([\w$]+)/,
+    )
+    if (declaration) add('symbol', declaration[1])
+    if (language === 'py') {
+      const name = text.match(/^(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/)
+      if (name) {
+        const module = name[1] || name[2]
+        const dots = module.match(/^\.+/)?.[0].length || 0
+        add(
+          'import',
+          dots
+            ? (dots === 1 ? './' : '../'.repeat(dots - 1)) + module.slice(dots).replaceAll('.', '/')
+            : module,
         )
-        if (name) add('import', name[1])
-        if (path.endsWith('.rs')) {
-          const mod = text.match(/^(?:pub\s+)?mod\s+(\w+)\s*;/)
-          if (mod) add('import', './' + mod[1] + '.rs')
-        }
       }
-      for (const match of text.matchAll(
-        /\b(import|require|fetch|emit|publish|on|subscribe|listen|HandleFunc|get|post|put|patch|delete|route)\s*\(\s*/g,
-      )) {
-        const op = match[1]
-        const literal = /^(?:'([^']+)'|"([^"]+)")\s*(?=[,)])/.exec(text.slice(match.index + match[0].length))
-        const value = literal?.[1] || literal?.[2]
-        if (op === 'import' || op === 'require') {
-          if (value) add(op === 'import' ? 'lazy' : 'import', value)
-          else add('dynamic', 'import')
-        } else if (['emit', 'publish', 'on', 'subscribe', 'listen'].includes(op)) {
-          if (value) add(['emit', 'publish'].includes(op) ? 'emit' : 'listen', value)
-          else if (op !== 'listen') add('dynamic', 'event')
-        } else if (value?.startsWith('/')) add(op === 'fetch' ? 'request' : 'route', value)
-        else if (op === 'fetch' || op === 'route' || op === 'HandleFunc') add('dynamic', 'route')
+    } else {
+      const name = text.match(/^(?:(?:import|export)\s+(?:[^\0()]*?\s+from\s*)?|}\s*from\s*)\0(\d+)\0/)
+      if (name) add('import', values[name[1]])
+      if (language === 'rs') {
+        const mod = text.match(/^(?:pub\s+)?mod\s+(\w+)\s*;/)
+        if (mod) add('import', './' + mod[1] + '.rs')
       }
     }
-    if (
-      sql ||
-      /\b(?:SELECT|INSERT\s+INTO|UPDATE|CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|DELETE\s+FROM)\b/i.test(
-        text,
-      )
-    ) {
-      for (const match of text.matchAll(
-        /\b(?:(?:CREATE|DROP|ALTER)\s+TABLE|INSERT\s+INTO|UPDATE|FROM|JOIN)\s+(?:IF\s+(?:NOT\s+)?EXISTS\s+)?["\x60]?([A-Za-z_]\w*(?:\.\w+)?|\$\{)/gi,
-      )) {
-        if (match[1] === '$' + '{') add('dynamic', 'table')
-        else add('table', match[1].toLowerCase())
-      }
+    for (const match of text.matchAll(
+      /\b(import|require|fetch|emit|publish|on|subscribe|listen|HandleFunc|get|post|put|patch|delete|route)\s*\(\s*(?:\0(\d+)\0\s*(?=[,)]))?/g,
+    )) {
+      const op = match[1]
+      const literal = values[match[2]]
+      const value = literal && !literal.includes('$' + '{') ? literal : undefined
+      if (op === 'import' || op === 'require') {
+        if (value) add(op === 'import' ? 'lazy' : 'import', value)
+        else add('dynamic', 'import')
+      } else if (['emit', 'publish', 'on', 'subscribe', 'listen'].includes(op)) {
+        if (value) add(['emit', 'publish'].includes(op) ? 'emit' : 'listen', value)
+        else if (op !== 'listen') add('dynamic', 'event')
+      } else if (value?.startsWith('/')) add(op === 'fetch' ? 'request' : 'route', value)
+      else if (op === 'fetch' || op === 'route' || op === 'HandleFunc') add('dynamic', 'route')
+    }
+    for (const literal of text.matchAll(/\0(\d+)\0/g)) {
+      const value = values[literal[1]]
+      if (sqlStart.test(value)) tables(value, i + 1, addFact)
     }
   }
   return facts
