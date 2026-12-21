@@ -12,7 +12,7 @@ import { measureJob, work } from '../worker.mjs'
 import { fixture as githubFixture } from './checks-fixture.mjs'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { contractOf } from '../platform/evidence.mjs'
 import { analyze } from '../lib/matrix.mjs'
 import { charge } from '../platform/common.mjs'
@@ -279,15 +279,22 @@ test('Execução local · #22 · duas regras preservam todas as medições nos d
 })
 
 test('Execução local · #43 · mesmo corpus nos quatro adaptadores de referência', async (t) => {
-  const kit = await import('../adapters/kit.mjs')
+  const home = mkdtempSync(join(tmpdir(), 'counter-kit-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
   if (process.env.CP_TEST_DOCKER === '1') {
+    // Validar os arquivos que o operador recebe, fora do checkout e sem node_modules.
+    const { distributions } = await import('../scripts/dist.mjs')
+    const { worker } = distributions(home)
+    const dest = join(home, 'worker')
+    await promisify(execFile)('unzip', ['-q', worker.file, '-d', dest])
+    const kit = await import(pathToFileURL(join(dest, 'adapters/kit.mjs')))
+    t.diagnostic('Kit do ZIP do worker · ' + worker.revision)
     await kit.prepare()
     kit.build()
     kit.conformance()
     return
   }
-  const home = mkdtempSync(join(tmpdir(), 'counter-kit-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const kit = await import('../adapters/kit.mjs')
   const { version } = kit.reference.contract
   const { ruleRevision, input } = kit.reference
   const { execFileSync } = await import('node:child_process')

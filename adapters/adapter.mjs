@@ -1,6 +1,21 @@
 import { readFileSync } from 'node:fs'
 
-const { version, ruleRevision, input } = JSON.parse(readFileSync(0, 'utf8'))
+let request
+try {
+  request = JSON.parse(readFileSync(0, 'utf8'))
+} catch {
+  process.exit(1)
+}
+if (
+  request?.version !== 2 ||
+  typeof request.ruleRevision !== 'string' ||
+  !/^[a-f0-9]{64}$/.test(request.ruleRevision) ||
+  !Object.hasOwn(request, 'input') ||
+  Object.keys(request).length !== 3
+)
+  process.exit(1)
+
+const { version, ruleRevision, input } = request
 const quantity = input?.quantity
 let result = { error: 'invalid_output' }
 try {

@@ -71,6 +71,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Assinaturas em BRL](docs/unificacao/STRIPE.md) | Conferir preços e portal, reproduzir a renovação em teste e suspender novas compras |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |
 | [Executor](docs/EXECUTOR.md) | Docker, autorização de commits e ensaio reproduzível |
+| [Adaptadores de referência](adapters/README.md) | Kit de conformidade do protocolo v2 em Node.js, Python, Go e Rust |
 | [Laboratório e CLI](docs/LABORATORIO.md) | Experimento, formatos, limites e interpretação da análise |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
@@ -88,7 +89,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 ## Arquitetura e limites
 
 - `server.js` serve a interface, a API e o MCP. `platform/` contém acesso, regras, auditoria, integrações, fila e persistência. `lib/matrix.mjs` é compartilhado pelo servidor, CLI e painel. `worker.mjs` e `lib/runner.mjs` executam a medição fora da aplicação web.
-- Uma medição retorna um inteiro. Para valores decimais, adote uma unidade inteira como centavos. Conflito de merge, falha do teste e instabilidade são resultados inconclusivos. O relatório distingue importações declaradas de execuções recebidas do executor.
+- O formato original mede inteiros. Os [contratos v2](docs/v1.2/CONTRATOS.md) também aceitam booleanos, JSON, eventos, desempenho e diferenças visuais. O kit de referência mede preços em centavos. Conflito de merge, falha do teste e instabilidade são resultados inconclusivos. O relatório distingue importações declaradas de execuções recebidas do executor.
 - Cada regra admite de uma a cinco mudanças, até 32 combinações e 120 ordens simuladas. Migrações, concorrência e efeitos dependentes de histórico precisam de testes específicos. Leia os [limites do método](docs/LABORATORIO.md).
 - O serviço foi desenhado para equipes pequenas. A fila é persistente e as transações são serializadas para preservar consistência e cotas. A auditoria de diff usa heurísticas. O controle de acesso usa contas locais e convites. Mantenha uma cópia segura das credenciais e do banco.
 - O laboratório é público. O servidor expõe uma lista fixa de arquivos. Não coloque resultados privados nos recursos do laboratório. O executor precisa de ambiente descartável, um adaptador revisado e um conjunto de autores autorizados.

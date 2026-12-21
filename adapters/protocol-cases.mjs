@@ -26,6 +26,7 @@ export function protocolCases(ruleRevision) {
     ['revisão ausente', valid.replace('"ruleRevision":"' + ruleRevision + '",', ''), 'reject'],
     ['campo com caixa diferente', valid.replace('"version"', '"Version"'), 'reject'],
     ['campo externo extra', valid.replace('{"version"', '{"expected":1200,"version"'), 'reject'],
+    ['constante fora do JSON', message('NaN'), 'reject'],
     ['JSON truncado', valid.slice(0, -1), 'reject'],
     ['duas mensagens', valid + '\n' + valid, 'reject'],
   ]

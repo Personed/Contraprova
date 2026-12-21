@@ -49,3 +49,28 @@ export const isolation = [
   '--user',
   '1000:1000',
 ]
+
+// A prova e o kit de conformidade usam o mesmo isolamento e a mesma linha de comando.
+export function measurementArgs({ image, command }, cwd, adapter, repetition) {
+  return [
+    ...isolation,
+    ...(repetition !== undefined ? ['-e', 'COUNTER_REPETITION=' + repetition] : []),
+    '--memory',
+    '384m',
+    '--cpus',
+    '1',
+    '--tmpfs',
+    '/tmp:rw,noexec,nosuid,size=32m',
+    '--mount',
+    'type=bind,src=' + cwd + ',dst=/workspace,readonly',
+    '--mount',
+    'type=bind,src=' + adapter + ',dst=' + command.at(-1) + ',readonly',
+    '-w',
+    '/workspace',
+    '-i',
+    image,
+    'timeout',
+    '18',
+    ...command,
+  ]
+}
