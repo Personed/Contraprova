@@ -503,3 +503,69 @@ test('#47 · o painel recalcula uma estimativa vencida antes de permitir a segun
   await until(() => !form.closest('dialog')?.open)
   assert.equal((await f.claim()).rules.length, 2)
 })
+
+test('#47 · o executor aceita a matriz exaustiva de um grupo pequeno mesmo com teto amostral de 8', async (t) => {
+  const repo = repository(t)
+  const f = await setup(t)
+  await f.action('settings', { coverage: policy('pairs', 8) })
+  const rev = (name) => git(repo, 'rev-parse', name)
+  await f.action('job', {
+    base: rev('main'),
+    heads: branches.slice(0, 3).map((name) => ({ sha: rev(name) })),
+  })
+  const job = await f.claim()
+  assert.equal(job.coverage.mode, 'exhaustive')
+  const reports = measureJob(job, {
+    CP_MODE: 'local-trusted',
+    CP_ADAPTER: resolve('example/adapter.mjs'),
+    CP_REPO: repo,
+    CP_REPEAT: '1',
+  })
+  assert.deepEqual(attempted(reports[0]), masks(3))
+  const result = await f.runner('complete', { id: job.id, lease: job.lease, reports })
+  assert.equal(result.status, 'failed')
+  const [run] = (await f.state()).runs
+  assert.deepEqual(run.summary.minimal, ['A+B+C'])
+  assert.equal(run.coverage.requiresRerun, false)
+})
+
+test('#47 · comparar todos os tamanhos e tetos ao oráculo, inclusive sementes extremas', async () => {
+  const { planCoverage, validatePlan, expandCoverage, coverageResult } = await import('../lib/coverage.mjs')
+  for (let n = 1; n <= 5; n++) {
+    const all = masks(n)
+    const job = request(undefined, n)
+    const matrix = (states, failures) => proof(job, states, failures).reports[0]
+    // Sem falha e com uma falha exclusiva em cada posição possível, inclusive a base.
+    const cases = [[], ...all.map((mask) => [mask])].map((failures) => ({
+      failures,
+      oracle: analyze(matrix(all, failures)),
+    }))
+    for (const mode of ['pairs', 'triples']) {
+      for (const seed of [0, 17, 0xffffffff]) {
+        for (let limit = 8; limit <= 32; limit++) {
+          const plan = planCoverage(n, { mode, seed, limit })
+          assert.deepEqual(validatePlan(plan, n, 1), plan)
+          assert.ok(plan.initial.length <= limit)
+          if (n <= 3) assert.deepEqual(plan.initial.toSorted(numeric), all)
+          for (const { failures, oracle } of cases) {
+            const extra = expandCoverage(plan, matrix(plan.initial, failures))
+            const states = [...plan.initial, ...extra]
+            assert.ok(states.length <= limit)
+            assert.ok(extra.every((mask) => bits(mask ^ failures[0]) === 1))
+            const report = matrix(states, failures)
+            const summary = analyze(report)
+            const coverage = coverageResult(plan, report, summary)
+            assert.equal(coverage.requiresRerun, states.length < all.length)
+            assert.deepEqual(
+              summary.failed,
+              oracle.failed.filter((mask) => states.includes(mask)),
+            )
+            assert.ok(summary.minimal.every((mask) => oracle.minimal.includes(mask)))
+            if (coverage.requiresRerun) assert.notEqual(summary.status, 'passed')
+            else assert.deepEqual(summary, oracle)
+          }
+        }
+      }
+    }
+  }
+})
