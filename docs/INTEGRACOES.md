@@ -75,6 +75,8 @@ Configure no cliente MCP a URL `https://seu-dominio/mcp` em Streamable HTTP com 
 | Token `cpm_` de leitura | `get_project_context` com regras aprovadas, casos, execuções e memória do projeto |
 | Token `cpm_` de coordenação | Consulta de contexto, registro de decisões e vínculos, tarefas, reservas e checkpoints |
 
+As duas consultas de projeto expõem `ruleRevision` e, nas [medições v2](v1.2/CONTRATOS.md), o campo `contract`. A calculadora `analisar_matriz` continua restrita aos inteiros do formato original.
+
 No painel, abra **Integrações → MCP · Agentes**. O titular pode emitir, trocar e revogar tokens. Cada token de agente exige PostgreSQL com pgvector e tem uma validade própria. Copie o segredo ao emitir. A chave clássica continua limitada à leitura anterior e a credencial do executor é independente do MCP. Consulte o [contrato HTTP e os exemplos de retomada](unificacao/M3.md). As entradas e descrições retornadas podem ser compartilhadas com o assistente conforme as configurações do cliente. Use somente dados apropriados.
 
 `analisar_matriz` aceita o resumo de `node resumo.mjs antes.json`. Com `{"expected":1,"values":[1,1,1,2]}` a base, A e B passam e A+B diverge. A máscara soma A=1, B=2, C=4, D=8 e E=16. Use `null` quando não houver medição confiável.

@@ -1,5 +1,6 @@
 import { mountLab } from '/app.mjs'
 import { code, size, FORMAT } from '/lib/matrix.mjs'
+import { canonical, matches, validateContract } from '/lib/measurement.mjs'
 import { number, difference, measurement, trend } from '/results.mjs'
 const el = (id) => document.getElementById(id)
 const app = el('app'),
@@ -46,6 +47,23 @@ const h = (v) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   )
+const valueText = (v) => (v === null || typeof v === 'number' ? number(v) : canonical(v))
+const displayValue = (v) =>
+  v !== null && typeof v === 'object'
+    ? '<code class="structured-value">' + h(valueText(v)) + '</code>'
+    : h(valueText(v))
+const deltaText = (v, report) =>
+  typeof report.expected === 'number'
+    ? difference(v, report.expected)
+    : v === null
+      ? '—'
+      : matches(v, report)
+        ? 'Conforme'
+        : 'Divergiu'
+const contractDetails = (r) =>
+  r.contract
+    ? `<div><small>Contrato de medição · revisão</small><pre>${h(r.ruleRevision)}</pre><pre>${h(JSON.stringify(r.contract, null, 2))}</pre></div>`
+    : ''
 const date = (s) => new Date(s).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const money = (c) => ((c || 0) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 const statuses = {
@@ -568,11 +586,11 @@ async function loadLatest(target, last) {
     const { report } = run
     const sample = measurement(report)
     const { row, mask } = sample
-    const diff = difference(row.value, report.expected)
+    const diff = deltaText(row.value, report)
     el('readout').innerHTML =
-      `<div class="big-value"><strong>${number(row.value)}</strong> ${row.value === null ? 'Sem medição' : h(report.unit)}
-      ${diff !== '0' && row.value !== null ? `<code class="accent">${diff}</code>` : ''}</div>
-      <p>Esperado <b>${number(report.expected)}</b> ${h(report.unit)}</p>
+      `<div class="big-value"><strong>${displayValue(row.value)}</strong> ${row.value === null ? 'Sem medição' : h(report.unit)}
+      ${diff !== '0' && diff !== 'Conforme' && row.value !== null ? `<code class="accent">${diff}</code>` : ''}</div>
+      <p>Esperado <b>${displayValue(report.expected)}</b> ${h(report.unit)}</p>
       <p class="minimal">${combination(sample)} <code>${code(mask)}</code></p>`
     target.innerHTML = trend(sample, report.expected)
   } catch {
@@ -594,7 +612,17 @@ function filteredHistory() {
     `<p class="history-caption" role="status">${matches.length} de ${historyRows.length} nesta página · ${number(data.historyTotal)} no histórico</p>`
   )
 }
-const missingReason = { merge: 'conflito de merge', unstable: 'medição instável', probe: 'erro no teste' }
+const missingReason = {
+  merge: 'conflito de merge',
+  unstable: 'medição instável',
+  probe: 'erro no teste',
+  unsupported_version: 'versão incompatível',
+  contract_mismatch: 'revisão incompatível',
+  missing_value: 'valor ausente',
+  invalid_output: 'saída inválida',
+  output_limit: 'limite de saída excedido',
+  timeout: 'tempo esgotado',
+}
 function pendingText(pending = []) {
   return pending
     .map(
@@ -786,7 +814,8 @@ function ruleDetail(r) {
     <p>${h(r.description || 'Sem descrição')}</p>
     <div class="between"><small>${h(r.author)} · ${date(r.created)} ${h(r.source)}</small>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div>
     <div><h3>Entrada JSON</h3><pre>${h(JSON.stringify(r.input, null, 2))}</pre></div>
-    <div><small>Valor esperado</small><h3>${number(r.expected)} ${h(r.unit)}</h3></div>
+    <div><small>Valor esperado</small><h3>${displayValue(r.expected)} ${h(r.unit)}</h3></div>
+    ${contractDetails(r)}
     ${r.suggestion ? note(r.suggestion) : ''}
     ${r.usage ? `<small>${h(r.usage.model)} · ${r.usage.inputTokens} tokens de entrada · ${r.usage.outputTokens} de saída</small>` : ''}
     ${r.supersedes ? '<small>Revisão de ' + h(r.supersedes) + '</small>' : ''}
@@ -1218,7 +1247,7 @@ function reviewContext(r, s) {
   const masked = new Set()
   for (const failed of s.failed) {
     for (let bit = 1; bit < s.count; bit *= 2) {
-      if (!(bit & failed) && rows.get(failed | bit) === r.report.expected)
+      if (!(bit & failed) && matches(rows.get(failed | bit), r.report))
         masked.add(code(bit) + ' oculta a divergência em ' + code(failed))
     }
   }
@@ -1226,6 +1255,7 @@ function reviewContext(r, s) {
   return `<section class="stack review-context">
     <div class="between"><h3>Revisão da entrega</h3><div class="flex">${actions.join('')}</div></div>
     ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
+    ${contractDetails(r.report)}
     ${decisions || '<small>Sem decisão vinculada a esta medição.</small>'}
     <small>${participants}</small>
     <small>Sem replay de eventos neste perfil. A prova registra valores por combinação.</small>
@@ -1238,7 +1268,7 @@ function showRun(r) {
     sample = measurement(report)
   const { summary: s, mask, row: focus } = sample
   const lines = [...report.rows].sort((a, b) => size(a.mask) - size(b.mask) || a.mask - b.mask)
-  const outcome = (x) => (x.value === null ? 'incomplete' : x.value === report.expected ? 'passed' : 'failed')
+  const outcome = (x) => (x.value === null ? 'incomplete' : matches(x.value, report) ? 'passed' : 'failed')
   const options = [
     ...(s.failed.length ? [['failed', `Divergiram (${s.failed.length})`]] : []),
     ...(s.unknown.length ? [['incomplete', `Inconclusivas (${s.unknown.length})`]] : []),
@@ -1271,11 +1301,13 @@ function showRun(r) {
    <a class="btn" href="#laboratorio/${pid}/${h(r.id)}">${icon('lab')}Testar no laboratório</a></div></div>
    ${statGrid([
      [combination(sample), code(mask), 'Mudanças ativas'],
-     ['Esperado', number(report.expected), h(report.unit)],
+     ['Esperado', displayValue(report.expected), h(report.unit)],
      [
        'Observado',
-       number(focus.value),
-       focus.value === null ? 'Sem medição' : difference(focus.value, report.expected) + ' ' + h(report.unit),
+       displayValue(focus.value),
+       focus.value === null
+         ? 'Sem medição'
+         : deltaText(focus.value, report) + (typeof report.expected === 'number' ? ' ' + h(report.unit) : ''),
      ],
      ['Passaram', s.passed + ' / ' + s.count, s.unknown.length + ' inconclusivas'],
    ])}${reference}${s.pending.length ? note(pendingText(s.pending), 'warn') : ''}
@@ -1286,13 +1318,13 @@ function showRun(r) {
      ['Combinação', 'Valor medido', 'Diferença', 'Resultado'],
      lines.map((x) => [
        `<code>${code(x.mask)}</code>`,
-       x.value === null ? h(x.error) : number(x.value) + ' ' + h(report.unit),
-       `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${difference(x.value, report.expected)}</code>`,
+       x.value === null ? h(missingReason[x.error] || x.error) : displayValue(x.value) + ' ' + h(report.unit),
+       `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${deltaText(x.value, report)}</code>`,
        status(outcome(x)),
      ]),
    )}</section>
    <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
-   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + ' com ' + number(o.firstBad.value), 'bad') : ''}
+   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + ' com ' + valueText(o.firstBad.value), 'bad') : ''}
    ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
    <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents?.[i] || 'Sem identificação'))).join('')}</details>`,
     true,
@@ -1303,12 +1335,37 @@ function showRun(r) {
     .forEach((tr, i) => (tr.dataset.outcome = outcome(lines[i])))
   filterMatrix(options[0][0])
 }
+function parseReference({ expected, measurementType, paths }) {
+  const value = JSON.parse(expected)
+  if (measurementType === 'legacy') {
+    if (!Number.isSafeInteger(value) || Math.abs(value) > 1e12) throw Error('Inteiro inválido.')
+    return { expected: value }
+  }
+  const contract = { version: 2, type: measurementType }
+  if (measurementType === 'json' && paths.trim()) contract.paths = JSON.parse(paths)
+  validateContract(contract, value)
+  return { expected: value, contract }
+}
 function ruleForm(r) {
   const fields =
     field('name', 'Regra', r?.name, 'text', 'required maxlength="140"') +
     area('description', 'Motivo e comportamento esperado', r?.description, 3, false) +
     area('input', 'Entrada JSON', JSON.stringify(r?.input || { total: 1200 }, null, 2)) +
-    `<div class="cols">${field('expected', 'Valor esperado', r?.expected ?? 1200, 'number', 'required min="-1000000000000" max="1000000000000"')}${field('unit', 'Unidade', r?.unit || 'tokens', 'text', 'required maxlength="24"')}</div>`
+    select(
+      'measurementType',
+      'Formato de medição',
+      [
+        ['legacy', 'Inteiro · adaptador original'],
+        ['integer', 'Inteiro · v2'],
+        ['boolean', 'Booleano · v2'],
+        ['json', 'Objeto ou lista JSON · v2'],
+      ],
+      r?.contract?.type ?? 'legacy',
+    ) +
+    area('expected', 'Valor esperado em JSON', JSON.stringify(r?.expected ?? 1200), 2) +
+    `<div id="path-fields">${area('paths', 'Caminhos e tolerâncias em JSON (opcional)', r?.contract?.paths ? JSON.stringify(r.contract.paths) : '', 2, false)}
+    <small>Em branco, compara tudo. Para comparar só o total, use <code>[{"path":"/total","tolerance":0.1}]</code>.</small></div>` +
+    field('unit', 'Unidade', r?.unit || 'tokens', 'text', 'required maxlength="24"')
   modal(
     r ? 'Nova versão da regra' : 'Nova regra',
     `<div class="editor">
@@ -1322,7 +1379,17 @@ function ruleForm(r) {
   previewRule(f)
 }
 function previewRule(f) {
-  const { name, description, unit, expected, input } = Object.fromEntries(new FormData(f))
+  const fields = Object.fromEntries(new FormData(f))
+  const { name, description, unit, input } = fields
+  el('path-fields').hidden = fields.measurementType !== 'json'
+  let reference,
+    invalid = ''
+  try {
+    reference = parseReference(fields)
+  } catch {
+    invalid = 'Confira o valor esperado e os caminhos para o formato selecionado.'
+  }
+  f.elements.namedItem('expected').setCustomValidity(invalid)
   let value,
     error = ''
   try {
@@ -1336,8 +1403,8 @@ function previewRule(f) {
   const preview = el('preview')
   preview.innerHTML = `<h3>${h(name || 'Sem nome')}</h3><p>${h(description)}</p>
     ${error ? '' : `<pre>${h(value)}</pre>`}
-    <p>Esperado <strong>${expected === '' ? '—' : number(Number(expected))} ${h(unit)}</strong></p>
-    <div role="status">${error ? tag(error, 'bad') : tag('Entrada JSON válida', 'good')}</div>`
+    <p>Esperado <strong>${reference ? displayValue(reference.expected) : '—'} ${h(unit)}</strong></p>
+    <div role="status">${error || invalid ? tag(error || invalid, 'bad') : tag('Entrada JSON válida', 'good')}</div>`
   f.elements.namedItem('input').setCustomValidity(error)
 }
 const hidden = (key, value) => '<input type="hidden" name="' + key + '" value="' + h(value) + '">'
@@ -1465,7 +1532,7 @@ async function proofPicker(id) {
 function proofComparison(before, after, rule) {
   if (!before || !after) return note('Comparação indisponível para esta versão do histórico.', 'warn')
   const byMask = new Map(after.map((x) => [x.mask, x]))
-  const value = (x) => (x?.value == null ? 'Inconclusiva' : number(x.value) + ' ' + h(rule.unit))
+  const value = (x) => (x?.value == null ? 'Inconclusiva' : displayValue(x.value) + ' ' + h(rule.unit))
   const lines = [...before]
     .sort((a, b) => a.mask - b.mask)
     .map((x) => {
@@ -1474,16 +1541,16 @@ function proofComparison(before, after, rule) {
         code(x.mask),
         value(x),
         value(y),
-        y?.value !== rule.expected
+        !matches(y?.value, rule)
           ? 'Revisar'
           : x.value === null
             ? 'Agora medida'
-            : x.value === y.value
+            : matches(x.value, rule)
               ? 'Preservada'
               : 'Corrigida',
       ]
     })
-  const passed = after.filter((x) => x.value === rule.expected).length
+  const passed = after.filter((x) => matches(x.value, rule)).length
   return (
     '<section class="stack comparison"><h3 tabindex="-1">Antes e depois · ' +
     passed +
@@ -1540,6 +1607,7 @@ function confirmProof(action, runId) {
           h(runId) +
           '</code>' +
           metadata +
+          contractDetails(rule) +
           proofComparison(target.page.before, proof.observations, rule) +
           (proof.equivalent
             ? note(
@@ -1553,7 +1621,7 @@ function confirmProof(action, runId) {
               '<pre>' +
               h(JSON.stringify(rule.input, null, 2)) +
               '</pre><p>Esperado · ' +
-              number(rule.expected) +
+              displayValue(rule.expected) +
               ' ' +
               h(rule.unit) +
               '</p>' +
@@ -1764,7 +1832,7 @@ async function change(action, id) {
       'Importar medição',
       form(
         'import',
-        field('report', 'Relatório da CLI', '', 'file', 'accept=".json,application/json" required') +
+        field('report', 'Relatório JSON', '', 'file', 'accept=".json,application/json" required') +
           select('ruleId', 'Associar regra', [
             ['', 'Sem vínculo'],
             ...data.rules.filter((r) => r.status === 'approved').map((r) => [r.id, r.name]),
@@ -1772,7 +1840,7 @@ async function change(action, id) {
           field('agents', 'Agentes na ordem das branches, separados por vírgula', '', 'text', '') +
           `<div class="cols">${field('totalCents', 'Criação · R$', '0', 'number', 'required step=".01" min="0"')}${field('repairCents', 'Correções · R$', '0', 'number', 'required step=".01" min="0"')}</div>` +
           note(
-            'Esta importação envia o JSON para o espaço da equipe. Para análise local, use o laboratório.',
+            'Associe uma regra aprovada para medições v2. Esta importação envia o JSON para o espaço da equipe. Para análise local, use o laboratório.',
           ),
         'Importar e analisar',
       ),
@@ -1785,11 +1853,9 @@ async function change(action, id) {
   }
   if (action === 'download') {
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(
-      new Blob([JSON.stringify({ ...activeRun.report, format: FORMAT }, null, 2)], {
-        type: 'application/json',
-      }),
-    )
+    const report = activeRun.report
+    const exported = report.contract ? report : { ...report, format: FORMAT }
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' }))
     a.download = 'counter-' + activeRun.id + '.json'
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1500)
@@ -1959,7 +2025,9 @@ async function submit(f) {
   }
   if (['protect', 'rule'].includes(a)) b.input = JSON.parse(b.input)
   if (a === 'rule') {
-    b.expected = Number(b.expected)
+    Object.assign(b, parseReference(b))
+    delete b.measurementType
+    delete b.paths
     b.supersedes = id
   }
   if (a === 'cancel') b.jobId = id

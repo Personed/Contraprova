@@ -1,5 +1,5 @@
 import { id, integer, line, object, requireThat as check } from '../common.mjs'
-import { contractOf } from '../evidence.mjs'
+import { contractOf, matchesRule } from '../evidence.mjs'
 
 const fields = ['ruleId', 'ruleRevision', 'runId', 'runRevision', 'caseId', 'caseRevision']
 const incompatible = 'Referência de prova ausente, desatualizada ou incompatível.'
@@ -29,6 +29,7 @@ export async function attach(ctx, proof, decisionId, checkpointId = null) {
       run.scope?.project === projectId &&
       run.ruleId === ruleId &&
       run.scope.contract === ruleRevision &&
+      (!rule.contract || matchesRule(run.report, rule)) &&
       run.started === runRevision &&
       run.summary?.status,
     incompatible,

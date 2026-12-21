@@ -5,6 +5,7 @@ import { realpathSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
+import { revisionContent } from './lib/measurement.mjs'
 import { ref } from './platform/ref.mjs'
 const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-trusted'
 export function measureJob(job, env, timing = { probeMs: 0 }) {
@@ -40,6 +41,15 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     return others.length ? null : parent || null
   })
   const rules = job.rules.map((rule) => {
+    const { contract, ruleRevision } = rule
+    if (
+      (contract !== undefined || ruleRevision !== undefined) &&
+      (!contract || createHash('sha256').update(revisionContent(rule)).digest('hex') !== ruleRevision)
+    )
+      throw Error('Revisão da regra incompatível.')
+    const input = JSON.stringify(
+      contract ? { version: contract.version, ruleRevision, input: rule.input } : rule.input,
+    )
     const measure = (cwd) => {
       const flags = local
         ? [adapter]
@@ -81,7 +91,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
         timeout: 25000,
         maxBuffer: 65536,
         stdio: ['pipe', 'pipe', 'pipe'],
-        input: JSON.stringify(rule.input),
+        input,
         windowsHide: true,
       }
       if (local)
@@ -90,9 +100,10 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
             .filter((k) => process.env[k])
             .map((k) => [k, process.env[k]]),
         )
-      return execFileSync(local ? process.execPath : 'docker', flags, options).trim()
+      const output = execFileSync(local ? process.execPath : 'docker', flags, options)
+      return contract ? output : output.trim()
     }
-    return { measure, expected: rule.expected, rule: rule.name, unit: rule.unit }
+    return { measure, contract, ruleRevision, expected: rule.expected, rule: rule.name, unit: rule.unit }
   })
   const batches = reuseTrees(env) ? [rules] : rules.map((rule) => [rule])
   const reports = batches.flatMap((batch) =>
@@ -275,7 +286,7 @@ export async function work(env, once = false, inspect = false) {
     }
   }
   do {
-    const job = await api('claim', { protocol: 1 })
+    const job = await api('claim', { protocol: 1, contracts: [2] })
     if (job.incompatible) throw Error('Versão do executor incompatível.')
     if (job.idle) {
       if (once) return

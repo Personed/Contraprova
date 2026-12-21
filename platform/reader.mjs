@@ -1,5 +1,6 @@
 import { hash, token, may, log } from './common.mjs'
 import { approved } from './projects.mjs'
+import { contractOf } from './evidence.mjs'
 
 export async function readerKey(db, ctx, p, revoke) {
   may(ctx, 'owner')
@@ -14,6 +15,19 @@ export async function readerKey(db, ctx, p, revoke) {
   await log(db, p.w, ctx.actor, revoke ? 'Revogou acesso MCP' : 'Criou chave MCP de leitura', p.name)
   return { key }
 }
+export function publicRule(rule) {
+  const { id, name, input, expected, description, unit, contract } = rule
+  return {
+    id,
+    name,
+    input,
+    expected,
+    description,
+    unit,
+    ...(contract && { contract }),
+    ruleRevision: contractOf(rule),
+  }
+}
 export async function readerView(db, key) {
   const digest = hash(key),
     binding = await db.get('reader', '', digest)
@@ -24,14 +38,7 @@ export async function readerView(db, key) {
   const { items: open, total } = await db.page('open', p.id, 30)
   return {
     project: p.name,
-    rules: rules.map(({ id, name, input, expected, description, unit }) => ({
-      id,
-      name,
-      input,
-      expected,
-      description,
-      unit,
-    })),
+    rules: rules.map(publicRule),
     ...(total > open.length && { regressionsTotal: total, regressionsTruncated: true }),
     regressions: open.map(({ id, title, ruleId, last, minimal, pending, lastRun }) => ({
       ...(lastRun && { reviewPath: '/#execucoes/' + p.id + '/' + lastRun }),

@@ -205,3 +205,68 @@ test('#40 · MCP clássico e contexto do Brain exibem o mesmo contrato aprovado'
     assert.equal(returned.ruleRevision, revision)
   }
 })
+
+test('#40 · limites e inteiro v2 distinguem zero, valor ausente e tipos incompatíveis', async (t) => {
+  const { action } = await site(t)
+  const integer = { version: 2, type: 'integer' }
+  for (const bad of [
+    { contract: null },
+    { contract: { ...integer, version: 99 } },
+    { contract: integer, expected: null },
+    { contract: integer, expected: false },
+    { contract: integer, expected: 1.5 },
+    { contract: integer, expected: Number.MAX_SAFE_INTEGER + 1 },
+    { contract: { version: 2, type: 'json' }, expected: { x: 'ç'.repeat(513) } },
+    { contract: { version: 2, type: 'json' }, expected: Array.from({ length: 17 }).reduce((v) => [v], 0) },
+  ])
+    await action('rule', { ...rule, ...bad }, 422)
+  const draft = await action('rule', { ...rule, contract: integer, expected: 0 })
+  await action('decide', { ruleId: draft.id, status: 'approved' })
+  const r = {
+    ...report(),
+    contract: integer,
+    ruleRevision: draft.ruleRevision,
+    expected: 0,
+    rows: [
+      { mask: 0, value: 0 },
+      { mask: 1, value: null, error: 'missing_value' },
+    ],
+  }
+  const pending = await action('import', { ruleId: draft.id, report: r })
+  assert.equal(pending.summary.status, 'incomplete')
+  await action('import', { ruleId: draft.id, report: { ...sample(false), expected: 0 } }, 409)
+  await action('import', { ruleId: draft.id, report: { ...r, ruleRevision: undefined } }, 422)
+  assert.deepEqual(reportOf(r), r)
+})
+
+test('#40 · painel cria regra JSON, mostra a revisão e conserva os caminhos na nova versão', async (t) => {
+  const { owner, root, state, action } = await site(t)
+  const { w, q } = await openPanel(t, root, owner, root + '/#regras')
+  q('[data-act="rule"]').click()
+  const form = q('dialog form')
+  const set = (name, v) => {
+    const field = form.elements.namedItem(name)
+    field.value = v
+    field.dispatchEvent(new w.Event('input', { bubbles: true }))
+  }
+  set('name', rule.name)
+  set('input', JSON.stringify(definition.input))
+  set('measurementType', 'json')
+  set('paths', JSON.stringify(contract.paths))
+  assert.equal(form.checkValidity(), false)
+  set('expected', JSON.stringify(definition.expected))
+  assert.ok(form.checkValidity())
+  form.requestSubmit()
+  await until(() => q('#rule-detail')?.textContent.includes(revision))
+  const [created] = (await state()).rules
+  assert.deepEqual(created.contract, contract)
+  q('#rule-detail [data-act="rule"]').click()
+  assert.equal(q('dialog [name="measurementType"]').value, 'json')
+  assert.deepEqual(JSON.parse(q('dialog [name="paths"]').value), contract.paths)
+  await action('decide', { ruleId: created.id, status: 'approved' })
+  const m = client(root, (await action('mcpkey')).key)
+  await m.init()
+  const [fromMcp] = (await m.tool('consultar_projeto')).rules
+  assert.equal(fromMcp.ruleRevision, revision)
+  assert.deepEqual(fromMcp.contract, contract)
+})

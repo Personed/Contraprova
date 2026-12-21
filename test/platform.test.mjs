@@ -13,6 +13,7 @@ import { fixture as githubFixture } from './checks-fixture.mjs'
 import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { contractOf } from '../platform/evidence.mjs'
 import { charge } from '../platform/common.mjs'
 test('Autenticação, isolamento, convite de uso único e revogação de sessões', async (t) => {
   const { owner, p, action, browser, state } = await site(t)
@@ -274,4 +275,31 @@ test('Execução local · #22 · duas regras preservam todas as medições nos d
     const isolated = measureJob(job, { ...env, CP_ADAPTER: adapter, CP_REUSE_TREE: '1' })
     for (const r of isolated) assert.ok(r.rows.every((x) => x.value === r.expected))
   }
+})
+
+test('Execução local · #40 · lote misto mantém inteiro legado e booleano v2 isolados', async (t) => {
+  const { settings, sha } = await gitFixture(t)
+  const home = mkdtempSync(join(tmpdir(), 'counter-mixed-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const adapter = join(home, 'adapter.mjs')
+  writeFileSync(
+    adapter,
+    `import { readFileSync } from 'node:fs'
+    const data = JSON.parse(readFileSync(0, 'utf8'))
+    if (data.version === 2) {
+      const { version, ruleRevision, input } = data
+      console.log(JSON.stringify({ version, ruleRevision, value: input.total === 1200 }))
+    } else console.log(data.total)`,
+  )
+  const flag = { ...rule, expected: true, contract: { version: 2, type: 'boolean' } }
+  flag.ruleRevision = contractOf(flag)
+  const job = { base: sha('main'), heads: [{ sha: sha('stream') }], rules: [rule, flag] }
+  const [legacy, typed] = measureJob(job, { ...settings, CP_ADAPTER: adapter, CP_REUSE_TREE: '1' })
+  assert.equal(legacy.format, 'counter/1')
+  assert.ok(legacy.rows.every((row) => row.value === 1200))
+  assert.equal(typed.format, 'counter/2')
+  assert.equal(typed.ruleRevision, flag.ruleRevision)
+  assert.ok(typed.rows.every((row) => row.value === true))
+  flag.input = { total: 1 }
+  assert.throws(() => measureJob(job, settings), /Revisão da regra incompatível/)
 })

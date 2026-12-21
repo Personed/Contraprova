@@ -6,7 +6,7 @@ export function mountLab(root,demo,report=null){
   const window=document.defaultView
   const $=id=>root.querySelector('#'+id)
   const put=(id,v)=>$(id).textContent=v
-  const fmt=n=>n===null?'—':n.toLocaleString('pt-BR')
+  const fmt=n=>n===null?'—':(typeof n==='number'||typeof n==='bigint')?n.toLocaleString('pt-BR'):JSON.stringify(n)
   const list=(parent,tag,text,cl='')=>{
     const elem=document.createElement(tag)
     elem.className=cl
@@ -21,7 +21,7 @@ export function mountLab(root,demo,report=null){
     return s.status.endsWith('-base')?0:s.minimal[0]??s.failed[0]??s.unknown[0]??s.count-1
   }
   function metric(m){return rows[m].value}
-  const kind=m=>metric(m)===null?'na':metric(m)===r.expected?'good':'bad'
+  const kind=m=>metric(m)===null?'na':result.failed.includes(m)?'bad':'good'
   const symbols={good:'✓',bad:'×',na:'?'}
   const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'As repetições geraram valores diferentes.'}
   function select(mask){
@@ -30,14 +30,14 @@ export function mountLab(root,demo,report=null){
     root.querySelectorAll('.cell').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.mask)===mask))
     root.querySelectorAll('.phase').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.mask)===mask))
     put('all',mask===r.rows.length-1?'Usar base':'Ativar todas')
-    const k=kind(mask),v=metric(mask), d=v===null?0:BigInt(v)-BigInt(r.expected)
+    const k=kind(mask),v=metric(mask), d=typeof v==='number'?BigInt(v)-BigInt(r.expected):null
     put('status',k==='na'?'Inconclusivo':k==='good'?'Passou':'Divergiu')
     $('status').className='pill '+k
     put('group',code(mask))
     put('value',fmt(v))
     $('value').className=fmt(v).length>10?'long':''
     put('unit',r.unit)
-    put('delta',k==='na'?'Sem medição':k==='good'?'Dentro do esperado':(d>0n?'+':'')+fmt(d)+' vs. esperado')
+    put('delta',k==='na'?'Sem medição':k==='good'?'Dentro do esperado':d===null?'Fora do esperado':(d>0n?'+':'')+fmt(d)+' vs. esperado')
     $('delta').className=k==='bad'?'loss':''
     if(!imported){
       draw()
@@ -53,7 +53,7 @@ export function mountLab(root,demo,report=null){
       addRow('Esperado',fmt(r.expected))
       addRow('Base',fmt(metric(0)))
       for(const i of indices(mask)) addRow('Sem '+letters[i],fmt(metric(mask^(1<<i))))
-      put('note',v===null?errors[rows[mask].error]:result.minimal.includes(mask)?'Esta combinação divergiu e todos os seus subconjuntos passaram.':'A referência vale para esta entrada. Mude a seleção para comparar os resultados.')
+      put('note',v===null?(errors[rows[mask].error]||rows[mask].error):result.minimal.includes(mask)?'Esta combinação divergiu e todos os seus subconjuntos passaram.':'A referência vale para esta entrada. Mude a seleção para comparar os resultados.')
     }
   }
   function draw(){
@@ -95,7 +95,7 @@ export function mountLab(root,demo,report=null){
     $('after').setAttribute('aria-pressed',version===1)
     put('mode',imported?(imported===report?'Relatório do projeto':'Relatório local')+' · '+n+' mudanças':'Exemplo de cobrança · Dados sintéticos')
     put('title',imported?r.rule:'Cobrança por geração')
-    put('summary',imported?'Valor esperado de '+fmt(r.expected)+' '+r.unit+' em cada combinação.':'Uma resposta gerou 1.200 tokens. Quantos o app descontou?')
+    put('summary',imported?'Valor esperado de '+fmt(r.expected)+' '+r.unit+' em cada combinação.'+(r.contract?' Revisão '+r.ruleRevision:''):'Uma resposta gerou 1.200 tokens. Quantos o app descontou?')
     put('measuredLabel',imported?'Medição':'Débito observado')
     $('choices').replaceChildren()
     r.branches.forEach((name,i)=>{
@@ -138,7 +138,7 @@ export function mountLab(root,demo,report=null){
       'As cinco branches passaram sozinhas e os dez pares também. A falha apareceu ao juntar streaming, roteamento e créditos.':
       clear?'A conclusão vale apenas para a regra informada e a ordem usada.':
       (s.status.endsWith('base')?'Revise a referência e a medição da base antes de atribuir uma divergência às branches.':
-      (s.largest.length?'Maiores grupos em que todos os subconjuntos passaram — '+s.largest.map(code).join(', ')+'. ':'')+(s.pending.length?s.pending.map(x=>code(x.mask)+' · falta '+x.missing.map(m=>code(m.mask)+' ('+errors[m.error]+')').join(', ')).join('. '):s.unknown.length?'Há medições inconclusivas. Revise os erros da CLI.':'A seleção mostra quais mudanças interagem nesta regra.')))
+      (s.largest.length?'Maiores grupos em que todos os subconjuntos passaram — '+s.largest.map(code).join(', ')+'. ':'')+(s.pending.length?s.pending.map(x=>code(x.mask)+' · falta '+x.missing.map(m=>code(m.mask)+' ('+(errors[m.error]||m.error)+')').join(', ')).join('. '):s.unknown.length?'Há medições inconclusivas. Revise os erros da CLI.':'A seleção mostra quais mudanças interagem nesta regra.')))
     $('next').hidden=!!imported&&first===undefined
     put('next',imported?'Selecionar mínimo':version?'Ver original':'Ver correção')
     $('next').onclick=()=>{if(imported)select(first);else{version=1-version;selected=7;render()}}
@@ -198,7 +198,7 @@ export function mountLab(root,demo,report=null){
       if(f.size>256*1024)throw Error('O tamanho máximo é 256 KB.')
       const data=JSON.parse(await f.text())
       const s=analyze(data)
-      imported={...data,format:FORMAT}
+      imported=data.contract?data:{...data,format:FORMAT}
       selected=initialMask(s)
       render()
     }catch(e){put('notice',e instanceof SyntaxError?'Não foi possível ler o JSON.':e.message);$('notice').hidden=false}

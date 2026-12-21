@@ -1,7 +1,7 @@
 import { enabled, offers, paused } from './stripe-catalog.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
-import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf } from './evidence.mjs'
+import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf, matchesRule } from './evidence.mjs'
 import {
   id,
   token,
@@ -179,6 +179,7 @@ export async function workerKey(db, ctx, p, revoke) {
 export async function createRule(db, p, actor, b, extra = {}) {
   check((await db.count('rule', p.id)) < 500, 'Limite de 500 regras por projeto.', 409)
   const row = { ...validateRule(b), id: id(), status: 'draft', author: actor, created: now(), ...extra }
+  if (row.contract) row.ruleRevision = contractOf(row)
   await db.put('rule', p.id, row.id, row)
   await log(db, p.w, actor, 'Propôs regra', row.name)
   return row
@@ -239,20 +240,22 @@ export async function approved(db, p) {
 export function reportOf(value) {
   try {
     object(value, 50000)
-    const { format, rule, unit, expected, branches, rows, commits, repeat } = value
+    const { format, rule, unit, expected, branches, rows, commits, repeat, contract, ruleRevision } = value
     const r = {
       format,
       rule,
       unit,
       expected,
       branches,
+      ...(contract !== undefined && { contract }),
+      ...(ruleRevision !== undefined && { ruleRevision }),
       rows: rows.map(({ mask, value, error }) => {
         check(value === null || error == null, 'Medição com valor e erro simultâneos.', 422)
         return value === null ? { mask, value, error } : { mask, value }
       }),
     }
     analyze(r)
-    r.format = FORMAT
+    if (r.format === 'contraprova/1') r.format = FORMAT
     if (commits) {
       check(
         Array.isArray(commits) &&
@@ -265,7 +268,7 @@ export function reportOf(value) {
     if (repeat !== undefined) r.repeat = integer(repeat, 1, 5)
     return r
   } catch {
-    check(false, 'Relatório ' + FORMAT + ' inválido. Confira a regra e os subconjuntos.', 422)
+    check(false, 'Relatório inválido. Confira o formato, a regra e os subconjuntos.', 422)
   }
 }
 async function metric(db, p, name, delta) {
@@ -290,13 +293,9 @@ export async function record(db, p, actor, b, job = null) {
   const report = reportOf(b.report),
     s = analyze(report)
   const rule = b.ruleId ? await db.get('rule', p.id, line(b.ruleId, 24)) : null
-  if (b.ruleId)
+  if (b.ruleId || report.contract)
     check(
-      rule &&
-        (source === 'worker' || rule.status === 'approved') &&
-        rule.expected === report.expected &&
-        rule.unit === report.unit &&
-        rule.name === report.rule,
+      rule && (source === 'worker' || rule.status === 'approved') && matchesRule(report, rule),
       'Relatório incompatível com a regra.',
       409,
     )
@@ -362,6 +361,7 @@ export async function regression(db, ctx, p, b) {
       {
         name: run.title,
         expected: run.report.expected,
+        contract: run.report.contract,
         unit: run.report.unit,
         input: rule?.input || object(b.input),
         description: 'Reprodução da divergência ' + run.id + '. ' + (rule?.description || ''),
@@ -391,12 +391,15 @@ export async function manualAudit(db, ctx, p, b) {
 export async function propose(store, env, p, actor, prompt, fetcher, source) {
   env = aiEnv(env, await store.tx((db) => db.get('space', '', p.w)))
   const knowledge = await store.tx(async (db) =>
-    (await approved(db, p)).slice(0, 15).map(({ name, expected, unit, description }) => ({
-      name,
-      expected,
-      unit,
-      description: description.slice(0, 180),
-    })),
+    (await approved(db, p))
+      .filter((r) => !r.contract)
+      .slice(0, 15)
+      .map(({ name, expected, unit, description }) => ({
+        name,
+        expected,
+        unit,
+        description: description.slice(0, 180),
+      })),
   )
   const a = await generate(env, p, { adapter: p.spec, knowledge, request: prompt }, fetcher)
   return store.tx(async (db) => {
