@@ -352,11 +352,10 @@ test('#45 · MCP e painel usam o mesmo projeto, os mesmos caminhos e a mesma rev
 
 test('#45 · painel explica o import ambíguo na etapa que chega ao teste', async (t) => {
   const { root, owner, action } = await site(t)
-  const { base, delta } = competingImports(t)
+  const { dir, delta } = competingImports(t)
   const { id } = await action('rule', rule)
   await action('decide', { ruleId: id, status: 'approved' })
-  await action('impact', { index: base })
-  await action('impact', { index: delta })
+  await action('impact', { index: collectImpact(dir, delta.sha) })
   const { q } = await openPanel(t, root, owner, root + '/#auditoria')
   q('[data-act=impact]').click()
   await until(() => q('[name=impactSha]')?.value === delta.sha)
