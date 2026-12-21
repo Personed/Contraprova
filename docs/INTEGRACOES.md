@@ -96,4 +96,16 @@ Em downgrade, o histórico é preservado. O limite de projetos vale na criação
 3. Em **Planos**, use o titular de um espaço secundário. Só a confirmação do webhook assinado com a assinatura vigente em estado `active` ou `trialing` e preço reconhecido libera o plano. Se o titular voltar do Checkout antes da confirmação, a tela mantém a cota atual, oculta novas compras e consulta o plano por até dois minutos. Depois disso, **Verificar novamente** repete a consulta sem abrir outro Checkout. O cancelamento e a saída do portal retornam a **Planos** sem iniciar a espera.
 4. Para suspender novas sessões de Checkout, use `STRIPE_CHECKOUT_PAUSED=1` e reinicie as réplicas. Mantenha chaves, ofertas, portal e webhooks. Veja como tratar sessões abertas e conferir a configuração comercial separadamente no [guia de operação](unificacao/STRIPE.md#operação-comercial).
 
+### Cupons no Checkout
+
+Crie o cupom e o [código promocional](https://docs.stripe.com/billing/subscriptions/coupons) na Stripe. Restrinja a oferta aos produtos e clientes elegíveis e defina a duração do desconto, a data de expiração e o limite de resgates. Confira as promoções existentes na conta, pois códigos sem restrição de produto podem valer para outros planos.
+
+Para consultar o código antes do redirecionamento, a chave restrita do servidor precisa de **Promotion Codes → Read**. O Counter não precisa criar ou alterar cupons. Ele envia o texto para a [consulta de códigos ativos](https://docs.stripe.com/api/promotion_codes/list) e guarda apenas o ID da promoção na reserva do pedido. Evite registrar o corpo das requisições de cobrança e as consultas à Stripe.
+
+Em **Planos**, escolha uma oferta, preencha **Código promocional (opcional)** e clique em **Continuar para a Stripe**. O Counter abre uma única sessão com o desconto aplicado ao preço de catálogo em BRL. Um código recusado interrompe a compra antes do redirecionamento. Sem código, a sessão continua oferecendo o campo hospedado pela Stripe.
+
+Confira o valor de hoje e o das renovações. Com total zero, o Checkout dispensa o meio de pagamento. Se o desconto for temporário, as faturas posteriores poderão ter saldo a pagar.
+
+As sessões já abertas mantêm as opções originais até expirar. O retorno ao painel só mostra o plano pago depois que o webhook confirmar uma assinatura elegível. Veja o [roteiro de verificação](unificacao/STRIPE.md#cupons-e-total-zero).
+
 Referências de [GitHub Apps](https://docs.github.com/en/apps/creating-github-apps), [GitHub Checks](https://docs.github.com/en/rest/checks/runs), [Stripe Checkout](https://docs.stripe.com/billing/subscriptions/checkout) e [webhooks Stripe](https://docs.stripe.com/webhooks).

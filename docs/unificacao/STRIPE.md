@@ -80,6 +80,17 @@ npm run dev
 5. Para [ensaiar ciclos](https://docs.stripe.com/billing/testing/test-clocks), use um cliente de teste compatível com simulação ou reproduza o ciclo acelerado descrito acima. Atribua à assinatura de teste um método que possa ser anexado e falhe ao cobrar. Após a recusa, verifique a cota e o bloqueio de novos projetos. Restaure o método aprovado e pague a fatura aberta. Agende e depois efetive o cancelamento. Confira o histórico e o estado em um novo processo.
 6. Registre apenas sufixos dos IDs, ambientes, valores, contagens, plano e limites. Nunca anexe chaves, cabeçalhos de assinatura, URLs de sessões, dados pessoais ou de cartão. Encerre a assinatura e o listener e descarte os segredos temporários.
 
+## Cupons e total zero
+
+Em novos pedidos, o Counter usa `payment_method_collection=if_required`. Se o titular informar um código, o servidor consulta a Stripe, confere o cliente e envia `discounts[0][promotion_code]` ao criar a sessão. O redirecionamento exige o mesmo ID e um desconto positivo confirmado pela Stripe. Se o campo ficar vazio, o servidor usa `allow_promotion_codes=true` para oferecer o resgate na página hospedada.
+
+Reenvios mantêm os parâmetros originais e a mesma chave idempotente, inclusive após falhas de comunicação. Um pedido em aberto mantém o desconto original até expirar. Uma recusa explícita da Stripe no parâmetro de descontos libera a reserva para correção. Confira a [permissão de leitura](../INTEGRACOES.md#cupons-no-checkout) antes da publicação.
+
+1. No sandbox, crie um cupom de 100% com duração permanente, limitado ao produto Pro e a um resgate. Use um espaço Free de validação sem meio de pagamento. Gere um código de validade curta e limite o resgate ao cliente do espaço quando já estiver vinculado.
+2. Escolha **Pro** no painel e informe o código antes de abrir o Checkout. Confira cliente, preço, quantidade, desconto e origem do retorno na única sessão criada pelo Counter.
+3. Confirme apenas se a página mostrar R$ 0,00 agora e nas renovações, sem pedir cartão. Confira a volta a `/#planos`, a cota de 2.000 análises e a persistência após recarregar.
+4. Verifique uma única sessão, uma assinatura e uma fatura de total zero. Confira a entrega dos eventos e a ausência de cobranças. Cancele a assinatura de validação sem rateio ou nova fatura e confirme a volta ao Free.
+
 ## Retorno do Checkout
 
 O retorno de sucesso de um novo pedido inclui um identificador aleatório. O painel remove esse parâmetro do endereço, preserva `/#planos` e só acompanha um pedido pendente que corresponda ao espaço autenticado do titular. O cancelamento e o portal mantêm o endereço direto. Pedidos anteriores à mudança preservam os parâmetros originais em reenvios com a mesma chave idempotente.

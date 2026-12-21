@@ -667,7 +667,11 @@ function billing() {
                 ? 'Pagamento pendente. O plano Free vale até a confirmação do pagamento pelo Stripe. Confira a fatura no portal.'
                 : c.checkoutPaused
                   ? 'Novas compras estão suspensas. Assinaturas existentes continuam disponíveis no portal.'
-                  : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
+                  : canBuy && c.prices.length
+                    ? w.checkoutReturn
+                      ? 'Escolha o mesmo plano para retomar o Checkout em aberto.'
+                      : 'Tem um cupom? Informe o código ao escolher um plano e confira o total na Stripe.'
+                    : 'O portal do Stripe gerencia pagamentos e cancelamentos.'),
       ) +
       `<div class="grid">${prices}</div>`,
     owner && w.billing ? btn('portal', 'Abrir portal de cobrança') : '',
@@ -938,6 +942,27 @@ async function change(action, id) {
       true,
     )
   }
+  if (action === 'pay') {
+    const resume = data.workspace.checkoutReturn
+    return modal(
+      (resume ? 'Retomar assinatura ' : 'Assinar ') + (data.plans[id]?.name || ''),
+      form(
+        action,
+        (resume
+          ? '<p>O pedido em aberto mantém as condições originais.</p>'
+          : field(
+              'promotionCode',
+              'Código promocional (opcional)',
+              '',
+              'text',
+              'maxlength="128" autocomplete="off" spellcheck="false" autocapitalize="characters"',
+            )) +
+          '<p>Confira o total de hoje e o valor das renovações na Stripe antes de confirmar.</p>',
+        'Continuar para a Stripe',
+        id,
+      ),
+    )
+  }
   const verbs = {
     mcpkey:
       'Permitir que um cliente MCP leia as regras aprovadas e regressões deste projeto? A chave anterior será invalidada.',
@@ -950,7 +975,6 @@ async function change(action, id) {
     remove: 'Remover esta pessoa do espaço?',
     role: 'Alterar o nível de acesso desta pessoa?',
     cancel: 'Cancelar este trabalho?',
-    pay: 'Continuar no Stripe para assinar ' + (data.plans[id]?.name || '') + '?',
     portal: 'Abrir o portal de cobrança no Stripe?',
   }
   if (Object.hasOwn(verbs, action)) confirmAction(action, id, verbs[action])
