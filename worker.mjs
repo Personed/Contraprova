@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
 import { revisionContent } from './lib/measurement.mjs'
-import { selectRuntime, isolation } from './adapters/runtimes.mjs'
+import { selectRuntime, measurementArgs } from './adapters/runtimes.mjs'
 import { ref } from './platform/ref.mjs'
 const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-trusted'
 export function measureJob(job, env, timing = { probeMs: 0 }) {
@@ -33,10 +33,10 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha)
       throw Error('Commit ausente no clone local.')
   const local = env.CP_MODE === 'local-trusted'
-  const { image, command } = selectRuntime(env)
+  const runtime = selectRuntime(env)
   const adapterId = createHash('sha256')
     .update(readFileSync(adapter))
-    .update(local ? 'local-trusted' : image)
+    .update(local ? 'local-trusted' : runtime.image)
     .digest('hex')
   const parents = refs.slice(1).map((sha) => {
     const [, parent, ...others] = git(repo, 'rev-list', '--parents', '-n', '1', sha).split(' ')
@@ -59,27 +59,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
       if (env.CP_RUNTIME) repetitions.set(cwd, repetition + 1)
       const flags = local
         ? [adapter]
-        : [
-            ...isolation,
-            ...(env.CP_RUNTIME ? ['-e', 'COUNTER_REPETITION=' + repetition] : []),
-            '--memory',
-            '384m',
-            '--cpus',
-            '1',
-            '--tmpfs',
-            '/tmp:rw,noexec,nosuid,size=32m',
-            '--mount',
-            'type=bind,src=' + cwd + ',dst=/workspace,readonly',
-            '--mount',
-            'type=bind,src=' + adapter + ',dst=' + command.at(-1) + ',readonly',
-            '-w',
-            '/workspace',
-            '-i',
-            image,
-            'timeout',
-            '18',
-            ...command,
-          ]
+        : measurementArgs(runtime, cwd, adapter, env.CP_RUNTIME ? repetition : undefined)
       const options = {
         cwd,
         encoding: 'utf8',

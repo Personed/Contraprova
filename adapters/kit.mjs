@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,7 +9,8 @@ import { analyze } from '../lib/matrix.mjs'
 import { revisionContent } from '../lib/measurement.mjs'
 import { git } from '../lib/runner.mjs'
 import { measureJob } from '../worker.mjs'
-import { isolation, runtimes } from './runtimes.mjs'
+import { isolation, runtimes, measurementArgs } from './runtimes.mjs'
+import { protocolCases, checkReply } from './protocol-cases.mjs'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const cache = join(root, '.build')
@@ -104,11 +105,34 @@ export const reference = {
 }
 reference.ruleRevision = digest(revisionContent(reference))
 
+// O worker serializa a entrada com JSON.stringify. Entregar os bytes originais
+// ao adaptador permite verificar mensagens truncadas e representações como 2e0.
+function checkProtocol(cwd) {
+  mkdirSync(cwd)
+  writeFileSync(join(cwd, 'unit-price.txt'), '600\n')
+  const cases = protocolCases(reference.ruleRevision)
+  for (const [name, runtime] of Object.entries(runtimes)) {
+    const args = measurementArgs(runtime, cwd, join(root, runtime.file), 0)
+    for (const [label, input, expected] of cases) {
+      const reply = spawnSync('docker', args, {
+        cwd,
+        input,
+        encoding: 'utf8',
+        timeout: 25000,
+        maxBuffer: 65536,
+      })
+      checkReply(reply, reference.ruleRevision, expected, name + ' • ' + label)
+    }
+    console.log('Protocolo v2', name, cases.length, 'casos aprovados')
+  }
+}
+
 export function conformance() {
   for (const name of Object.keys(compilers))
     assert.throws(() => compile(name, true), { code: 'compile_error' })
   const repo = mkdtempSync(join(tmpdir(), 'counter-conformance-'))
   try {
+    checkProtocol(join(repo, 'protocol'))
     git(repo, 'init', '-q')
     const commit = (price) => {
       writeFileSync(join(repo, 'unit-price.txt'), price + '\n')
