@@ -37,8 +37,14 @@ O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github
 2. Em **Regras**, escreva um exemplo ou peça uma sugestão à IA. Revise a entrada, a justificativa e o inteiro esperado. O titular aprova cada versão.
 3. Importe uma medição da CLI em **Execuções** ou agende o teste sobre os commits pelo **Executor**. A conexão com o GitHub App permite iniciar o processo pelos eventos de PR.
 4. Em **Visão geral**, abra **Investigar** ou **Ver medição**. Em **Execuções**, use os filtros de origem e resultado na página atual e abra **Detalhes**. Consulte as divergências, os estados inconclusivos ou toda a matriz. O Git usa uma ordem fixa em cada subconjunto. As ordens de ativação são simulações que consultam os estados medidos.
-5. Em **Execuções**, proteja o caso como regressão. Use uma prova posterior da mesma regra com a matriz completa aprovada, na mesma base e ordem de mudanças. Se alguma ocorrência veio do executor, a prova também precisa vir dele. Consulte o [roteiro de integridade](docs/unificacao/P0.md).
+5. Em **Execuções**, proteja o caso e use **Validar correção**. Filtre por versão, origem, prefixo de commit ou data em UTC. A prova deve ser posterior à última ocorrência, com a matriz completa aprovada, na mesma base e ordem de mudanças. Se alguma ocorrência veio do executor, a prova também precisa vir dele. Consulte o [roteiro de integridade](docs/unificacao/P0.md).
 6. Acompanhe auditorias de testes, uso por modelo, despesas de geração e custos declarados de retrabalho. A participação de um agente em uma combinação divergente indica onde investigar. A atribuição de responsabilidade exige revisão humana.
+
+### Revisar uma regressão
+
+**Só abertas** percorre todas as regressões em aberto. Os totais do projeto incluem os registros fora da primeira página. Uma base válida continua aprovada se uma medição posterior for inconclusiva. Se A+B diverge e falta medir A, o painel mostra **Mínimo pendente** e a razão da incerteza. A evidência precisa confirmar os subconjuntos para afirmar que A+B é mínimo.
+
+Antes de substituir ou arquivar uma regra, o titular vê os casos afetados. Para comprovar a correção com uma sucessora aprovada, escolha uma nova prova e justifique a equivalência. O servidor verifica a linhagem, o mesmo nome, a entrada JSON, a unidade e o valor esperado, além da origem e da cobertura. A evidência original permanece disponível. Se o produto mudou de requisito, **Descartar** registra essa decisão e a justificativa do titular sem contabilizar uma correção.
 
 ### Investigar no laboratório
 

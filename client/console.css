@@ -1220,3 +1220,30 @@ td .link {
     font-size: 0.76rem;
   }
 }
+.pagination {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.check-note {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#proofs,
+#findings,
+#jobs {
+  scroll-margin-top: calc(var(--bar) + 16px);
+}
+#dialog > .stack > .between:first-child {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+#modal-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  [data-action='filterProofs'] .cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

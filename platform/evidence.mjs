@@ -111,6 +111,7 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
     requiredSource: requiredSource(issue.requiredSource, row.source),
     minRepeat: Math.max(issue.minRepeat || 1, scope.repeat),
     minimal: analysis.minimal.map(code),
+    pending: analysis.pending,
     failed: analysis.failed,
   })
   if (previous && scope.adapter && previous.scope.adapter && scope.adapter !== previous.scope.adapter)
@@ -198,11 +199,30 @@ export function eligibility(issue, proof, rule, mapping) {
   return coverage(issue.scope, proof.scope, compatible)
 }
 
+// Laços de sucessão são definidos pelo servidor na criação das versões.
+// A versão original continua vinculada à ocorrência e à proteção histórica.
 async function caseAndRule(db, p, issueId) {
   const issue = await db.get('finding', p.id, line(issueId, 24))
-  check(issue?.status === 'open', 'Regressão não está aberta.', 409)
+  check(issue?.status === 'open', 'Regressão não está aberta. Atualize a lista.', 409)
   const rule = await db.get('rule', p.id, issue.protectedBy || issue.ruleId || '')
-  return { issue, rule }
+  const successors = new Map()
+  if (rule?.status === 'archived' && issue.scope?.contract === contractOf(rule)) {
+    const rules = new Map((await db.list('rule', p.id, 500)).map((r) => [r.id, r]))
+    for (const next of rules.values()) {
+      if (next.status !== 'approved' || contractOf(next) !== issue.scope.contract) continue
+      const seen = new Set()
+      let parent = next.supersedes
+      while (parent && !seen.has(parent)) {
+        if (parent === rule.id) {
+          successors.set(next.id, next)
+          break
+        }
+        seen.add(parent)
+        parent = rules.get(parent)?.supersedes
+      }
+    }
+  }
+  return { issue, rule, successors }
 }
 
 async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
@@ -223,21 +243,126 @@ async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
   return null
 }
 
-export async function candidates(db, p, issueId) {
-  const { issue, rule } = await caseAndRule(db, p, issueId)
-  const eligible = []
-  for (const run of await db.list('run', p.id, 60)) {
-    if (!(await verify(db, p, issue, run, rule)))
-      eligible.push({ id: run.id, at: run.at, source: run.source })
-    if (eligible.length === 5) break
+export async function candidates(db, p, query) {
+  const context = await caseAndRule(db, p, query.get('issueId'))
+  const { issue } = context
+  const cursor = query.get('cursor')
+  const source = query.get('source'),
+    ruleId = query.get('ruleId'),
+    revision = query.get('revision')?.toLowerCase(),
+    date = query.get('date')
+  check(!source || ['worker', 'upload'].includes(source), 'Origem inválida.')
+  check(!ruleId || /^[a-f0-9]{24}$/.test(ruleId), 'Regra inválida.')
+  check(!revision || /^[a-f0-9]{4,64}$/.test(revision), 'Use pelo menos quatro caracteres do commit.')
+  check(!date || /^\d{4}-\d{2}-\d{2}$/.test(date), 'Data inválida.')
+  const page = await db.page('run', p.id, cursor === null ? 60 : 12, cursor, {
+    source,
+    ruleId,
+    revision,
+    date,
+  })
+  const items = []
+  for (const run of page.items) {
+    const { reason, successor } = await assess(db, p, context, run)
+    const { id, at, source, title, ruleId } = run
+    items.push({
+      id,
+      at,
+      source,
+      title,
+      ruleId,
+      commits: run.report?.commits,
+      reason,
+      equivalent: Boolean(successor),
+    })
   }
-  return eligible
+  // Abas da versão anterior esperam uma lista de provas diretamente vinculáveis.
+  if (cursor === null)
+    return items.filter((x) => !x.reason && !x.equivalent).map(({ id, at, source }) => ({ id, at, source }))
+  return { ...page, items, lastRun: issue.lastRun, ruleId: issue.protectedBy || issue.ruleId }
+}
+
+async function closeCase(db, ctx, p, issue, resolution) {
+  const active = await db.get('open', p.id, issue.key)
+  check(active?.id === issue.id && active.lastRun === issue.lastRun, 'O caso mudou. Atualize a lista.', 409)
+  issue.closed = now()
+  issue.resolution = {
+    ...resolution,
+    actor: ctx.actor,
+    at: issue.closed,
+    sequence: issue.sequence,
+    requiredSource: issue.requiredSource,
+  }
+  const target = [
+    issue.id,
+    resolution.previousRuleId,
+    resolution.ruleId,
+    resolution.runId,
+    resolution.source,
+    resolution.reason,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  await db.put('resolution', p.id, issue.id, issue.resolution)
+  await db.remove('open', p.id, issue.key)
+  await log(
+    db,
+    p.w,
+    ctx.actor,
+    issue.status === 'dismissed' ? 'Descartou por decisão de produto' : 'Registrou correção',
+    target,
+  )
+  return db.put('finding', p.id, issue.id, issue)
+}
+
+// Leitura e gravação passam pelo mesmo predicado. Uma sucessora nunca é
+// aceita por resolve normal e não altera o contrato nem a origem da prova.
+async function assess(db, p, context, proof, mapping) {
+  const { issue, rule, successors } = context
+  const successor = successors.get(proof?.ruleId)
+  const target = successor ? { ...issue, protectedBy: successor.id } : issue
+  const reason = await verify(db, p, target, proof, successor || rule, mapping)
+  return { reason, successor }
 }
 
 export async function resolveCase(db, ctx, p, b) {
-  const { issue, rule } = await caseAndRule(db, p, b.issueId)
+  const decision = ['equivalent', 'dismiss'].includes(b.action)
+  let justification
+  if (decision) {
+    may(ctx, 'owner')
+    justification = line(b.reason, 500, 10)
+    const prior = await db.get('finding', p.id, line(b.issueId, 24))
+    // Somente a repetição da mesma decisão pelo mesmo titular é idempotente.
+    if (
+      prior?.resolution?.action === b.action &&
+      prior.resolution.actor === ctx.actor &&
+      prior.resolution.reason === justification &&
+      prior.lastRun === b.lastRun &&
+      (b.action === 'dismiss' || prior.resolvedBy === b.runId)
+    )
+      return prior
+  }
+  const context = await caseAndRule(db, p, b.issueId)
+  const { issue, rule } = context
+  if (decision || b.lastRun !== undefined)
+    check(issue.lastRun === b.lastRun, 'O caso foi atualizado. Selecione novamente a prova.', 409)
+  if (b.action === 'dismiss') {
+    issue.status = 'dismissed'
+    return closeCase(db, ctx, p, issue, {
+      action: 'dismiss',
+      ruleId: issue.protectedBy || issue.ruleId,
+      reason: justification,
+    })
+  }
   const proof = await db.get('run', p.id, line(b.runId, 24))
-  const reason = await verify(db, p, issue, proof, rule)
+  const { reason, successor } = await assess(db, p, context, proof)
+  check(
+    b.action === 'map' || Boolean(successor) === (b.action === 'equivalent'),
+    successor
+      ? 'O titular precisa reconhecer a equivalência da nova versão.'
+      : 'A regra não é uma sucessora equivalente.',
+    409,
+  )
   if (b.action === 'map') {
     may(ctx, 'owner')
     check(reason === 'mapping_required' && issue.lastRun === b.lastRun, 'Mapeamento não aplicável.', 409)
@@ -261,7 +386,7 @@ export async function resolveCase(db, ctx, p, b) {
         409,
       )
     }
-    check(!(await verify(db, p, issue, proof, rule, mapping)), 'Cobertura insuficiente.', 409)
+    check(!(await assess(db, p, context, proof, mapping)).reason, 'Cobertura insuficiente.', 409)
     issue.mapping = mapping
     await db.put('mapping', issue.id, proof.id, mapping)
     await db.put('open', p.id, issue.key, issue)
@@ -269,19 +394,14 @@ export async function resolveCase(db, ctx, p, b) {
   } else {
     check(!reason, 'Prova recusada (' + reason + '). Confira a cobertura, a origem e a revisão do caso.', 409)
     issue.status = 'resolved'
-    issue.closed = now()
     issue.resolvedBy = proof.id
-    issue.resolution = {
-      actor: ctx.actor,
-      at: issue.closed,
+    return closeCase(db, ctx, p, issue, {
+      action: b.action,
       runId: proof.id,
       source: proof.source,
-      requiredSource: issue.requiredSource,
-      sequence: issue.sequence,
-    }
-    await db.put('resolution', p.id, issue.id, issue.resolution)
-    await db.remove('open', p.id, issue.key)
-    await log(db, p.w, ctx.actor, 'Registrou correção', issue.id + ' · ' + proof.id + ' · ' + proof.source)
+      ruleId: proof.ruleId,
+      ...(successor && { previousRuleId: rule.id, reason: justification }),
+    })
   }
   return db.put('finding', p.id, issue.id, issue)
 }

@@ -138,3 +138,26 @@ test(
     assert.equal((await admin.query('SELECT * FROM brain_decisions')).rowCount, 2)
   },
 )
+
+test('#4 · MCP aceita a prova da sucessora sem transferir a ocorrência anterior', pgOnly, async (t) => {
+  const { action, write, proof } = await evidence(t)
+  await action('regression', { action: 'protect', issueId: proof.caseId })
+  const { id: ruleId } = await action('rule', { ...rule, supersedes: proof.ruleId })
+  await action('decide', { ruleId, status: 'approved' })
+  const run = await action('import', { ruleId, report: sample(false) })
+  const next = { ...proof, ruleId, runId: run.id, runRevision: run.started }
+  const payload = { key: 'revisao', text: 'Preservar o contrato aprovado', proof: next }
+  await assert.rejects(write('decide', payload), /incompatível/)
+  await action('regression', {
+    action: 'equivalent',
+    lastRun: proof.runId,
+    runId: run.id,
+    issueId: proof.caseId,
+    reason: 'O contrato da regra foi preservado',
+  })
+  assert.ok((await write('decide', payload)).id)
+  await assert.rejects(
+    write('decide', { ...payload, key: 'ocorrencia', proof: { ...proof, ruleId } }),
+    /incompatível/,
+  )
+})

@@ -21,7 +21,7 @@ export async function readerView(db, key) {
   const p = await db.tokenProject(binding)
   if (!p || p.w !== binding.w || p.id !== binding.p || p.readerHash !== digest) return null
   const rules = await approved(db, p)
-  const open = await db.list('open', p.id, 30)
+  const { items: open, total } = await db.page('open', p.id, 30)
   return {
     project: p.name,
     rules: rules.map(({ id, name, input, expected, description, unit }) => ({
@@ -32,6 +32,14 @@ export async function readerView(db, key) {
       description,
       unit,
     })),
-    regressions: open.map(({ id, title, ruleId, last, minimal }) => ({ id, title, ruleId, last, minimal })),
+    ...(total > open.length && { regressionsTotal: total, regressionsTruncated: true }),
+    regressions: open.map(({ id, title, ruleId, last, minimal, pending }) => ({
+      id,
+      title,
+      ruleId,
+      last,
+      minimal,
+      pending,
+    })),
   }
 }

@@ -17,6 +17,7 @@ import {
   context,
 } from './common.mjs'
 import { batchOf, saveBatch, refreshBatch, retireCheck, currentJob, policyOf, same } from './checks.mjs'
+import { scopeDescription } from './check-results.mjs'
 import { approved, propose } from './projects.mjs'
 import { audit, auditBlocks } from '../lib/audit.mjs'
 import { enqueue, ref, outcome } from './jobs.mjs'
@@ -291,6 +292,8 @@ export function github(env, store, fetcher = fetch) {
     check(pr.number === target, 'PR divergente.', 502)
     if (!valid(pr)) return null
     const heads = [summarize(pr)]
+    const excluded = []
+    let partial = false
     const base = ref(pr.base.sha)
     if (p.parallel) {
       const list = await get('/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base))
@@ -306,8 +309,8 @@ export function github(env, store, fetcher = fetch) {
         'Leituras divergentes do PR alvo.',
         502,
       )
+      partial = list.length === 100
       for (const x of list) {
-        if (heads.length >= 5) break
         if (
           x.number === target ||
           !valid(x) ||
@@ -315,6 +318,10 @@ export function github(env, store, fetcher = fetch) {
           heads.some((h) => h.sha === x.head.sha)
         )
           continue
+        if (heads.length >= 5) {
+          excluded.push(integer(x.number, 1))
+          continue
+        }
         const item = await get('/pulls/' + integer(x.number, 1))
         check(
           valid(item) &&
@@ -336,9 +343,15 @@ export function github(env, store, fetcher = fetch) {
       'Base divergente durante a consulta.',
       502,
     )
-    return { pr, base, heads }
+    return { pr, base, heads, excluded, partial }
   }
 
+  const sameBatch = (view, c) =>
+    view &&
+    view.base === c.base &&
+    same(view.heads, c.heads) &&
+    same(view.excluded, c.excluded || []) &&
+    view.partial === Boolean(c.partial)
   const rulesOf = async (db, p) => (await approved(db, p)).map((r) => r.id).sort()
   const owned = async (db, task) => (await db.get('task', '', task.id))?.claim === task.claim
   const suspended = {
@@ -368,7 +381,7 @@ export function github(env, store, fetcher = fetch) {
       })
     const valid = async () => {
       const view = await snapshot(p, c.pr, get)
-      return view && view.base === c.base && same(view.heads, c.heads) && (await locallyCurrent())
+      return sameBatch(view, c) && (await locallyCurrent())
     }
     const invalidate = () =>
       store.tx(async (db) => {
@@ -392,8 +405,17 @@ export function github(env, store, fetcher = fetch) {
       await patch(c.checkId, {
         status: 'completed',
         conclusion,
+        ...(task.runId &&
+          env.APP_URL && {
+            details_url: new URL('/#execucoes/' + p.id + '/' + task.runId, env.APP_URL).href,
+          }),
         output: {
-          title: conclusion === 'success' ? 'Regras verificadas' : 'Confira o ensaio',
+          title:
+            conclusion === 'success'
+              ? c.policy?.checkScope === 'individual'
+                ? 'PR individual aprovado'
+                : 'Regras verificadas'
+              : 'Confira o ensaio',
           summary: safe(task.note),
         },
       })
@@ -415,7 +437,7 @@ export function github(env, store, fetcher = fetch) {
   async function reconcile(db, p, task, view) {
     const batch = await batchOf(db, p, task.pr)
     if (batch?.generation !== task.generation) return
-    if (view && view.base === batch.base && same(view.heads, batch.heads)) return
+    if (sameBatch(view, batch)) return
     // null indica um alvo inelegível. Sem confirmação após as tentativas,
     // retirar o Check e solicitar nova análise.
     await refreshBatch(db, p, task.pr, 'Base ou participantes sem confirmação.', view === null)
@@ -456,7 +478,7 @@ export function github(env, store, fetcher = fetch) {
       return store.tx(async (db) => {
         if (await pending(db)) await refreshBatch(db, p, task.pr, 'PR fora da base ou encerrado.', true)
       })
-    const { pr, base, heads } = view
+    const { pr, base, heads, excluded, partial } = view
     const files = []
     for (let page = 1; page <= 3; page++) {
       const batch = await get('/pulls/' + task.pr + '/files?per_page=100&page=' + page)
@@ -468,7 +490,7 @@ export function github(env, store, fetcher = fetch) {
     const hasRules = rules.length > 0
     const blocking = p.blockAudit && auditBlocks(analysis)
     const run = hasRules && p.workerHash
-    const summary =
+    const auditSummary =
       analysis.high +
       ' alerta(s) forte(s), ' +
       analysis.review +
@@ -476,7 +498,19 @@ export function github(env, store, fetcher = fetch) {
       analysis.omitted +
       ' arquivo(s) sem diff, ' +
       analysis.blockingOmitted +
-      ' pendente(s) de análise. ' +
+      ' pendente(s) de análise. '
+    const scope = {
+      pr: task.pr,
+      ref: p.base,
+      base,
+      heads,
+      excluded,
+      partial,
+      policy: policyOf(p),
+      audit: auditSummary,
+    }
+    const summary =
+      auditSummary +
       (run
         ? 'Aguardando o executor confiável.'
         : p.requireRuns
@@ -492,6 +526,8 @@ export function github(env, store, fetcher = fetch) {
       title: 'Auditoria de testes',
       summary:
         summary +
+        '\n' +
+        safe(scopeDescription({ ...scope, audit: null })) +
         '\n' +
         analysis.findings
           .slice(0, 8)
@@ -535,12 +571,8 @@ export function github(env, store, fetcher = fetch) {
       repoId: gh.repoId,
       repo: gh.repo,
       install: gh.install,
-      pr: task.pr,
-      ref: p.base,
-      base,
-      heads,
+      ...scope,
       rules,
-      policy: policyOf(p),
       generation: task.generation,
       checkId,
       blocking,
@@ -554,6 +586,7 @@ export function github(env, store, fetcher = fetch) {
       ...analysis,
       checkId,
       heads,
+      scopeDescription: scopeDescription(scope),
       summary,
     }
     try {
@@ -575,6 +608,8 @@ export function github(env, store, fetcher = fetch) {
           generation: task.generation,
           heads,
           base,
+          excluded,
+          partial,
           checkId,
           jobId: job?.id,
         })

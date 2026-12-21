@@ -51,3 +51,21 @@ test('Dois mínimos independentes, ordem das linhas e dados inválidos',()=>{
   r.rows[1].mask=r.rows[0].mask
   assert.throws(()=>analyze(r))
 })
+
+test('#5 · distinguir alvo, vizinho e interação com base válida e inconclusivos', async()=>{
+  const {judgeCheck}=await import('../platform/check-results.mjs')
+  const checks={pr:23,heads:[{pr:11},{pr:23}],policy:{checkScope:'individual'}}
+  const judge=(values,policy=checks.policy)=>{
+    const summary=analyze({format:'counter/1',rule:'Teste',expected:1,branches:['X','Y'],unit:'pontos',
+      rows:values.map((value,mask)=>value===null?{mask,value,error:'merge'}:{mask,value})})
+    return judgeCheck(summary,{...checks,policy})
+  }
+  assert.equal(judge([2,1,1,1]).blocked,true)
+  assert.equal(judge([null,1,1,1]).individual,'unknown-base')
+  assert.equal(judge([1,1,null,1]).blocked,true)
+  assert.equal(judge([1,1,2,1]).blocked,true)
+  assert.equal(judge([1,null,1,1]).blocked,false)
+  assert.equal(judge([1,null,1,1],{}).blocked,true)
+  assert.deepEqual(judge([1,2,1,1]).others,[1])
+  assert.deepEqual(judge([1,1,1,2]).involving,[3])
+})

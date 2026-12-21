@@ -53,8 +53,8 @@ export async function attach(ctx, proof, decisionId, checkpointId = null) {
       issue?.id === caseId &&
         issue.scope?.project === projectId &&
         issue.sequence === caseRevision &&
-        (issue.protectedBy || issue.ruleId) === ruleId &&
-        (failure || resolution),
+        ((failure && (issue.protectedBy || issue.ruleId) === ruleId) ||
+          (resolution && (issue.resolution.ruleId || issue.protectedBy || issue.ruleId) === ruleId)),
       incompatible,
       409,
     )

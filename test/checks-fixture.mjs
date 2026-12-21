@@ -12,7 +12,12 @@ export const oldBase = 'a'.repeat(40),
 
 export async function fixture(t, store) {
   const secret = 'somente-no-simulador'
-  const env = { GITHUB_PRIVATE_KEY: privateKey, GITHUB_APP_ID: '111', GITHUB_WEBHOOK_SECRET: secret }
+  const env = {
+    APP_URL: 'https://counter.example',
+    GITHUB_PRIVATE_KEY: privateKey,
+    GITHUB_APP_ID: '111',
+    GITHUB_WEBHOOK_SECRET: secret,
+  }
   const prs = [1, 2].map((number) => ({
     number,
     title: 'Mudança ' + number,
@@ -100,7 +105,7 @@ export async function fixture(t, store) {
   const runner = (op, body, code = 200) =>
     owner.request('runner/' + op, body, code, { authorization: 'Bearer ' + key })
   const claim = () => runner('claim', {})
-  const complete = (job, code = 200) => {
+  const complete = (job, code = 200, values = {}) => {
     const report = {
       format: 'counter/1',
       adapter: 'd'.repeat(64),
@@ -109,7 +114,10 @@ export async function fixture(t, store) {
       expected: 1200,
       branches: job.heads.map((h) => 'PR ' + h.pr),
       commits: [job.base, ...job.heads.map((h) => h.sha)],
-      rows: Array.from({ length: 2 ** job.heads.length }, (_, mask) => ({ mask, value: 1200 })),
+      rows: Array.from({ length: 2 ** job.heads.length }, (_, mask) => ({
+        mask,
+        value: values[mask] ?? 1200,
+      })),
     }
     return runner('complete', { id: job.id, lease: job.lease, reports: [report] }, code)
   }

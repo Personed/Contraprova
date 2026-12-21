@@ -362,3 +362,67 @@ test('#3 · leitura contraditória do alvo na lista de PRs suspende o sucesso at
   assert.equal(f.checks.at(-1).conclusion, 'success')
   assert.equal((await f.state()).usage, 1)
 })
+
+test('#5 · PR vizinho divergente tem escopo explícito e só bloqueia lote obrigatório', async (t) => {
+  for (const mode of ['batch', 'individual']) {
+    const f = await fixture(t)
+    if (mode === 'individual') await f.action('settings', { checkScope: mode })
+    const job = await f.start()
+    const answer = await f.complete(job, 200, { 2: 2500 })
+    await f.drain()
+    assert.equal(answer.status, mode === 'batch' ? 'failed' : 'passed')
+    const check = f.checks.at(-1)
+    assert.equal(check.conclusion, mode === 'batch' ? 'failure' : 'success')
+    assert.match(check.output.summary, /PR #1 individual · passou/)
+    assert.match(check.output.summary, /Outros mínimos · #2/)
+    assert.match(check.output.summary, /Diff auditado · PR #1/)
+    assert.match(check.output.summary, mode === 'batch' ? /#2 obrigatório/ : /#2 exploratório/)
+    assert.equal((await f.state()).runs[0].summary.status, 'failed')
+  }
+})
+
+test('#5 · a troca de política invalida a geração publicada e exige nova medição', async (t) => {
+  const f = await fixture(t)
+  const before = await f.start()
+  await f.complete(before)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  await f.action('settings', { checkScope: 'individual' })
+  await f.drain()
+  assert.equal(f.checks.filter((c) => c.id === 100).at(-1).conclusion, 'action_required')
+  const after = await f.claim()
+  assert.notEqual(after.id, before.id)
+  await f.complete(after, 200, { 3: 2500 })
+  await f.drain()
+  const published = f.checks.at(-1)
+  assert.equal(published.conclusion, 'success')
+  assert.match(published.output.summary, /Mínimos com o alvo · #1\+#2/)
+  assert.equal(
+    published.details_url,
+    'https://counter.example/#execucoes/' + f.p.id + '/' + (await f.state()).runs[0].id,
+  )
+})
+
+test('#5 · cinco participantes com lista parcial e diff incompleto não recebem cobertura total', async (t) => {
+  const f = await fixture(t)
+  for (let number = 3; number <= 6; number++) {
+    const pr = structuredClone(f.prs[0])
+    pr.number = number
+    pr.head.sha = String(number).repeat(40)
+    f.prs.push(pr)
+  }
+  f.prs[0].changed_files = 2
+  await f.action('settings', { checkScope: 'individual' })
+  await f.pull()
+  await f.drain()
+  const job = await f.claim()
+  assert.equal(job.heads.length, 5)
+  await f.complete(job, 200, { 7: 2000 })
+  await f.drain()
+  const check = f.checks.at(-1)
+  assert.equal(check.conclusion, 'failure')
+  assert.match(check.output.summary, /fora da matriz #6/)
+  assert.match(check.output.summary, /1 pendente/)
+  assert.match(check.output.summary, /Mínimos com o alvo · #1\+#2\+#3/)
+  assert.match(check.output.summary, /31\/32/)
+})
