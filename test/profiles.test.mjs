@@ -217,7 +217,11 @@ test('#42 · Git real distingue latência variável, instabilidade e mudanças s
   assert.equal(analyze(noise).metrics[1].samples, 10)
   assert.equal(analyze(masked).status, 'passed')
   assert.equal(analyze(masked).metrics[1].costMs, 15)
-  assert.doesNotMatch(JSON.stringify(masked), /abc/)
+  // O marcador RGB "abc" também pode ocorrer nos SHAs dos commits de teste.
+  assert.deepEqual(
+    masked.rows,
+    [0, 1].map((mask) => ({ mask, value: frame(ok.pixels, [7, 8]) })),
+  )
   assert.equal(flicker.rows[1].error, 'unstable')
   assert.equal(env.rows[1].error, 'environment_mismatch')
   assert.equal(spoof.rows[1].error, 'invalid_output')
