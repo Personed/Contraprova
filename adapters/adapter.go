@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"regexp"
 	"strconv"
@@ -9,18 +10,23 @@ import (
 )
 
 func main() {
-	var request struct {
-		Version      int
-		RuleRevision string
-		Input        map[string]any
-	}
-	if json.NewDecoder(os.Stdin).Decode(&request) != nil {
+	// Um único documento e nomes de campos exatos, inclusive a caixa.
+	var request map[string]any
+	data, err := io.ReadAll(os.Stdin)
+	if err != nil || json.Unmarshal(data, &request) != nil {
 		os.Exit(1)
 	}
-	reply := map[string]any{"version": request.Version, "ruleRevision": request.RuleRevision}
+	revision, _ := request["ruleRevision"].(string)
+	rawInput, present := request["input"]
+	if len(request) != 3 || !present || request["version"] != float64(2) ||
+		!regexp.MustCompile("^[a-f0-9]{64}$").MatchString(revision) {
+		os.Exit(1)
+	}
+	input, _ := rawInput.(map[string]any)
+	reply := map[string]any{"version": 2, "ruleRevision": revision}
 	raw, err := os.ReadFile("unit-price.txt")
 	prices := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
-	quantity, ok := request.Input["quantity"].(float64)
+	quantity, ok := input["quantity"].(float64)
 	valid := err == nil && ok && quantity >= 1 && quantity <= 1000 && quantity == float64(int(quantity)) && len(prices) <= 2
 	pattern := regexp.MustCompile("^[1-9][0-9]{0,5}$")
 	for _, price := range prices {
