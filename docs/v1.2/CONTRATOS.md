@@ -30,8 +30,9 @@ Em **Regras → Nova regra**, escolha o formato, informe a entrada, o valor espe
 | `integer` | Inteiro seguro em JavaScript | Igualdade exata |
 | `boolean` | `true` ou `false` | Igualdade exata. Zero e texto são inválidos |
 | `json` | Objeto ou lista | Igualdade estrutural completa por padrão. Com `paths`, todos os caminhos declarados devem passar |
+| [`events`](EVENTOS.md) | Política de etapas e captura completa | Eventos, transições, ordem, ocorrências e prazos em milissegundos |
 
-Os caminhos começam com `/` e usam índices decimais a partir de zero. Use `~1` para uma barra e `~0` para um til. A leitura aceita somente propriedades próprias. Um valor ausente ou nulo na raiz ou no caminho escolhido deixa a medição inconclusiva. No modo completo, valores nulos dentro de um objeto são dados comparáveis.
+No perfil `json`, os caminhos começam com `/` e usam índices decimais a partir de zero. Use `~1` para uma barra e `~0` para um til. A leitura aceita somente propriedades próprias. Um valor ausente ou nulo na raiz ou no caminho escolhido deixa a medição inconclusiva. No modo completo, valores nulos dentro de um objeto são dados comparáveis.
 
 A tolerância é absoluta, inclusiva, não negativa e exclusiva de caminhos numéricos. No exemplo, 10,1 passa e 10,11 diverge. O cálculo alinha as casas decimais da representação de cada número após a leitura em JavaScript. Precisão além de `Number` pode se perder na leitura. Use inteiros em escala fixa quando essa precisão for necessária.
 
@@ -41,7 +42,7 @@ Os limites são de 140 caracteres no nome, 24 na unidade, 5.000 bytes no objeto 
 
 O servidor atribui `ruleRevision` ao criar a regra v2. Calcula SHA-256 sobre o JSON canônico de `["counter/2", name, input, unit, expected, contract]`. A serialização ordena recursivamente as chaves por unidades UTF-16, preserva a ordem das listas e usa `JSON.stringify` para primitivos e nomes. A descrição e a aprovação ficam fora da revisão. O identificador da regra ainda é exigido. Qualquer mudança de parâmetros requer uma nova versão.
 
-A reserva usa `{"protocol":1,"contracts":[2]}`. Um executor antigo que encontre um lote v2 recebe `incompatible` sem consumir uma tentativa. Atualize o executor antes de ativar regras novas para manter a fila em movimento.
+A reserva usa `{"protocol":1,"contracts":[2]}`. Para regras de eventos, o executor precisa também anunciar `profiles: ["events"]`. Um executor antigo que encontre um lote v2 recebe `incompatible` sem consumir uma tentativa. Atualize o executor antes de ativar regras novas para manter a fila em movimento.
 
 O executor confere a revisão e entrega ao adaptador somente `version`, `ruleRevision` e `input`. A saída deve ser um objeto JSON de até 4.096 bytes com a mesma versão e revisão e exatamente um entre `value` e `error`. Exemplo mínimo para a entrada acima.
 
@@ -55,7 +56,7 @@ console.log(JSON.stringify({ version, ruleRevision, value }))
 
 Para sinalizar erro de domínio, imprima por exemplo `{version, ruleRevision, error: 'missing_value'}` serializado e encerre com sucesso. Evite incluir segredos, dados pessoais ou logs. O adaptador pode devolver `probe`, `timeout`, `missing_value`, `invalid_output` ou `output_limit`. Falha do processo resulta em `probe` ou erro específico do sistema. Saída truncada que impede ler o JSON resulta em `invalid_output`.
 
-O executor também reconhece `unsupported_version`, `contract_mismatch`, `merge` e `unstable`. Cada erro produz uma linha com `value: null` e o código em `error`. As repetições exigem igualdade do resultado completo após canonicalização, inclusive em campos ignorados ou sob tolerância. A tolerância vale apenas na comparação com a referência.
+O executor também reconhece `unsupported_version`, `contract_mismatch`, `merge` e `unstable`. Cada erro produz uma linha com `value: null` e o código em `error`. No perfil `json`, as repetições exigem igualdade do resultado completo após canonicalização, inclusive em campos ignorados ou sob tolerância. A tolerância vale apenas na comparação com a referência.
 
 ## Revisão, API e MCP
 

@@ -73,6 +73,7 @@ try {
     '/',
     '/lab',
     '/console.mjs',
+    '/lib/events.mjs',
     '/lib/measurement.mjs',
     '/lib/matrix.mjs',
     '/demo.json',

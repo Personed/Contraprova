@@ -1,5 +1,5 @@
 import { mountLab } from '/app.mjs'
-import { code, size, FORMAT } from '/lib/matrix.mjs'
+import { code, size, FORMAT, validate } from '/lib/matrix.mjs'
 import { canonical, matches, validateContract } from '/lib/measurement.mjs'
 import { number, difference, measurement, trend } from '/results.mjs'
 const el = (id) => document.getElementById(id)
@@ -586,6 +586,15 @@ async function loadLatest(target, last) {
     const { report } = run
     const sample = measurement(report)
     const { row, mask } = sample
+    if (report.contract?.type === 'events') {
+      const deviation = sample.summary.deviations.find((d) => d.mask === mask)
+      el('readout').innerHTML =
+        `<div class="big-value"><strong>${row.value?.events.length ?? '—'}</strong> eventos</div>
+        <p>${deviation ? h(eventReasons[deviation.reason]) : row.value ? 'Dentro da política' : 'Captura inconclusiva'}</p>
+        <p class="minimal">${combination(sample)} <code>${code(mask)}</code></p>`
+      target.innerHTML = trend(sample, report.expected)
+      return
+    }
     const diff = deltaText(row.value, report)
     el('readout').innerHTML =
       `<div class="big-value"><strong>${displayValue(row.value)}</strong> ${row.value === null ? 'Sem medição' : h(report.unit)}
@@ -1230,6 +1239,65 @@ function filterMatrix(selected) {
     tr.hidden = selected !== '' && tr.dataset.outcome !== selected
   }
 }
+const eventReasons = {
+  order: 'Fora de ordem',
+  missing: 'Evento obrigatório ausente',
+  duplicate: 'Limite de ocorrências excedido',
+  forbidden: 'Evento proibido',
+  unexpected: 'Evento desconhecido',
+  transition: 'Transição inválida',
+  identity: 'Identificador incompatível',
+  deadline: 'Prazo excedido',
+}
+function observations(events, positions) {
+  return (
+    '<ol class="observed-events">' +
+    positions
+      .map((position) => {
+        const event = events[position - 1]
+        const label = event.name === '?' ? 'Evento oculto' : event.name
+        const state = event.from ? ' · ' + event.from + ' → ' + event.to : ''
+        return `<li value="${position}" data-position="${position}"><code>+${event.at} ms</code> <b>${h(label)}</b> ${h(event.id)}${h(state)}</li>`
+      })
+      .join('') +
+    '</ol>'
+  )
+}
+function sequenceValue(trace) {
+  return `<details><summary>${trace.events.length} eventos</summary>${observations(
+    trace.events,
+    trace.events.map((_, i) => i + 1),
+  )}</details>`
+}
+function eventPolicyDetails(report) {
+  return report.contract?.type === 'events'
+    ? `<details><summary>Política usada na medição</summary><pre>${h(JSON.stringify(report.expected, null, 2))}</pre></details>`
+    : ''
+}
+function eventReview(report, summary) {
+  if (!summary.deviations)
+    return '<small>Sem replay de eventos neste perfil. A prova registra valores por combinação.</small>'
+  const order = report.expected.order === 'strict' ? 'estrita' : 'parcial'
+  const intro = `<small>Ordem ${order} · tempo desde o primeiro evento · identificadores locais à captura</small>`
+  const focus = summary.status.endsWith('-base') ? 0 : (summary.minimal[0] ?? summary.failed[0])
+  const entries = [...summary.deviations].sort((a, b) => Number(b.mask === focus) - Number(a.mask === focus))
+  return (
+    intro +
+    entries
+      .map((d, i) => {
+        const events = report.rows.find((row) => row.mask === d.mask).value.events
+        const excerpt = d.positions.length
+          ? '<small>Sequência mínima · posições na captura</small>' + observations(events, d.positions)
+          : '<small>Captura encerrada com ' + events.length + ' eventos. Faltou ' + h(d.event) + '.</small>'
+        return `<details class="event-difference" ${i === 0 ? 'open' : ''}>
+      <summary>Primeiro desvio · ${code(d.mask)} · ${h(eventReasons[d.reason])}</summary>
+      <div class="event-comparison"><div><small>Esperado</small><p>${h(d.expected)}</p></div>
+      <div><small>Observado</small><p>${h(d.observed)}</p></div></div>
+      ${excerpt}</details>`
+      })
+      .join('')
+  )
+}
 function reviewContext(r, s) {
   const rule = data.rules.find((item) => item.id === r.ruleId)
   const decisions = r.decisions?.map((d) => row('Decisão · revisão ' + h(d.revision), h(d.text))).join('')
@@ -1255,10 +1323,11 @@ function reviewContext(r, s) {
   return `<section class="stack review-context">
     <div class="between"><h3>Revisão da entrega</h3><div class="flex">${actions.join('')}</div></div>
     ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
+    ${eventReview(r.report, s)}
+    ${eventPolicyDetails(r.report)}
     ${contractDetails(r.report)}
     ${decisions || '<small>Sem decisão vinculada a esta medição.</small>'}
     <small>${participants}</small>
-    <small>Sem replay de eventos neste perfil. A prova registra valores por combinação.</small>
     <p>${s.count - s.unknown.length}/${s.count} combinações medidas · ${s.rollout.failed}/${s.rollout.total} ordens simuladas com divergência · ${s.rollout.unknown} inconclusivas</p>
     ${masked.size ? note([...masked].join(' · ') + '. O efeito foi observado nas combinações medidas.', 'warn') : ''}
   </section>`
@@ -1267,6 +1336,7 @@ function showRun(r) {
   const { report } = r,
     sample = measurement(report)
   const { summary: s, mask, row: focus } = sample
+  const events = report.contract?.type === 'events'
   const lines = [...report.rows].sort((a, b) => size(a.mask) - size(b.mask) || a.mask - b.mask)
   const outcome = (x) => (x.value === null ? 'incomplete' : matches(x.value, report) ? 'passed' : 'failed')
   const options = [
@@ -1301,10 +1371,16 @@ function showRun(r) {
    <a class="btn" href="#laboratorio/${pid}/${h(r.id)}">${icon('lab')}Testar no laboratório</a></div></div>
    ${statGrid([
      [combination(sample), code(mask), 'Mudanças ativas'],
-     ['Esperado', displayValue(report.expected), h(report.unit)],
+     events
+       ? [
+           'Política',
+           report.expected.steps.length + ' etapas',
+           report.expected.order === 'strict' ? 'Ordem estrita' : 'Ordem parcial',
+         ]
+       : ['Esperado', displayValue(report.expected), h(report.unit)],
      [
        'Observado',
-       displayValue(focus.value),
+       events && focus.value ? focus.value.events.length + ' eventos' : displayValue(focus.value),
        focus.value === null
          ? 'Sem medição'
          : deltaText(focus.value, report) + (typeof report.expected === 'number' ? ' ' + h(report.unit) : ''),
@@ -1320,13 +1396,15 @@ function showRun(r) {
        `<code>${code(x.mask)}</code>`,
        x.value === null
          ? h(missingReason[x.error]) + ' · <code>' + h(x.error) + '</code>'
-         : displayValue(x.value) + ' ' + h(report.unit),
+         : events
+           ? sequenceValue(x.value)
+           : displayValue(x.value) + ' ' + h(report.unit),
        `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${deltaText(x.value, report)}</code>`,
        status(outcome(x)),
      ]),
    )}</section>
    <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
-   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + ' com ' + valueText(o.firstBad.value), 'bad') : ''}
+   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + (events ? '' : ' com ' + valueText(o.firstBad.value)), 'bad') : ''}
    ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
    <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents?.[i] || 'Sem identificação'))).join('')}</details>`,
     true,
@@ -1348,6 +1426,21 @@ function parseReference({ expected, measurementType, paths }) {
   validateContract(contract, value)
   return { expected: value, contract }
 }
+const examplePolicy = {
+  clock: 'relative-ms',
+  ids: 'alias',
+  order: 'partial',
+  steps: [
+    { name: 'inicio', id: 'pedido', from: 'novo', to: 'aberto' },
+    {
+      name: 'fim',
+      id: 'pedido',
+      from: 'aberto',
+      to: 'concluido',
+      after: [{ event: 'inicio', withinMs: 50 }],
+    },
+  ],
+}
 function ruleForm(r) {
   const fields =
     field('name', 'Regra', r?.name, 'text', 'required maxlength="140"') +
@@ -1361,10 +1454,18 @@ function ruleForm(r) {
         ['integer', 'Inteiro · v2'],
         ['boolean', 'Booleano · v2'],
         ['json', 'Objeto ou lista JSON · v2'],
+        ['events', 'Eventos e transições · v2'],
       ],
       r?.contract?.type ?? 'legacy',
     ) +
-    area('expected', 'Valor esperado em JSON', JSON.stringify(r?.expected ?? 1200), 2) +
+    `<div id="event-fields"><small>Use o relógio relativo em ms e identificadores simbólicos. Cada etapa ocorre uma vez por padrão. Use <code>max: 0</code> para proibir um evento. O prazo em <code>withinMs</code> começa na primeira ocorrência do predecessor.</small>
+    <details><summary>Exemplo de política</summary><pre>${h(JSON.stringify(examplePolicy, null, 2))}</pre></details></div>` +
+    area(
+      'expected',
+      'Valor esperado ou política em JSON',
+      JSON.stringify(r?.expected ?? 1200, null, r?.contract?.type === 'events' ? 2 : 0),
+      2,
+    ) +
     `<div id="path-fields">${area('paths', 'Caminhos e tolerâncias em JSON (opcional)', r?.contract?.paths ? JSON.stringify(r.contract.paths) : '', 2, false)}
     <small>Em branco, compara tudo. Para comparar só o total, use <code>[{"path":"/total","tolerance":0.1}]</code>.</small></div>` +
     field('unit', 'Unidade', r?.unit || 'tokens', 'text', 'required maxlength="24"')
@@ -1377,19 +1478,35 @@ function ruleForm(r) {
     true,
   )
   const f = dlg.querySelector('form')
-  f.addEventListener('input', () => previewRule(f))
+  f.addEventListener('input', (event) => {
+    if (
+      !r &&
+      event.target.name === 'measurementType' &&
+      event.target.value === 'events' &&
+      f.elements.expected.value === '1200'
+    ) {
+      f.elements.expected.value = JSON.stringify(examplePolicy, null, 2)
+      if (f.elements.unit.value === 'tokens') f.elements.unit.value = 'ms'
+    }
+    previewRule(f)
+  })
   previewRule(f)
 }
 function previewRule(f) {
   const fields = Object.fromEntries(new FormData(f))
   const { name, description, unit, input } = fields
   el('path-fields').hidden = fields.measurementType !== 'json'
+  const events = fields.measurementType === 'events'
+  el('event-fields').hidden = !events
+  f.elements.expected.rows = events ? 12 : 2
   let reference,
     invalid = ''
   try {
     reference = parseReference(fields)
   } catch {
-    invalid = 'Confira o valor esperado e os caminhos para o formato selecionado.'
+    invalid = events
+      ? 'Revise os nomes, as transições, os predecessores e os prazos da política.'
+      : 'Confira o valor esperado e os caminhos para o formato selecionado.'
   }
   f.elements.namedItem('expected').setCustomValidity(invalid)
   let value,
@@ -1534,7 +1651,12 @@ async function proofPicker(id) {
 function proofComparison(before, after, rule) {
   if (!before || !after) return note('Comparação indisponível para esta versão do histórico.', 'warn')
   const byMask = new Map(after.map((x) => [x.mask, x]))
-  const value = (x) => (x?.value == null ? 'Inconclusiva' : displayValue(x.value) + ' ' + h(rule.unit))
+  const value = (x) =>
+    x?.value == null
+      ? 'Inconclusiva'
+      : rule.contract?.type === 'events'
+        ? sequenceValue(x.value)
+        : displayValue(x.value) + ' ' + h(rule.unit)
   const lines = [...before]
     .sort((a, b) => a.mask - b.mask)
     .map((x) => {
@@ -2049,6 +2171,7 @@ async function submit(f) {
   if (a === 'import') {
     if (b.report.size > 256 * 1024) throw Error('O limite do relatório é de 256 KB.')
     b.report = JSON.parse(await b.report.text())
+    if (b.report?.contract?.type === 'events') b.report = validate(b.report)
     b.agents = b.agents.split(',').map((x) => x.trim())
     for (const k of ['totalCents', 'repairCents']) b[k] = Math.round(Number(b[k]) * 100)
   }

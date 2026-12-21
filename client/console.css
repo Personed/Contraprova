@@ -160,6 +160,31 @@ form [type='submit'] {
   align-items: center;
   padding: 16px 0;
 }
+.event-difference {
+  padding: 0 16px;
+  border-left: 3px solid var(--accent);
+  background: var(--base);
+  overflow-wrap: anywhere;
+}
+.event-difference[open] {
+  padding-bottom: 14px;
+}
+.event-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.observed-events {
+  padding-left: 28px;
+  margin: 8px 0;
+  line-height: 1.8;
+  font-variant-numeric: tabular-nums;
+}
+.observed-events code {
+  margin-right: 8px;
+  color: var(--secondary);
+}
 details > summary {
   font-weight: 550;
   padding-block: 13px;

@@ -47,7 +47,7 @@ git -C demo-git rev-parse main stream router ledger-fix batch model
 
 O processo de teste roda na raiz da cópia de trabalho em `/workspace`. O adaptador é montado em `/adapter.mjs` e lê o JSON pela entrada padrão. Ele carrega o código a partir de `process.cwd()`. No formato original, imprime apenas um inteiro em stdout. Use uma saída diferente de zero se não for possível medir. O resultado esperado fica fora da entrada. Consulte o [adaptador de exemplo](../example/adapter.mjs).
 
-O [contrato v2](v1.2/CONTRATOS.md) admite inteiro, booleano e JSON. Ele usa uma mensagem com revisão tanto na entrada como na saída. Atualize o executor e o adaptador antes de aprovar uma regra v2.
+O [contrato v2](v1.2/CONTRATOS.md) admite inteiro, booleano, JSON e [sequências de eventos](v1.2/EVENTOS.md). Ele usa uma mensagem com revisão tanto na entrada como na saída. Atualize o executor e o adaptador antes de aprovar uma regra v2.
 
 A máquina requer Git e Node.js 24. Para PRs privados, configure o clone com acesso de leitura externo ao container e sem credenciais na URL. Mantenha a chave do executor separada. Use um adaptador autocontido e uma imagem com todas as dependências necessárias. A medição usa sistema de arquivos somente leitura, `/tmp` temporário, rede desativada, UID 1000, 384 MB, 1 CPU, até 64 processos e prazo de 18 segundos por invocação. O daemon Docker precisa enxergar os caminhos locais do clone temporário e do adaptador. Não use Docker remoto sem volumes correspondentes.
 
