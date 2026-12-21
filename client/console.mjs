@@ -872,6 +872,10 @@ const impactReasons = {
   testedBy: 'Vinculada pelo teste',
   observes: 'Evento com o mesmo nome na regra',
 }
+const impactResolutions = {
+  ambiguous: 'Mais de um destino possível',
+  substitution: 'Possível origem TypeScript para a extensão declarada',
+}
 function impactPath(path, start, open) {
   const end = path.steps.at(-1)
   const title = (step) =>
@@ -887,6 +891,7 @@ function impactPath(path, start, open) {
         (step) => `<li>
     <small>${h(impactReasons[step.relation])}${step.uncertain ? ' · conferir vínculo' : ''}</small>
     <strong>${h(title(step))}</strong>
+    ${step.resolution ? `<small>${h(impactResolutions[step.resolution])} · <code>${h(step.specifier)}</code></small>` : ''}
     <small>${step.ruleId ? 'Regra ' + h(step.ruleId) + ' · revisão ' + h(step.ruleRevision.slice(0, 12)) : h(step.at) + ' · linha ' + step.line}</small>
     </li>`,
       )

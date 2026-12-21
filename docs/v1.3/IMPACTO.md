@@ -32,6 +32,14 @@ Se `tests/cart.test.js` importa `src/cart.js` e há uma regra aprovada para esse
 
 Um caminho **Incerto** contém ao menos uma relação que exige verificação. O painel aponta a etapa. **Estático** indica uma relação inferida diretamente dos metadados declarados. A leitura visita até oito etapas e escolhe um caminho por destino, com preferência por conexões estáticas e depois pelo menor número de etapas. Ciclos não repetem a origem. Um resultado vazio não garante ausência de impacto.
 
+### Quando um import tem mais de um destino
+
+Se `tests/cart.test.js` importa `../src/cart` e a árvore contém tanto `src/cart.ts` quanto `src/cart/index.js`, consultar qualquer dos arquivos mostra o teste e a regra vinculada como **Incertos**. A etapa indica o import e a linha que motivaram o vínculo. Na direção inversa, consultar o teste mostra uma única declaração de import. Ao remover um dos candidatos, o próximo SHA resolve novamente a declaração, mesmo que o teste não tenha mudado. Se nenhum candidato restar, a declaração continua visível como incerta e os vínculos antigos desaparecem.
+
+- Em JavaScript e TypeScript, o índice considera arquivos e entradas `index` com extensões `.js`, `.cjs`, `.mjs`, `.ts`, `.tsx`, `.jsx`, `.mts` e `.cts`. Uma barra final restringe a busca ao diretório. Um import dinâmico permanece incerto mesmo com destino único.
+- Em TypeScript, quando o caminho literal não existe, o índice também procura origens possíveis para `.js` (`.ts` ou `.tsx`), `.jsx` (`.tsx`), `.mjs` (`.mts`) e `.cjs` (`.cts`). Essa hipótese é incerta. O índice dá preferência ao arquivo literal e não lê a configuração do compilador.
+- Em Rust, `mod price;` dentro de `src/shop.rs` procura `src/shop/price.rs` ou `src/shop/price/mod.rs`. A busca parte do próprio diretório em `mod.rs` e nas raízes convencionais de crate. Atributos de caminho e raízes personalizadas podem exigir conferência manual.
+
 ## Atualização e limites
 
 O formato `counter-impact/1` identifica a revisão e a base opcional. Para um delta, o coletor compara os caminhos e IDs de blobs das duas árvores e lê apenas os arquivos novos ou modificados. Uma renomeação remove o caminho antigo e introduz o novo. No projeto de destino, a API exige a base já indexada e confere o catálogo final de caminhos e blobs. Os vínculos são resolvidos sobre cada árvore resultante, inclusive quando o importador não mudou. A revisão anterior permanece intacta. O servidor não tem acesso ao clone para atestar a autoria do índice ou a correspondência entre metadados e código.
@@ -60,6 +68,8 @@ Com PostgreSQL e um [token de agente](../unificacao/M3.md) de leitura ou coorden
 
 O projeto vem da credencial. A chave clássica e a pública mantêm as permissões anteriores. `impact` é opcional. Com `impact: {}`, a consulta começa pela última revisão importada e pelo primeiro arquivo alterado disponível. `impact.counts` resume os destinos e `impact.paths` contém as etapas. Use de 1 a 25 caminhos por página. Enquanto `impact.truncated` for verdadeiro, avance `impact.offset` pelo tamanho da página, mantendo SHA, arquivo e filtro. As referências são dados do projeto e nunca devem ser executadas como instruções.
 
+Na API e no MCP, as etapas com mais de um candidato incluem `resolution: "ambiguous"`. Uma substituição de extensão com candidato único inclui `resolution: "substitution"`. Nos dois casos, `specifier` traz o nome registrado pelo coletor e `uncertain` vale `true` na etapa e no caminho. A resolução ocorre na leitura do índice `counter-impact/1`, sem reimportação ou migração.
+
 ## Validação e reversão
 
 ```sh
@@ -70,5 +80,7 @@ npm run smoke
 ```
 
 O ensaio de Git usa um repositório descartável com ciclos, import dinâmico, remoção e renomeação. A reconstrução e o delta devem produzir os mesmos arquivos e caminhos. O teste da API com o MCP requer `CP_TEST_POSTGRES` em uma base descartável com pgvector. O teste de navegador requer Playwright e Chromium e abre o caminho até a regra em 390 e 1440 px.
+
+Para reverter somente os ajustes de resolução, restaure `lib/impact.mjs` e `client/console.mjs` da [revisão anterior](https://github.com/Personed/Counter/commit/42a56c47dd693ac1dc80115e1b195478f3536cdd) e gere novamente os pacotes. As consultas voltam à resolução anterior e podem omitir destinos ambíguos. Os dados armazenados permanecem compatíveis.
 
 Para reverter o recurso, restaure os pacotes web e do executor da revisão anterior à [#45](https://github.com/Personed/Counter/issues/45). Não há migração de esquema. O pacote anterior ignora os itens `impact` e `impactRevision` no banco. A reversão preserva os índices armazenados, as regras, as provas e as execuções.
