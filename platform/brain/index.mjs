@@ -1,5 +1,6 @@
 import { choice, line, log, object, requireThat as check } from '../common.mjs'
 import { getProjectContext } from './context.mjs'
+import { readImpact } from '../impact.mjs'
 import { tasks } from './tasks.mjs'
 import { linkProof } from './proofs.mjs'
 import { memory } from './memory.mjs'
@@ -70,6 +71,15 @@ export async function brainFor(db, query, identity) {
   return {
     ...brain,
     getProjectContext: (input) =>
-      getProjectContext({ project, rows, search: brain.search, getTask: brain.getTask }, input),
+      getProjectContext(
+        {
+          project,
+          rows,
+          search: brain.search,
+          getTask: brain.getTask,
+          getImpact: (query) => readImpact(db, project, query),
+        },
+        input,
+      ),
   }
 }

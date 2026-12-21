@@ -845,6 +845,153 @@ function ruleDetail(r) {
     ${r.status === 'draft' ? note('O titular deve conferir a entrada, a justificativa e o valor esperado antes de aprovar. As propostas da IA também passam por revisão.') : ''}
     <div class="flex">${actions}</div></section>`
 }
+const impactKinds = {
+  file: 'Arquivo',
+  test: 'Teste',
+  migration: 'Migração',
+  symbol: 'Símbolo',
+  import: 'Import',
+  dynamic: 'Referência dinâmica',
+  event: 'Evento',
+  route: 'Rota',
+  table: 'Tabela',
+  rule: 'Regra aprovada',
+}
+const impactReasons = {
+  symbol: 'Declara',
+  import: 'Importa',
+  lazy: 'Carrega dinamicamente',
+  importedBy: 'Importado por',
+  lazyBy: 'Carregado dinamicamente por',
+  dynamic: 'Destino desconhecido',
+  route: 'Registra a rota',
+  request: 'Solicita a rota',
+  emit: 'Publica o evento',
+  listen: 'Escuta o evento',
+  table: 'Menciona a tabela',
+  testedBy: 'Vinculada pelo teste',
+  observes: 'Evento com o mesmo nome na regra',
+}
+function impactPath(path, start, open) {
+  const end = path.steps.at(-1)
+  const title = (step) =>
+    step.kind === 'dynamic'
+      ? { import: 'Import', route: 'Rota', event: 'Evento', table: 'Tabela' }[step.label]
+      : step.label
+  return `<details class="impact-path" ${open ? 'open' : ''}>
+    <summary><div><strong>${h(title(end))}</strong><small>${h(impactKinds[end.kind])} · ${path.steps.length === 1 ? '1 etapa' : path.steps.length + ' etapas'}</small></div>
+    ${path.uncertain ? tag('Incerto', 'warn') : tag('Estático')}</summary>
+    <ol><li><small>Origem</small><code>${h(start)}</code></li>
+    ${path.steps
+      .map(
+        (step) => `<li>
+    <small>${h(impactReasons[step.relation])}${step.uncertain ? ' · conferir vínculo' : ''}</small>
+    <strong>${h(title(step))}</strong>
+    <small>${step.ruleId ? 'Regra ' + h(step.ruleId) + ' · revisão ' + h(step.ruleRevision.slice(0, 12)) : h(step.at) + ' · linha ' + step.line}</small>
+    </li>`,
+      )
+      .join('')}</ol></details>`
+}
+async function impactExplorer() {
+  const project = pid,
+    workspace = ws
+  const upload = write
+    ? `<details id="impact-upload"><summary>Importar índice</summary>
+  <p>Na raiz do Counter ou do pacote do executor, leia os commits de um clone local.</p>
+  <pre>node scripts/impact.mjs --repo CAMINHO &gt; indice.json</pre>
+  <small>Para atualizar, acrescente <code>--base SHA_ANTERIOR</code> antes de <code>&gt;</code>. Confira os caminhos, símbolos e recursos no JSON. Esses metadados ficarão disponíveis no projeto e no MCP.</small>
+  ${form('impact', field('index', 'Índice do Git local', '', 'file', 'required accept=".json,application/json"'), 'Importar para o projeto')}</details>`
+    : ''
+  modal(
+    'Impacto por revisão',
+    `<p>Parta de um arquivo para localizar testes, regras e integrações. Vínculos incertos precisam de conferência.</p>
+    ${upload}<section id="impact-results" class="stack" aria-live="polite"></section>`,
+    true,
+  )
+  const box = el('impact-results')
+  const current = () => box.isConnected && dlg.open && pid === project && ws === workspace
+  let request
+  async function show(sha, file, offset = 0, kind = '') {
+    if (!current()) return
+    request?.abort()
+    request = new AbortController()
+    const { signal } = request
+    const params = new URLSearchParams({ p: project, offset })
+    if (sha) params.set('sha', sha)
+    if (file) params.set('file', file)
+    if (kind) params.set('kind', kind)
+    box.setAttribute('aria-busy', 'true')
+    try {
+      const result = await api('impact?' + params, undefined, signal)
+      if (!current() || signal.aborted) return
+      const { revision, revisions, files, changed, removed, paths, total, limit, truncated } = result
+      if (!revision) {
+        box.innerHTML = note(
+          write
+            ? 'Importe o primeiro índice para consultar os caminhos.'
+            : 'Este projeto ainda não tem uma revisão indexada.',
+        )
+        if (write) el('impact-upload').open = true
+        return
+      }
+      const menu = revisions.some((r) => r.sha === revision.sha) ? revisions : [revision, ...revisions]
+      const choices = menu.map((r) => [r.sha, r.sha.slice(0, 12) + ' · ' + date(r.at)])
+      const pathsByName = files.map((path) => [path, (changed.includes(path) ? 'Alterado · ' : '') + path])
+      const destinations = [
+        ['', 'Todos'],
+        ...Object.entries(result.counts).map(([type, count]) => [type, impactKinds[type] + ' · ' + count]),
+      ]
+      box.innerHTML = `<div class="cols">${select('impactSha', 'Revisão', choices, revision.sha)}
+        ${files.length ? select('impactFile', 'Arquivo de origem', pathsByName, result.file) : ''}</div>
+        <div class="impact-meta"><code>${h(revision.sha)}</code>
+        <small>Índice declarado · ${files.length} arquivos${revision.base ? ' · base ' + h(revision.base.slice(0, 12)) + ' · ' + changed.length + ' novos ou alterados' : ''}</small></div>
+        ${removed.length ? `<details><summary>Arquivos removidos · ${removed.length}</summary><small>Selecione um arquivo para consultar o impacto na base anterior.</small><ul>${removed.map((s) => '<li><button type="button" class="link" data-previous-file="' + h(s) + '">' + h(s) + '</button></li>').join('')}</ul></details>` : ''}
+        <div class="between"><div><h3>${total === 1 ? '1 caminho' : total + ' caminhos'}</h3><small>Até ${result.maxDepth} etapas · regras em vigor</small></div>
+        ${destinations.length > 1 ? select('impactKind', 'Filtrar por destino', destinations, kind) : ''}</div>
+        ${total ? `<div>${paths.map((path, i) => impactPath(path, result.file, i === 0)).join('')}</div>` : note('Nenhum caminho reconhecido. A análise estática pode omitir dependências.')}
+        ${
+          offset || truncated
+            ? `<div class="between"><button class="btn alt tiny" data-offset="${offset - limit}" ${offset ? '' : 'disabled'}>Anterior</button>
+        <small>${offset + 1}–${offset + paths.length} de ${total}</small>
+        <button class="btn alt tiny" data-offset="${offset + limit}" ${truncated ? '' : 'disabled'}>Próxima</button></div>`
+            : ''
+        }`
+      box.querySelector('[name=impactSha]').onchange = (e) => show(e.target.value)
+      const fileSelect = box.querySelector('[name=impactFile]')
+      if (fileSelect) fileSelect.onchange = (e) => show(revision.sha, e.target.value)
+      const kindSelect = box.querySelector('[name=impactKind]')
+      if (kindSelect) kindSelect.onchange = (e) => show(revision.sha, result.file, 0, e.target.value)
+      for (const button of box.querySelectorAll('[data-offset]'))
+        button.onclick = () => show(revision.sha, result.file, Number(button.dataset.offset), kind)
+      for (const button of box.querySelectorAll('[data-previous-file]'))
+        button.onclick = () => show(revision.base, button.dataset.previousFile)
+      if (sha) dlg.scrollTop = 0
+    } catch (error) {
+      if (current() && !signal.aborted) box.innerHTML = note(h(error.message), 'bad')
+    } finally {
+      if (!signal.aborted) box.removeAttribute('aria-busy')
+    }
+  }
+  dlg.addEventListener('close', () => request?.abort(), { once: true })
+  if (write) {
+    const uploadForm = dlg.querySelector('form')
+    uploadForm.sendIndex = async () => {
+      const file = uploadForm.elements.index.files[0]
+      if (!file || file.size > 340001) throw Error('Escolha o índice JSON de até 340 KB.')
+      const index = JSON.parse(await file.text())
+      if (index?.format !== 'counter-impact/1' || !Array.isArray(index.files))
+        throw Error('Escolha o JSON gerado por scripts/impact.mjs.')
+      if (!current()) return
+      const saved = await api('impact', { project, index })
+      if (!current()) return
+      uploadForm.reset()
+      el('impact-upload').open = false
+      await show(saved.sha)
+      if (current()) flash(saved.reused ? 'Esta revisão já estava indexada.' : 'Índice importado.')
+    }
+  }
+  await show()
+}
 function reviews() {
   const filters = segments(
     'Nível',
@@ -892,7 +1039,8 @@ function reviews() {
             'Cole a saída de git diff ou vincule um repositório para avaliar cada PR.',
           ),
         ),
-    write ? btn('audit', 'Analisar diff', '', '', 'review') : '',
+    btn('impact', 'Impacto por revisão', 'alt', '', 'agent') +
+      (write ? btn('audit', 'Analisar diff', '', '', 'review') : ''),
   ]
 }
 function jobs() {
@@ -2100,6 +2248,7 @@ async function change(action, id) {
       `<div class="flex">${status(data.role)}${h(data.workspace.name)}</div><div class="flex">${btn('password', 'Alterar senha', 'alt')}${btn('logout', 'Sair', 'alt')}</div>`,
     )
   if (action === 'discover' && write) return discoverTests()
+  if (action === 'impact') return impactExplorer()
   if (action === 'selectRule' || action === 'viewDiscovery') {
     if (action === 'viewDiscovery') dlg.close()
     selectedRule = id
@@ -2439,6 +2588,7 @@ async function submit(f) {
     return
   }
   if (a === 'filterProofs') return browseProofs(a)
+  if (a === 'impact') return f.sendIndex()
   let route = a
   const b = { ...values, project: pid }
   if (['approve', 'archive'].includes(a)) {

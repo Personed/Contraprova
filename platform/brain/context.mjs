@@ -52,14 +52,18 @@ function official({ body, ...link }, projectId) {
 }
 
 export async function getProjectContext(
-  { project, rows, search, getTask },
-  { limit = 10, offset = 0, text, embedding, taskId },
+  { project, rows, search, getTask, getImpact },
+  { limit = 10, offset = 0, text, embedding, taskId, impact },
 ) {
   integer(limit, 1, 25)
   integer(offset, 0, 10000)
   const truncated = {}
   const result = { project: { id: project.id, name: project.name }, page: { limit, offset, truncated } }
   if (taskId !== undefined) result.selectedTask = await getTask(taskId)
+  if (impact !== undefined) {
+    result.impact = await getImpact(impact)
+    truncated.impact = result.impact.truncated ?? false
+  }
   if (text !== undefined || embedding !== undefined) {
     const hits = await search({ text, embedding, limit, offset })
     result.matches = hits.items

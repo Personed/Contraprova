@@ -17,6 +17,7 @@ const parts = {
     'platform',
     'lib/agent.mjs',
     'lib/discovery.mjs',
+    'lib/impact.mjs',
     'lib/profiles.mjs',
     'lib/events.mjs',
     'lib/measurement.mjs',
@@ -31,6 +32,8 @@ const parts = {
   ],
   worker: [
     'worker.mjs',
+    'lib/impact.mjs',
+    'scripts/impact.mjs',
     'adapters',
     'lib/runner.mjs',
     'lib/profiles.mjs',

@@ -1,4 +1,5 @@
 import { manageToken } from './mcp-tokens.mjs'
+import { readImpact, saveImpact } from './impact.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
@@ -181,6 +182,12 @@ export async function createApi(env, options = {}) {
           return workspaceInfo(ctx)
         }
         const p = await project(db, ctx, pid)
+        if (action === 'impact') {
+          const query = Object.fromEntries(url.searchParams)
+          delete query.p
+          for (const key of ['limit', 'offset']) if (key in query) query[key] = Number(query[key])
+          return readImpact(db, p, query, { includeFiles: true })
+        }
         if (action === 'rule-impact') {
           may(ctx, 'owner')
           return ruleImpact(db, p, line(url.searchParams.get('ruleId'), 24, 24))
@@ -249,6 +256,8 @@ export async function createApi(env, options = {}) {
       may(ctx)
       const p = await project(db, ctx, pid)
       switch (action) {
+        case 'impact':
+          return saveImpact(db, p, ctx.actor, b.index)
         case 'settings':
           return configure(db, ctx, p, b, env)
         case 'mcp-token':

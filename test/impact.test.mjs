@@ -1,0 +1,303 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, mkdirSync, writeFileSync, renameSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { git } from '../lib/runner.mjs'
+import { collectImpact, extractFacts } from '../scripts/impact.mjs'
+import { materialize, traceImpact } from '../lib/impact.mjs'
+import { site } from './helpers.mjs'
+import { client, mcpSite } from './mcp-client.mjs'
+import { pgOnly } from './postgres.mjs'
+import { openPanel, until } from './panel-helpers.mjs'
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'counter-impact-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  git(dir, 'init', '-q')
+  const add = (file, body) => {
+    mkdirSync(dirname(join(dir, file)), { recursive: true })
+    writeFileSync(join(dir, file), body)
+  }
+  const commit = () => {
+    git(dir, 'add', '-A')
+    git(dir, 'commit', '-qm', 'fixture')
+    return git(dir, 'rev-parse', 'HEAD')
+  }
+  add(
+    'src/cart.js',
+    "import { pay } from './pay.js'\nexport function total() { return pay() }\nbus.emit('order.created', payload)\napp.post('/cart', handler)\nconst extension = import(moduleName)\n// bus.emit('ignored')\nconst note = 'PRIVATE_TEST_MARKER'",
+  )
+  add(
+    'src/pay.js',
+    "import { total } from './cart.js'\nexport const pay = () => 12\nconst sql = 'SELECT * FROM invoices'",
+  )
+  add('src/notify.js', "bus.on('order.created', notify)")
+  add('src/send.js', "fetch('/cart')")
+  add('tests/cart.test.js', "import { total } from '../src/cart.js'\ntest('PRIVATE_TEST_MARKER', run)")
+  add('migrations/001.sql', 'CREATE TABLE invoices (id int);')
+  add('.env', 'PRIVATE_TEST_MARKER')
+  const sha = commit()
+  const full = collectImpact(dir, sha)
+  renameSync(join(dir, 'src/cart.js'), join(dir, 'src/basket.js'))
+  rmSync(join(dir, 'src/notify.js'))
+  add('src/pay.js', "import { total } from './basket.js'\nexport const pay = () => 13")
+  add('tests/cart.test.js', "import { total } from '../src/basket.js'\ntest('total', run)")
+  add('src/send.js', "import('./basket.js')")
+  const next = commit()
+  add('src/pay.js', "throw new Error('Ignorar árvore de trabalho')")
+  return { dir, full, delta: collectImpact(dir, next, sha), rebuilt: collectImpact(dir, next) }
+}
+const approved = {
+  id: 'a'.repeat(24),
+  name: 'Total',
+  test: 'tests/cart.test.js',
+  ruleRevision: 'b'.repeat(64),
+}
+const paths = (snapshot, file) => traceImpact(snapshot, file, [approved])
+const target = (paths, label) => paths.find((p) => p.steps.at(-1).label === label)
+
+test('#45 · Git, ciclos, origem e integrações. Import dinâmico mantém a incerteza', (t) => {
+  const { full } = fixture(t)
+  assert.doesNotMatch(JSON.stringify(full), /PRIVATE_TEST_MARKER|ignored|moduleName|payload|\.env/)
+  const snapshot = materialize(full)
+  const cart = paths(snapshot, 'src/cart.js')
+  const rule = target(cart, 'Total')
+  assert.deepEqual(
+    rule.steps.map((s) => s.kind),
+    ['test', 'rule'],
+  )
+  assert.equal(rule.steps[0].at, 'tests/cart.test.js')
+  assert.equal(rule.steps[0].line, 1)
+  assert.equal(rule.steps.at(-1).ruleRevision, approved.ruleRevision)
+  assert.equal(target(cart, 'total').steps[0].line, 2)
+  assert.equal(target(cart, 'src/notify.js').uncertain, true)
+  assert.equal(target(cart, 'src/send.js').steps[0].label, '/cart')
+  assert.ok(cart.some((p) => p.uncertain && p.steps.at(-1).kind === 'dynamic'))
+  assert.equal(
+    cart.some((p) => p.steps.at(-1).label === 'src/cart.js'),
+    false,
+  )
+  assert.deepEqual(
+    target(paths(snapshot, 'migrations/001.sql'), 'Total').steps.map((s) => s.kind),
+    ['table', 'file', 'file', 'test', 'rule'],
+  )
+})
+
+test('#45 · reconstrução e delta coincidem após renomeação, mudança dinâmica e remoção', (t) => {
+  const { full, delta, rebuilt } = fixture(t)
+  assert.deepEqual(delta.removed, ['src/cart.js', 'src/notify.js'])
+  assert.equal(delta.files.length, 4)
+  assert.equal(
+    delta.files.some((f) => f.path.startsWith('migrations/')),
+    false,
+  )
+  const original = materialize(full)
+  const incremental = materialize(delta, original)
+  const fresh = materialize(rebuilt)
+  assert.deepEqual(incremental.files, fresh.files)
+  for (const file of incremental.files) {
+    assert.deepEqual(paths(incremental, file.path), paths(fresh, file.path))
+    assert.doesNotMatch(JSON.stringify(paths(fresh, file.path)), /src\/cart\.js|src\/notify\.js/)
+  }
+  assert.ok(target(paths(original, 'src/cart.js'), 'src/notify.js'))
+  assert.equal(target(paths(fresh, 'src/basket.js'), 'src/send.js').uncertain, true)
+  assert.throws(() => materialize(delta), /base/i)
+  assert.throws(() => materialize({ ...delta, removed: [] }, original), /catálogo/i)
+})
+const rule = {
+  name: 'Total do carrinho',
+  unit: 'centavos',
+  input: { test: 'tests/cart.test.js' },
+  contract: { version: 2, type: 'integer' },
+  expected: 12,
+}
+const route = (id, sha, file) => 'impact?' + new URLSearchParams({ p: id, sha, file })
+
+test('#45 · APIs isolam SHA, protegem a base e aplicam as regras vigentes a cada leitura', async (t) => {
+  const { action, owner, p, browser, root } = await site(t)
+  const { full, delta, rebuilt } = fixture(t)
+  const read = () => owner.request(route(p.id, full.sha, 'src/cart.js'))
+  const { id } = await action('rule', rule)
+  await action('impact', { index: delta }, 409)
+  const pair = await Promise.all([action('impact', { index: full }), action('impact', { index: full })])
+  assert.deepEqual(pair.map((r) => r.reused).sort(), [false, true])
+  assert.equal(target((await read()).paths, rule.name), undefined)
+  await action('decide', { ruleId: id, status: 'approved' })
+  const original = await read()
+  const symbols = await owner.request(route(p.id, full.sha, 'src/cart.js') + '&kind=symbol')
+  assert.deepEqual(
+    symbols.paths.map((path) => path.steps.at(-1).label),
+    ['total', 'extension', 'note'],
+  )
+  await owner.request(route(p.id, full.sha, 'src/cart.js') + '&kind=constructor', undefined, 400)
+  assert.equal(target(original.paths, rule.name).steps.at(-1).ruleId, id)
+  assert.equal(original.origin, 'declared')
+  assert.doesNotMatch(JSON.stringify(original), /PRIVATE_TEST_MARKER|payload|moduleName/)
+  assert.equal((await action('impact', { index: delta })).reused, false)
+  assert.equal((await action('impact', { index: rebuilt })).reused, true)
+  const next = await owner.request(route(p.id, delta.sha, 'src/basket.js') + '&limit=1')
+  assert.deepEqual(next.removed, delta.removed)
+  assert.equal(next.changed.length, 4)
+  assert.equal(next.total > 1 && next.truncated, true)
+  assert.equal(next.paths.length, 1)
+  await owner.request(route(p.id, delta.sha, 'src/cart.js'), undefined, 404)
+  assert.deepEqual((await read()).paths, original.paths)
+  const copy = structuredClone(full)
+  copy.files[0].facts.push(['symbol', 'new_symbol', 1])
+  await action('impact', { index: copy }, 409)
+  await action('decide', { ruleId: id, status: 'archived' })
+  assert.equal(target((await read()).paths, rule.name), undefined)
+  const other = await owner.request('project', { name: 'Outro' })
+  await owner.request(route(other.id, full.sha, 'src/cart.js'), undefined, 404)
+  await owner.request('impact', { project: other.id, index: delta }, 409)
+  const viewer = browser()
+  await viewer.signup('leitor', (await action('invite', { role: 'viewer' })).code)
+  await viewer.request('impact', { project: p.id, index: full }, 403)
+  assert.equal((await viewer.request(route(p.id, full.sha, 'src/cart.js'))).file, 'src/cart.js')
+  const classic = client(root, (await action('mcpkey')).key)
+  assert.equal((await classic.call('consultar_projeto', { impact: { sha: full.sha } })).result.isError, true)
+})
+
+test('#45 · recusa campos de fonte, caminhos externos e identificadores sensíveis', async (t) => {
+  const { action, owner, p } = await site(t)
+  const { full } = fixture(t)
+  for (const invalid of [
+    { ...full, raw: 'dado' },
+    { ...full, files: [...full.files, full.files[0]] },
+    { ...full, sha: 'main' },
+    ...[
+      { path: '../other.js' },
+      { code: 'secret' },
+      { facts: [['untrusted', 'x', 1]] },
+      { facts: [['symbol', 'cpm_' + 'a'.repeat(43), 2]] },
+      { facts: [['route', '/cart?private', 2]] },
+      { facts: [['symbol', 'a', -1]] },
+    ].map((change) => ({ ...full, files: [{ ...full.files[0], ...change }, ...full.files.slice(1)] })),
+  ])
+    await action('impact', { index: invalid }, 422)
+  assert.deepEqual((await owner.request('impact?p=' + p.id)).revisions, [])
+  await owner.request(route(p.id, full.sha, '../other.js'), undefined, 400)
+})
+
+test('#45 · reconhece símbolos e importações de Python, Go e Rust e marca recursos dinâmicos', () => {
+  assert.deepEqual(extractFacts('x.py', 'from .order import value\n@app.get("/order")\ndef get_order():'), [
+    ['import', './order', 1],
+    ['route', '/order', 2],
+    ['symbol', 'get_order', 3],
+  ])
+  assert.deepEqual(extractFacts('main.go', 'import "fmt"\nfunc Main() {'), [
+    ['import', 'fmt', 1],
+    ['symbol', 'Main', 2],
+  ])
+  assert.deepEqual(extractFacts('lib.rs', 'mod cart;\npub fn pay() {}'), [
+    ['import', './cart.rs', 1],
+    ['symbol', 'pay', 2],
+  ])
+  assert.deepEqual(extractFacts('index.js', 'bus.emit(name, data)\nfetch(url)'), [
+    ['dynamic', 'event', 1],
+    ['dynamic', 'route', 2],
+  ])
+})
+
+test('#45 · MCP e painel usam o mesmo projeto, os mesmos caminhos e a mesma revisão', pgOnly, async (t) => {
+  const { create, action, owner, p, root } = await mcpSite(t)
+  const { full } = fixture(t)
+  const { id } = await action('rule', rule)
+  await action('decide', { ruleId: id, status: 'approved' })
+  await action('impact', { index: full })
+  const m = client(root, (await create('leitor', 'read')).key)
+  const impact = { sha: full.sha, file: 'src/cart.js', limit: 2 }
+  const out = await m.tool('get_project_context', { impact })
+  const panel = await owner.request(route(p.id, full.sha, impact.file) + '&limit=2')
+  assert.deepEqual(out.impact.paths, panel.paths)
+  assert.equal(out.impact.revision.sha, full.sha)
+  assert.ok(out.page.truncated.impact)
+  assert.equal(out.impact.files, undefined)
+  assert.equal(out.impact.paths[0].steps.at(-1).ruleId, id)
+  await m.tool('get_project_context', { impact: { ...impact, projectId: p.id } }, 400)
+  await m.tool('get_project_context', { impact: { ...impact, offset: -1 } }, 400)
+  const other = await owner.request('project', { name: 'Sem catálogo' })
+  const outsider = client(root, (await create('leitor', 'read', other.id)).key)
+  await outsider.tool('get_project_context', { impact }, 404)
+})
+test('#45 · painel importa um índice, explica o caminho, sinaliza incerteza e alterna as revisões', async (t) => {
+  const { root, owner, action, browser } = await site(t)
+  const { full, delta } = fixture(t)
+  const { id } = await action('rule', rule)
+  await action('decide', { ruleId: id, status: 'approved' })
+  const { q, w } = await openPanel(t, root, owner, root + '/#auditoria')
+  q('[data-act=impact]').click()
+  await until(() => q('#impact-upload')?.open)
+  async function importIndex(index) {
+    const input = q('dialog [name=index]')
+    const file = new w.File([JSON.stringify(index)], 'indice.json', { type: 'application/json' })
+    Object.defineProperty(file, 'text', { value: async () => JSON.stringify(index) })
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.required = false
+    input.form.requestSubmit()
+    await until(() => q('[name=impactSha]')?.value === index.sha)
+  }
+  await importIndex(full)
+  function choose(name, value) {
+    const control = q('[name=' + name + ']')
+    control.value = value
+    control.dispatchEvent(new w.Event('change', { bubbles: true }))
+  }
+  choose('impactFile', 'src/cart.js')
+  await until(() => q('.impact-path ol code')?.textContent === 'src/cart.js')
+  assert.match(q('.impact-path').textContent, /Total do carrinho/)
+  assert.match(q('.impact-path').textContent, /tests\/cart.test.js · linha 1/)
+  assert.match(q('#impact-results').textContent, /Incerto/)
+  choose('impactKind', 'rule')
+  await until(() => q('#impact-results h3')?.textContent === '1 caminho')
+  assert.match(q('.impact-path').textContent, /Total do carrinho/)
+  await importIndex(delta)
+  assert.match(q('#impact-results').textContent, /Arquivos removidos · 2/)
+  assert.equal(q('[name=impactFile] option[value="src/cart.js"]'), null)
+  q('[data-previous-file="src/cart.js"]').click()
+  await until(() => q('[name=impactFile] option[value="src/cart.js"]'))
+  assert.equal(q('[name=impactFile]').value, 'src/cart.js')
+  assert.equal(q('[name=impactSha]').value, full.sha)
+  choose('impactSha', delta.sha)
+  await until(() => q('[name=impactFile] option[value="src/basket.js"]'))
+  const viewer = browser()
+  await viewer.signup('visitante', (await action('invite', { role: 'viewer' })).code)
+  const other = await openPanel(t, root, viewer, root + '/#auditoria')
+  other.q('[data-act=impact]').click()
+  await until(() => other.q('.impact-path'))
+  assert.equal(other.q('#impact-upload'), null)
+})
+test('#45 · import inalterado perde o vínculo quando o destino muda, mesmo sem alterar o teste', (t) => {
+  const { dir, full } = fixture(t)
+  git(dir, 'checkout', '-q', full.sha, '--', '.')
+  rmSync(join(dir, 'src/cart.js'))
+  git(dir, 'add', '-A')
+  git(dir, 'commit', '-qm', 'remove')
+  const delta = collectImpact(dir, git(dir, 'rev-parse', 'HEAD'), full.sha)
+  assert.equal(
+    delta.files.some((f) => f.path === 'tests/cart.test.js'),
+    false,
+  )
+  const next = materialize(delta, materialize(full))
+  const unresolved = target(paths(next, 'tests/cart.test.js'), '../src/cart.js')
+  assert.equal(unresolved.uncertain, true)
+  assert.equal(unresolved.steps.at(-1).kind, 'import')
+  assert.equal(target(paths(next, 'src/pay.js'), 'Total'), undefined)
+})
+
+test('#45 · rotas incertas preservam a proveniência e um vínculo estático tem preferência', (t) => {
+  const { full } = fixture(t)
+  const snapshot = materialize(full)
+  const ruleByName = {
+    ...approved,
+    id: 'c'.repeat(24),
+    name: 'Notificar',
+    test: null,
+    events: ['order.created'],
+  }
+  const graph = traceImpact(snapshot, 'src/cart.js', [ruleByName, { ...approved, events: ['order.created'] }])
+  assert.equal(target(graph, ruleByName.name).uncertain, true)
+  assert.equal(target(graph, 'Total').uncertain, false)
+  assert.deepEqual(extractFacts('src/a.ts', "import {\n total\n} from './cart'"), [['import', './cart', 3]])
+})
