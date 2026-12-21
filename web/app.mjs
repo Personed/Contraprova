@@ -26,18 +26,22 @@ export function mountLab(root,demo,report=null){
   function initialMask(s){
     return s.status.endsWith('-base')?0:s.minimal[0]??s.failed[0]??s.unknown[0]??s.count-1
   }
-  function metric(m){return rows[m].value}
+  function metric(m){
+    if(!result.metrics) return rows[m].value
+    const measured=result.metrics[m]
+    return measured.reason?null:measured.value
+  }
   function metricLabel(m){return fmt(metric(m))+(r.contract?.type==='events'?'':' '+r.unit)}
   const kind=m=>metric(m)===null?'na':result.failed.includes(m)?'bad':'good'
   const symbols={good:'✓',bad:'×',na:'?'}
-  const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'As repetições geraram valores diferentes.'}
+  const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'Medição instável. Repita o ensaio.',environment_mismatch:'Ambiente incompatível.',insufficient_samples:'Amostras insuficientes.'}
   function select(mask){
     selected=mask
     root.querySelectorAll('.choice').forEach((b,i)=>b.setAttribute('aria-pressed',!!(mask&(1<<i))))
     root.querySelectorAll('.cell').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.mask)===mask))
     root.querySelectorAll('.phase').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.mask)===mask))
     put('all',mask===r.rows.length-1?'Usar base':'Ativar todas')
-    const k=kind(mask),v=metric(mask), d=typeof v==='number'?BigInt(v)-BigInt(r.expected):null
+    const k=kind(mask),v=metric(mask), d=typeof r.expected==='number'&&typeof v==='number'?BigInt(v)-BigInt(r.expected):null
     put('status',k==='na'?'Inconclusivo':k==='good'?'Passou':'Divergiu')
     $('status').className='pill '+k
     put('group',code(mask))
@@ -57,6 +61,20 @@ export function mountLab(root,demo,report=null){
       $('graph').replaceChildren()
       const table=list($('graph'),'div',null,'table')
       const addRow=(label,value)=>{const row=list(table,'div',null);list(row,'span',label); list(row,'b',value)}
+      if(result.metrics){
+        const m=result.metrics[mask],p=r.expected
+        addRow('Base',metricLabel(0))
+        addRow(code(mask),m.compared?m.value+' de '+m.compared+' px':metricLabel(mask))
+        if(m.p50!==undefined){
+          addRow('p50 / p95 / p99',[m.p50,m.p95,m.p99].map(fmt).join(' / ')+' ms')
+          addRow('Dispersão',fmt(m.spreadPct)+'%')
+        }
+        if(m.bounds)addRow('Região','('+m.bounds.x+', '+m.bounds.y+') · '+m.bounds.width+' × '+m.bounds.height+' px')
+        if(m.samples!==undefined)addRow('Amostras',m.samples)
+        addRow('Custo',m.costMs===undefined?'—':fmt(m.costMs)+' ms')
+        put('note',m.reason?(errors[m.reason]||m.reason):p.budgetMs?'O custo inclui o aquecimento. O limite vale em cada repetição.':'Comparação com a referência aprovada, descontando as máscaras.')
+        return
+      }
       const first=result.deviations?.find(d=>d.mask===mask)
       if(first){
         addRow('Esperado',first.expected)
@@ -113,7 +131,9 @@ export function mountLab(root,demo,report=null){
     $('after').setAttribute('aria-pressed',version===1)
     put('mode',imported?(imported===report?'Relatório do projeto':'Relatório local')+' · '+n+' mudanças':'Exemplo de cobrança · Dados sintéticos')
     put('title',imported?r.rule:'Cobrança por geração')
-    put('summary',r.contract?.type==='events'?fmt(r.expected)+' · relógio relativo em ms · revisão '+r.ruleRevision:
+    const p=r.expected
+    put('summary',result.metrics?(p.budgetMs?'p'+p.percentile+' ≤ '+fmt(p.budgetMs)+' ms':'Até '+p.maxChanged+' px alterados')+' · '+p.environment.platform+' · revisão '+r.ruleRevision:
+      r.contract?.type==='events'?fmt(r.expected)+' · relógio relativo em ms · revisão '+r.ruleRevision:
       imported?'Valor esperado de '+fmt(r.expected)+' '+r.unit+' em cada combinação.'+(r.contract?' Revisão '+r.ruleRevision:''):'Uma resposta gerou 1.200 tokens. Quantos o app descontou?')
     put('measuredLabel',imported?'Medição':'Débito observado')
     $('choices').replaceChildren()

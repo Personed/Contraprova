@@ -1,3 +1,4 @@
+import { profileTypes } from '../lib/profiles.mjs'
 import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
 import { judgeCheck, resultDescription, scopeDescription } from './check-results.mjs'
 import { currentJob } from './checks.mjs'
@@ -114,7 +115,8 @@ export async function runner(db, key, action, b) {
         j.request.some(
           (r) =>
             (r.contract && !(Array.isArray(b.contracts) && b.contracts.includes(r.contract.version))) ||
-            (r.contract?.type === 'events' && !(Array.isArray(b.profiles) && b.profiles.includes('events'))),
+            (['events', ...profileTypes].includes(r.contract?.type) &&
+              !(Array.isArray(b.profiles) && b.profiles.includes(r.contract.type))),
         )
       ) {
         await db.put('workerStatus', p.id, 'last', { at: Date.now(), status: 'incompatible' })

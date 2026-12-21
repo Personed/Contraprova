@@ -309,3 +309,41 @@ test('#42 · laboratório local mantém o diagnóstico ao alternar a combinaçã
     assert.match(doc.querySelector('#status').textContent, /Passou/)
   }
 })
+
+test('#42 · uma série curta mantém o mínimo pendente mesmo com a outra branch aprovada', () => {
+  const r = perf(base)
+  r.branches.push('router')
+  r.rows.push({ mask: 3, value: slow }, { mask: 2, value: timing(times(9, 3)) })
+  const s = analyze(r)
+  assert.deepEqual(s.failed, [3])
+  assert.deepEqual(s.unknown, [2])
+  assert.deepEqual(s.minimal, [])
+  assert.deepEqual(s.largest, [1])
+  assert.deepEqual(s.pending, [{ mask: 3, missing: [{ mask: 2, error: 'insufficient_samples' }] }])
+  assert.equal(matches(base, { ...r, repeat: 2 }), false)
+})
+
+test('#42 · ruído não encerra uma regressão e aprovar uma imagem nova preserva a referência histórica', async (t) => {
+  const { action, state, owner, p } = await site(t)
+  const ruleId = await approve(action, performanceRule)
+  const upload = (report) => action('import', { ruleId, report })
+  await upload(perf(slow))
+  const issueId = (await state()).analysis[0].id
+  const inconclusive = await upload(perf(timing([1, 8, 8, 8, 8, 14])))
+  await action('regression', { action: 'resolve', issueId, runId: inconclusive.id }, 409)
+  const proof = await upload(perf(base))
+  await action('regression', { action: 'resolve', issueId, runId: proof.id })
+  const original = await approve(action, visualRule)
+  const saved = await action('import', { ruleId: original, report: visual(frame(shifted)) })
+  const replacement = {
+    ...visualRule,
+    expected: { ...visualRule.expected, reference: '000fff000000fff000' },
+    supersedes: original,
+  }
+  await approve(action, replacement)
+  assert.equal((await state()).rules.find((r) => r.id === original).status, 'archived')
+  const { report } = await owner.request('run?p=' + p.id + '&id=' + saved.id)
+  assert.deepEqual(report.expected, visualRule.expected)
+  assert.notEqual(report.ruleRevision, contractOf(replacement))
+  assert.equal(analyze(report).status, 'failed')
+})

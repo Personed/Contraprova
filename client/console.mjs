@@ -1,3 +1,4 @@
+import { usesProfile, profileMetric, pixelChange } from '/lib/profiles.mjs'
 import { mountLab } from '/app.mjs'
 import { code, size, FORMAT, validate } from '/lib/matrix.mjs'
 import { canonical, matches, validateContract } from '/lib/measurement.mjs'
@@ -586,6 +587,13 @@ async function loadLatest(target, last) {
     const { report } = run
     const sample = measurement(report)
     const { row, mask } = sample
+    if (sample.summary.metrics) {
+      const m = sample.summary.metrics[mask]
+      el('readout').innerHTML = `<div class="big-value"><strong>${profileReading(m)}</strong></div>
+        <p>${profileLimit(report)}</p><p class="minimal">${combination(sample)} <code>${code(mask)}</code></p>`
+      target.innerHTML = trend(sample, report.expected)
+      return
+    }
     if (report.contract?.type === 'events') {
       const deviation = sample.summary.deviations.find((d) => d.mask === mask)
       el('readout').innerHTML =
@@ -624,6 +632,8 @@ function filteredHistory() {
 const missingReason = {
   merge: 'conflito de merge',
   unstable: 'medição instável',
+  environment_mismatch: 'ambiente incompatível',
+  insufficient_samples: 'amostras insuficientes',
   probe: 'erro no teste',
   unsupported_version: 'versão incompatível',
   contract_mismatch: 'revisão incompatível',
@@ -1332,13 +1342,137 @@ function reviewContext(r, s) {
     ${masked.size ? note([...masked].join(' · ') + '. O efeito foi observado nas combinações medidas.', 'warn') : ''}
   </section>`
 }
+function profileLimit({ contract, expected: p }) {
+  return contract.type === 'performance'
+    ? 'p' + p.percentile + ' ≤ ' + number(p.budgetMs) + ' ms'
+    : 'Até ' + p.maxChanged + ' px alterados'
+}
+function profileReading(m) {
+  if (m.reason) return h(missingReason[m.reason] || 'Inconclusivo')
+  return m.compared ? m.value + ' de ' + m.compared + ' px' : number(m.value) + ' ms'
+}
+function profileDelta(m, base) {
+  if (m.reason || base.reason) return '—'
+  const d = m.value - base.value
+  return (d > 0 ? '+' : '') + number(d) + (m.compared ? ' px' : ' ms')
+}
+function visualComparison(policy, pixels) {
+  const { width, height, reference } = policy
+  function raster(title, source) {
+    let rects = ''
+    for (let i = 0; i < width * height; i++) {
+      const change = pixelChange(policy, pixels, i)
+      const fill =
+        change === 'masked'
+          ? '777'
+          : source
+            ? source.slice(i * 3, i * 3 + 3)
+            : change === 'changed'
+              ? 'f72'
+              : '222'
+      rects +=
+        '<rect x="' +
+        (i % width) +
+        '" y="' +
+        Math.floor(i / width) +
+        '" width="1" height="1" fill="#' +
+        h(fill) +
+        '"/>'
+    }
+    return (
+      '<figure><figcaption>' +
+      title +
+      '</figcaption><svg role="img" aria-label="' +
+      title +
+      '" viewBox="0 0 ' +
+      width +
+      ' ' +
+      height +
+      '" shape-rendering="crispEdges">' +
+      rects +
+      '</svg></figure>'
+    )
+  }
+  return (
+    '<div class="pixel-review">' +
+    raster('Referência aprovada', reference) +
+    raster('Observado', pixels) +
+    raster('Diferença') +
+    '</div><small>Laranja indica alteração. Cinza indica área ignorada.</small>'
+  )
+}
+function profileReview(report, { summary, mask, row: focus }) {
+  const metrics = summary.metrics
+  if (!metrics) return ''
+  const p = report.expected,
+    m = metrics[mask],
+    env = p.environment
+  const performance = report.contract.type === 'performance'
+  const costs = metrics.filter((item) => item.costMs !== undefined)
+  const totalCost = costs.length
+    ? number(costs.reduce((sum, item) => sum + item.costMs, 0)) + ' ms'
+    : 'indisponível'
+  const coverage =
+    costs.length === metrics.length
+      ? ''
+      : ' · ' + costs.length + ' de ' + metrics.length + ' combinações com custo'
+  const description = performance
+    ? [
+        env.platform,
+        env.machine,
+        env.runtime,
+        'Aquecimento de ' + p.warmup + ' por série',
+        'Dispersão máxima de ' + p.maxSpreadPct + '%',
+      ]
+    : [
+        env.platform,
+        env.browser,
+        'Escala ' + number(env.scale),
+        p.width + ' × ' + p.height + ' px',
+        'Fontes ' + env.fonts.slice(0, 12),
+        'Tolerância RGB de ' + p.threshold,
+      ]
+  const detail = (metric) => {
+    const b = metric.bounds
+    const stats =
+      metric.p50 !== undefined
+        ? 'p50 ' +
+          number(metric.p50) +
+          ' ms · p95 ' +
+          number(metric.p95) +
+          ' ms · p99 ' +
+          number(metric.p99) +
+          ' ms · dispersão ' +
+          number(metric.spreadPct) +
+          '%'
+        : b
+          ? 'Região em (' + b.x + ', ' + b.y + ') · ' + b.width + ' × ' + b.height + ' px'
+          : ''
+    const cost =
+      metric.costMs === undefined ? 'Custo indisponível' : 'Custo de ' + number(metric.costMs) + ' ms'
+    return [stats, metric.samples !== undefined ? metric.samples + ' amostras' : '', cost]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  return `<section class="stack profile-review">
+    <div class="between"><h3>${performance ? 'Desempenho' : 'Diferença visual'} · ${profileLimit(report)}</h3><small>${(report.repeat ?? 1) === 1 ? '1 execução' : report.repeat + ' execuções'} por combinação</small></div>
+    <small>${h(description.join(' · '))} · Mínimo de ${p.minSamples} ${performance ? 'amostras por série' : 'capturas'}</small>
+    ${row('Base · ' + profileReading(metrics[0]), detail(metrics[0]))}
+    ${mask ? row(code(mask) + ' · ' + profileReading(m), detail(m), '<code>' + profileDelta(m, metrics[0]) + ' vs. base</code>') : ''}
+    ${m.reason ? note('Inconclusivo · ' + missingReason[m.reason] + '. Repita o ensaio no ambiente da regra.', 'warn') : ''}
+    ${!performance && focus.value ? visualComparison(p, focus.value.pixels) : ''}
+    <small>Custo da matriz · ${totalCost}${coverage}. O cálculo soma as durações declaradas pelo adaptador${performance ? ', incluindo o aquecimento' : ''}.</small>
+  </section>`
+}
 function showRun(r) {
   const { report } = r,
     sample = measurement(report)
   const { summary: s, mask, row: focus } = sample
   const events = report.contract?.type === 'events'
   const lines = [...report.rows].sort((a, b) => size(a.mask) - size(b.mask) || a.mask - b.mask)
-  const outcome = (x) => (x.value === null ? 'incomplete' : matches(x.value, report) ? 'passed' : 'failed')
+  const outcome = (x) =>
+    s.unknown.includes(x.mask) ? 'incomplete' : s.failed.includes(x.mask) ? 'failed' : 'passed'
+  const m = s.metrics?.[mask]
   const options = [
     ...(s.failed.length ? [['failed', `Divergiram (${s.failed.length})`]] : []),
     ...(s.unknown.length ? [['incomplete', `Inconclusivas (${s.unknown.length})`]] : []),
@@ -1371,40 +1505,54 @@ function showRun(r) {
    <a class="btn" href="#laboratorio/${pid}/${h(r.id)}">${icon('lab')}Testar no laboratório</a></div></div>
    ${statGrid([
      [combination(sample), code(mask), 'Mudanças ativas'],
-     events
-       ? [
-           'Política',
-           report.expected.steps.length + ' etapas',
-           report.expected.order === 'strict' ? 'Ordem estrita' : 'Ordem parcial',
-         ]
-       : ['Esperado', displayValue(report.expected), h(report.unit)],
+     m
+       ? ['Limite', profileLimit(report), h(report.expected.environment.platform)]
+       : events
+         ? [
+             'Política',
+             report.expected.steps.length + ' etapas',
+             report.expected.order === 'strict' ? 'Ordem estrita' : 'Ordem parcial',
+           ]
+         : ['Esperado', displayValue(report.expected), h(report.unit)],
      [
        'Observado',
-       events && focus.value ? focus.value.events.length + ' eventos' : displayValue(focus.value),
-       focus.value === null
-         ? 'Sem medição'
-         : deltaText(focus.value, report) + (typeof report.expected === 'number' ? ' ' + h(report.unit) : ''),
+       m
+         ? profileReading(m)
+         : events && focus.value
+           ? focus.value.events.length + ' eventos'
+           : displayValue(focus.value),
+       m
+         ? m.reason
+           ? 'Inconclusivo'
+           : profileDelta(m, s.metrics[0]) + ' vs. base'
+         : focus.value === null
+           ? 'Sem medição'
+           : deltaText(focus.value, report) +
+             (typeof report.expected === 'number' ? ' ' + h(report.unit) : ''),
      ],
      ['Passaram', s.passed + ' / ' + s.count, s.unknown.length + ' inconclusivas'],
    ])}${reference}${s.pending.length ? note(pendingText(s.pending), 'warn') : ''}
+   ${profileReview(report, sample)}
    ${reviewContext(r, s)}
    ${r.check ? '<details open><summary>Check do PR #' + h(r.pr) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
    <section class="matrix-results stack"><div class="between"><h3>Combinações medidas</h3>${segments('Combinações', options, options[0][0])}</div>
    ${table(
-     ['Combinação', 'Valor medido', 'Diferença', 'Resultado'],
+     ['Combinação', 'Valor medido', s.metrics ? 'Diferença vs. base' : 'Diferença', 'Resultado'],
      lines.map((x) => [
        `<code>${code(x.mask)}</code>`,
-       x.value === null
-         ? h(missingReason[x.error]) + ' · <code>' + h(x.error) + '</code>'
-         : events
-           ? sequenceValue(x.value)
-           : displayValue(x.value) + ' ' + h(report.unit),
-       `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${deltaText(x.value, report)}</code>`,
+       s.metrics
+         ? profileReading(s.metrics[x.mask])
+         : x.value === null
+           ? h(missingReason[x.error]) + ' · <code>' + h(x.error) + '</code>'
+           : events
+             ? sequenceValue(x.value)
+             : displayValue(x.value) + ' ' + h(report.unit),
+       `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${s.metrics ? profileDelta(s.metrics[x.mask], s.metrics[0]) : deltaText(x.value, report)}</code>`,
        status(outcome(x)),
      ]),
    )}</section>
    <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
-   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + (events ? '' : ' com ' + valueText(o.firstBad.value)), 'bad') : ''}
+   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + (events || s.metrics ? '' : ' com ' + valueText(o.firstBad.value)), 'bad') : ''}
    ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
    <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents?.[i] || 'Sem identificação'))).join('')}</details>`,
     true,
@@ -1441,6 +1589,32 @@ const examplePolicy = {
     },
   ],
 }
+const exampleProfiles = {
+  events: examplePolicy,
+  performance: {
+    environment: { platform: 'linux-x64', runtime: 'node-24.0.0', machine: 'ci-2cpu' },
+    warmup: 2,
+    minSamples: 20,
+    percentile: 95,
+    budgetMs: 100,
+    maxSpreadPct: 20,
+  },
+  visual: {
+    environment: {
+      platform: 'linux-x64',
+      browser: 'chromium-140.0.7339.16',
+      scale: 1,
+      fonts: 'a'.repeat(64),
+    },
+    width: 3,
+    height: 2,
+    masks: [{ x: 2, y: 1, width: 1, height: 1 }],
+    reference: 'fff000000fff000000',
+    threshold: 1,
+    maxChanged: 0,
+    minSamples: 2,
+  },
+}
 function ruleForm(r) {
   const fields =
     field('name', 'Regra', r?.name, 'text', 'required maxlength="140"') +
@@ -1455,15 +1629,19 @@ function ruleForm(r) {
         ['boolean', 'Booleano · v2'],
         ['json', 'Objeto ou lista JSON · v2'],
         ['events', 'Eventos e transições · v2'],
+        ['performance', 'Desempenho · v2'],
+        ['visual', 'Diferença visual · v2'],
       ],
       r?.contract?.type ?? 'legacy',
     ) +
-    `<div id="event-fields"><small>Use o relógio relativo em ms e identificadores simbólicos. Cada etapa ocorre uma vez por padrão. Use <code>max: 0</code> para proibir um evento. O prazo em <code>withinMs</code> começa na primeira ocorrência do predecessor.</small>
+    `<small id="performance-fields">Fixe o ambiente e um orçamento em ms. Defina o aquecimento, pelo menos 5 amostras por série, o percentil (50, 95 ou 99) e a dispersão máxima em %.</small>
+    <small id="visual-fields">Use uma região sintética de até 256 pixels RGB444 e pelo menos duas capturas. Zere cada pixel mascarado com 000. Substitua o navegador e o SHA-256 das fontes pelos do ambiente de teste. A referência ficará no histórico.</small>
+    <div id="event-fields"><small>Use o relógio relativo em ms e identificadores simbólicos. Cada etapa ocorre uma vez por padrão. Use <code>max: 0</code> para proibir um evento. O prazo em <code>withinMs</code> começa na primeira ocorrência do predecessor.</small>
     <details><summary>Exemplo de política</summary><pre>${h(JSON.stringify(examplePolicy, null, 2))}</pre></details></div>` +
     area(
       'expected',
       'Valor esperado ou política em JSON',
-      JSON.stringify(r?.expected ?? 1200, null, r?.contract?.type === 'events' ? 2 : 0),
+      JSON.stringify(r?.expected ?? 1200, null, exampleProfiles[r?.contract?.type] ? 2 : 0),
       2,
     ) +
     `<div id="path-fields">${area('paths', 'Caminhos e tolerâncias em JSON (opcional)', r?.contract?.paths ? JSON.stringify(r.contract.paths) : '', 2, false)}
@@ -1478,15 +1656,22 @@ function ruleForm(r) {
     true,
   )
   const f = dlg.querySelector('form')
+  let example = '1200',
+    exampleUnit = 'tokens'
   f.addEventListener('input', (event) => {
+    const type = event.target.value
     if (
       !r &&
       event.target.name === 'measurementType' &&
-      event.target.value === 'events' &&
-      f.elements.expected.value === '1200'
+      exampleProfiles[type] &&
+      f.elements.expected.value === example
     ) {
-      f.elements.expected.value = JSON.stringify(examplePolicy, null, 2)
-      if (f.elements.unit.value === 'tokens') f.elements.unit.value = 'ms'
+      example = JSON.stringify(exampleProfiles[type], null, 2)
+      f.elements.expected.value = example
+      if (f.elements.unit.value === exampleUnit) {
+        exampleUnit = type === 'visual' ? 'px' : 'ms'
+        f.elements.unit.value = exampleUnit
+      }
     }
     previewRule(f)
   })
@@ -1497,16 +1682,19 @@ function previewRule(f) {
   const { name, description, unit, input } = fields
   el('path-fields').hidden = fields.measurementType !== 'json'
   const events = fields.measurementType === 'events'
-  el('event-fields').hidden = !events
-  f.elements.expected.rows = events ? 12 : 2
+  for (const id of ['event', 'performance', 'visual'])
+    el(id + '-fields').hidden = id === 'event' ? !events : fields.measurementType !== id
+  f.elements.expected.rows = exampleProfiles[fields.measurementType] ? 12 : 2
   let reference,
     invalid = ''
   try {
     reference = parseReference(fields)
   } catch {
-    invalid = events
-      ? 'Revise os nomes, as transições, os predecessores e os prazos da política.'
-      : 'Confira o valor esperado e os caminhos para o formato selecionado.'
+    invalid = usesProfile({ type: fields.measurementType })
+      ? 'Confira o ambiente, as amostras, os limites e a referência da política.'
+      : events
+        ? 'Revise os nomes, as transições, os predecessores e os prazos da política.'
+        : 'Confira o valor esperado e os caminhos para o formato selecionado.'
   }
   f.elements.namedItem('expected').setCustomValidity(invalid)
   let value,
@@ -1651,12 +1839,15 @@ async function proofPicker(id) {
 function proofComparison(before, after, rule) {
   if (!before || !after) return note('Comparação indisponível para esta versão do histórico.', 'warn')
   const byMask = new Map(after.map((x) => [x.mask, x]))
-  const value = (x) =>
-    x?.value == null
-      ? 'Inconclusiva'
-      : rule.contract?.type === 'events'
-        ? sequenceValue(x.value)
-        : displayValue(x.value) + ' ' + h(rule.unit)
+  const metric = (x) => (usesProfile(rule.contract) && x?.value != null ? profileMetric(x.value, rule) : null)
+  const value = (x) => {
+    if (x?.value == null) return 'Inconclusiva'
+    const m = metric(x)
+    if (m) return profileReading(m) + ' · custo de ' + number(m.costMs) + ' ms'
+    return rule.contract?.type === 'events'
+      ? sequenceValue(x.value)
+      : displayValue(x.value) + ' ' + h(rule.unit)
+  }
   const lines = [...before]
     .sort((a, b) => a.mask - b.mask)
     .map((x) => {
@@ -1667,7 +1858,7 @@ function proofComparison(before, after, rule) {
         value(y),
         !matches(y?.value, rule)
           ? 'Revisar'
-          : x.value === null
+          : x.value === null || metric(x)?.reason
             ? 'Agora medida'
             : matches(x.value, rule)
               ? 'Preservada'
@@ -2171,7 +2362,8 @@ async function submit(f) {
   if (a === 'import') {
     if (b.report.size > 256 * 1024) throw Error('O limite do relatório é de 256 KB.')
     b.report = JSON.parse(await b.report.text())
-    if (b.report?.contract?.type === 'events') b.report = validate(b.report)
+    if (b.report?.contract?.type === 'events' || usesProfile(b.report?.contract))
+      b.report = validate(b.report)
     b.agents = b.agents.split(',').map((x) => x.trim())
     for (const k of ['totalCents', 'repairCents']) b[k] = Math.round(Number(b[k]) * 100)
   }

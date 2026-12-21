@@ -12,7 +12,12 @@ function difference(value, expected) {
 // O valor em destaque e a rota precisam se referir à mesma combinação, inclusive com vários mínimos.
 function measurement(report) {
   const summary = analyze(report)
-  const rows = [...report.rows].sort((a, b) => a.mask - b.mask)
+  const rows = [...report.rows]
+    .sort((a, b) => a.mask - b.mask)
+    .map((row) => {
+      const error = summary.metrics?.[row.mask].reason
+      return error ? { mask: row.mask, value: null, error } : row
+    })
   const mask = summary.status.endsWith('-base')
     ? 0
     : (summary.minimal[0] ?? summary.failed[0] ?? summary.unknown[0] ?? summary.count - 1)

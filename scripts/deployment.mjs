@@ -34,6 +34,7 @@ export async function auditDeployment(origin, get, revision) {
           ['/console.css', 'client/console.css', ['text/css']],
           ['/theme.css', 'client/theme.css', ['text/css']],
           ['/results.mjs', 'client/results.mjs', ['text/javascript', 'application/javascript']],
+          ['/lib/profiles.mjs', 'lib/profiles.mjs', ['text/javascript', 'application/javascript']],
           ['/lib/events.mjs', 'lib/events.mjs', ['text/javascript', 'application/javascript']],
           ['/lib/measurement.mjs', 'lib/measurement.mjs', ['text/javascript', 'application/javascript']],
           ['/lib/matrix.mjs', 'lib/matrix.mjs', ['text/javascript', 'application/javascript']],

@@ -387,7 +387,13 @@ test('Execução local · #42 · um lote injeta atraso e deslocamento e remove p
   }
   const { key } = await action('key')
   await action('job', { base: sha('main'), heads: [{ sha: sha('stream') }] })
-  await work({ ...settings, CP_URL: root, CP_KEY: key, CP_ADAPTER: adapter, CP_REPEAT: '2' }, true)
+  // O modo --once deve sinalizar as duas regressões sem encerrar o processo da suíte.
+  await assert.rejects(
+    promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
+      env: { ...process.env, ...settings, CP_URL: root, CP_KEY: key, CP_ADAPTER: adapter, CP_REPEAT: '2' },
+    }),
+    (error) => error.code === 1 && / failed/.test(error.stdout),
+  )
   const { runs } = await state()
   assert.equal(runs.length, 2)
   for (const run of runs) {
