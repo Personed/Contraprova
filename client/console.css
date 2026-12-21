@@ -1292,3 +1292,26 @@ td .link {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.quality-review {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.quality-review details {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+}
+.quality-review .event-comparison > div {
+  min-width: 0;
+}
+.quality-frame {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  max-height: 230px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  background: var(--base);
+}

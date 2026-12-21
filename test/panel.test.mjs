@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 import vm from 'node:vm'
 import * as matrix from '../lib/matrix.mjs'
+import * as quality from '../lib/quality.mjs'
 import {prompt} from '../lib/agent.mjs'
 const load=file=>readFileSync(new URL('../web/'+file,import.meta.url),'utf8')
 test('Painel compara as versões, muda grupos e abre relatórios locais',async()=>{
@@ -19,7 +20,7 @@ test('Painel compara as versões, muda grupos e abre relatórios locais',async()
   const get=id=>elements.get(id)
   const byClass=cl=>[...elements.values()].flatMap(e=>e.walk()).filter(e=>e.className.split(' ').includes(cl.slice(1)))
   const doc={defaultView:{addEventListener(){}},getElementById:get,querySelector:selector=>get(selector.slice(1)),querySelectorAll:byClass,createElement:()=>new Element()}
-  const context={...matrix,prompt,document:doc,window:{addEventListener(){}},examples:JSON.parse(load('demo.json'))}
+  const context={...matrix,...quality,prompt,document:doc,window:{addEventListener(){}},examples:JSON.parse(load('demo.json'))}
   const js=load('app.mjs').replace(/^import .*$/gm,'').replace(/^export /gm,'').replace("await fetch('/demo.json').then(response=>response.json())",'examples')
   vm.runInNewContext(js,context,{timeout:1000})
   assert.equal(byClass('.cell').length,32)

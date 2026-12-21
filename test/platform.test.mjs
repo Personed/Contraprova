@@ -305,6 +305,72 @@ test('Execução local · #40 · lote misto mantém inteiro legado e booleano v2
   assert.throws(() => measureJob(job, settings), /Revisão da regra incompatível/)
 })
 
+test('Execução local · #42 · mede latência e layout duas vezes em cada árvore', async (t) => {
+  const { settings, sha } = await gitFixture(t)
+  const home = mkdtempSync(join(tmpdir(), 'counter-profiles-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const adapter = join(home, 'adapter.mjs')
+  writeFileSync(
+    adapter,
+    `import {readFileSync} from 'node:fs'
+    const {version,ruleRevision,input}=JSON.parse(readFileSync(0))
+    const value = input.visual
+      ? { environment:input.platform,pixels:'ff8800abcdef' }
+      : { environment:'linux-x64',series:[[9000, ...Array(20).fill(950)]] }
+    console.log(JSON.stringify({version,ruleRevision,value}))`,
+  )
+  const platform = {
+    platform: 'linux-x64',
+    browser: 'chromium-158.0',
+    width: 200,
+    height: 100,
+    scale: 1,
+    fonts: '1'.repeat(64),
+  }
+  const rules = [
+    {
+      name: 'Latência',
+      unit: 'µs',
+      contract: { version: 2, type: 'latency' },
+      input: {},
+      expected: {
+        environment: 'linux-x64',
+        warmup: 1,
+        samples: 20,
+        p50Us: 1000,
+        p95Us: 1100,
+        maxSpreadPct: 20,
+      },
+    },
+    {
+      name: 'Layout',
+      unit: 'células',
+      contract: { version: 2, type: 'visual' },
+      input: { visual: true, platform },
+      expected: {
+        environment: platform,
+        columns: 2,
+        rows: 1,
+        masks: [{ x: 1, y: 0, width: 1, height: 1 }],
+        tolerance: 0,
+        maxChanged: 0,
+        pixels: 'ff8800000000',
+      },
+    },
+  ].map((r) => ({ ...r, ruleRevision: contractOf(r) }))
+  const job = { base: sha('main'), heads: [{ sha: sha('stream') }], rules }
+  const [timing, layout] = measureJob(job, {
+    ...settings,
+    CP_ADAPTER: adapter,
+    CP_REPEAT: '2',
+    CP_REUSE_TREE: '1',
+  })
+  assert.equal(analyze(timing).status, 'passed')
+  assert.equal(timing.rows[1].value.series.length, 2)
+  assert.equal(analyze(layout).status, 'passed')
+  assert.equal(layout.rows[1].value.pixels, 'ff8800000000')
+})
+
 test('Execução local · #41 · executor envia apenas a sequência normalizada para a API', async (t) => {
   const { settings, sha } = await gitFixture(t)
   const { root, owner, p, state, action } = await site(t)

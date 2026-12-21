@@ -1,3 +1,4 @@
+import { qualityProfile, qualityStats, qualityLabel, qualityReasons, maskedCell } from '/lib/quality.mjs'
 import { mountLab } from '/app.mjs'
 import { code, size, FORMAT, validate } from '/lib/matrix.mjs'
 import { canonical, matches, validateContract } from '/lib/measurement.mjs'
@@ -586,6 +587,13 @@ async function loadLatest(target, last) {
     const { report } = run
     const sample = measurement(report)
     const { row, mask } = sample
+    if (qualityProfile(report.contract?.type)) {
+      el('readout').innerHTML = `<h3>${row.value ? h(qualityLabel(row.value, report)) : h(missingReason[row.error])}</h3>
+        <p>Limite · ${h(qualityLabel(report.expected, report))}</p>
+        <p class="minimal">${combination(sample)} <code>${code(mask)}</code></p>`
+      target.innerHTML = trend(sample, report.expected)
+      return
+    }
     if (report.contract?.type === 'events') {
       const deviation = sample.summary.deviations.find((d) => d.mask === mask)
       el('readout').innerHTML =
@@ -622,6 +630,7 @@ function filteredHistory() {
   )
 }
 const missingReason = {
+  ...qualityReasons,
   merge: 'conflito de merge',
   unstable: 'medição instável',
   probe: 'erro no teste',
@@ -823,7 +832,9 @@ function ruleDetail(r) {
     <p>${h(r.description || 'Sem descrição')}</p>
     <div class="between"><small>${h(r.author)} · ${date(r.created)} ${h(r.source)}</small>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div>
     <div><h3>Entrada JSON</h3><pre>${h(JSON.stringify(r.input, null, 2))}</pre></div>
-    <div><small>Valor esperado</small><h3>${displayValue(r.expected)} ${h(r.unit)}</h3></div>
+    <div><small>Valor esperado</small><h3>${qualityProfile(r.contract?.type) ? h(qualityLabel(r.expected, r)) : displayValue(r.expected)+' '+h(r.unit)}</h3>
+    ${r.contract?.type === 'visual' ? qualityFrame(r.expected, r, 'Referência visual') : ''}
+    ${qualityProfile(r.contract?.type) ? policyDetails(r) : ''}</div>
     ${contractDetails(r)}
     ${r.suggestion ? note(r.suggestion) : ''}
     ${r.usage ? `<small>${h(r.usage.model)} · ${r.usage.inputTokens} tokens de entrada · ${r.usage.outputTokens} de saída</small>` : ''}
@@ -1269,8 +1280,98 @@ function sequenceValue(trace) {
     trace.events.map((_, i) => i + 1),
   )}</details>`
 }
-function eventPolicyDetails(report) {
-  return report.contract?.type === 'events'
+function qualityFrame(value, report, title) {
+  const p = report.expected
+  const { changed } = qualityStats(value, report)
+  const cells = value.pixels.match(/.{6}/g).map((color, i) => {
+    const x = (i % p.columns) * 10,
+      y = Math.floor(i / p.columns) * 10
+    return maskedCell(i, p)
+      ? `<path d="M${x} ${y}l10 10m-10 0l10 -10" stroke="currentColor"/>`
+      : `<rect x="${x}" y="${y}" width="10" height="10" fill="#${h(color)}" ${changed.includes(i) ? 'stroke="#ff651a" stroke-width="1"' : ''}/>`
+  })
+  return `<svg class="quality-frame" role="img" aria-label="${h(title)}" viewBox="0 0 ${p.columns * 10} ${p.rows * 10}" preserveAspectRatio="none" width="${p.environment.width}" height="${p.environment.height}">${cells.join('')}</svg>`
+}
+function qualityReview(report) {
+  const p = report.expected
+  const { mask } = measurement(report)
+  const visual = report.contract.type === 'visual'
+  const rows = [...report.rows].sort((a, b) => a.mask - b.mask)
+  const cost = visual
+    ? rows.filter((r) => r.value).length * (report.repeat || 1) + ' capturas válidas'
+    : number(rows.reduce((total, r) => total + (r.value ? qualityStats(r.value, report).costUs : 0), 0)) +
+      ' µs nas séries válidas, incluindo aquecimento'
+  const details = rows
+    .filter((r) => r.mask !== 0 || mask === 0)
+    .map((r) => {
+      const compare = (entry, label) => {
+        if (!entry.value) return `<div><small>${label}</small><p>${h(missingReason[entry.error])}</p></div>`
+        if (!visual && entry.value === p)
+          return `<div><small>${label}</small><p>${h(qualityLabel(p,report))}</p></div>`
+        const s = qualityStats(entry.value, report)
+        return `<div><small>${label}</small><p>${h(qualityLabel(entry.value, report))}</p>${
+          visual
+            ? qualityFrame(entry.value, report, label)
+            : `<small>${s.count} amostras · dispersão ${number(s.spreadPct)}% · ${number(s.costUs)} µs</small>`
+        }</div>`
+      }
+      const before = visual || !r.mask ? { value: p } : rows[0]
+      const label = visual || !r.mask ? 'Referência aprovada' : 'Base'
+      const diff =
+        visual && r.value
+          ? qualityStats(r.value, report)
+              .changed.map((i) => `(${i % p.columns}, ${Math.floor(i / p.columns)})`)
+              .join(', ')
+          : ''
+      const delta =
+        !visual && r.mask && r.value && rows[0].value
+          ? difference(qualityStats(r.value, report).p95Us, qualityStats(rows[0].value, report).p95Us)
+          : null
+      return `<details ${r.mask === mask ? 'open' : ''}><summary>${code(r.mask)} · ${r.value ? h(qualityLabel(r.value, report)) : h(missingReason[r.error])}</summary>
+    <div class="event-comparison">${compare(before, 'Antes · ' + label)}${compare(r, 'Depois · ' + code(r.mask))}</div>
+    ${diff ? '<small>Células alteradas (coluna, linha) · ' + diff + '</small>' : ''}
+    ${delta !== null ? '<small>Diferença de p95 para a base · ' + delta + ' µs</small>' : ''}</details>`
+    })
+  return `<section class="quality-review"><h3>${visual ? 'Diferença visual' : 'Latência por combinação'}</h3>
+    <p>${h(visual ? `${p.environment.platform} · ${p.environment.browser} · ${p.environment.width} × ${p.environment.height} · ${p.environment.scale}×` : p.environment)} · ${cost}</p>
+    <small>${visual ? 'A borda laranja indica alteração. Um X marca as células ignoradas. As coordenadas começam em zero.' : `Limite de dispersão ${p.maxSpreadPct}% · ${p.warmup} aquecimentos e ${p.samples} amostras por repetição`}</small>
+    ${details.join('')}</section>`
+}
+const exampleQuality = {
+  latency: {
+    environment: 'linux-x64-node24',
+    warmup: 2,
+    samples: 20,
+    p50Us: 1000,
+    p95Us: 1100,
+    maxSpreadPct: 20,
+  },
+  visual: {
+    environment: {
+      platform: 'linux-x64',
+      browser: 'chromium-158.0.8127.0',
+      scale: 1,
+      width: 400,
+      height: 200,
+      fonts: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    },
+    columns: 2,
+    rows: 2,
+    masks: [
+      {
+        x: 1,
+        y: 0,
+        width: 1,
+        height: 1,
+      },
+    ],
+    tolerance: 2,
+    maxChanged: 0,
+    pixels: 'ffffff000000000000ff8800',
+  },
+}
+function policyDetails(report) {
+  return report.contract?.type === 'events' || qualityProfile(report.contract?.type)
     ? `<details><summary>Política usada na medição</summary><pre>${h(JSON.stringify(report.expected, null, 2))}</pre></details>`
     : ''
 }
@@ -1323,8 +1424,8 @@ function reviewContext(r, s) {
   return `<section class="stack review-context">
     <div class="between"><h3>Revisão da entrega</h3><div class="flex">${actions.join('')}</div></div>
     ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
-    ${eventReview(r.report, s)}
-    ${eventPolicyDetails(r.report)}
+    ${qualityProfile(r.report.contract?.type) ? qualityReview(r.report) : eventReview(r.report, s)}
+    ${policyDetails(r.report)}
     ${contractDetails(r.report)}
     ${decisions || '<small>Sem decisão vinculada a esta medição.</small>'}
     <small>${participants}</small>
@@ -1337,6 +1438,7 @@ function showRun(r) {
     sample = measurement(report)
   const { summary: s, mask, row: focus } = sample
   const events = report.contract?.type === 'events'
+  const quality = qualityProfile(report.contract?.type)
   const lines = [...report.rows].sort((a, b) => size(a.mask) - size(b.mask) || a.mask - b.mask)
   const outcome = (x) => (x.value === null ? 'incomplete' : matches(x.value, report) ? 'passed' : 'failed')
   const options = [
@@ -1377,10 +1479,12 @@ function showRun(r) {
            report.expected.steps.length + ' etapas',
            report.expected.order === 'strict' ? 'Ordem estrita' : 'Ordem parcial',
          ]
-       : ['Esperado', displayValue(report.expected), h(report.unit)],
+       : quality
+         ? ['Orçamento', h(qualityLabel(report.expected, report)), 'Referência aprovada']
+         : ['Esperado', displayValue(report.expected), h(report.unit)],
      [
        'Observado',
-       events && focus.value ? focus.value.events.length + ' eventos' : displayValue(focus.value),
+       quality ? h(qualityLabel(focus.value, report)) : events && focus.value ? focus.value.events.length + ' eventos' : displayValue(focus.value),
        focus.value === null
          ? 'Sem medição'
          : deltaText(focus.value, report) + (typeof report.expected === 'number' ? ' ' + h(report.unit) : ''),
@@ -1398,13 +1502,13 @@ function showRun(r) {
          ? h(missingReason[x.error]) + ' · <code>' + h(x.error) + '</code>'
          : events
            ? sequenceValue(x.value)
-           : displayValue(x.value) + ' ' + h(report.unit),
+           : quality ? h(qualityLabel(x.value, report)) : displayValue(x.value) + ' ' + h(report.unit),
        `<code class="${outcome(x) === 'failed' ? 'accent' : ''}">${deltaText(x.value, report)}</code>`,
        status(outcome(x)),
      ]),
    )}</section>
    <section class="simulation"><div class="stack"><h3>Ordens simuladas</h3><p>As etapas usam os valores medidos para cada conjunto ativo. O Git usou uma ordem fixa de merge.</p>
-   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + (events ? '' : ' com ' + valueText(o.firstBad.value)), 'bad') : ''}
+   ${o.firstBad ? note(o.firstBad.sequence + ' · primeira divergência em ' + o.firstBad.group + (events || quality ? '' : ' com ' + valueText(o.firstBad.value)), 'bad') : ''}
    ${o.firstGood ? note('Passou · ' + o.firstGood) : ''}</div>${chart}</section>
    <details><summary>Mudanças e commits</summary>${report.branches.map((b, i) => row(String.fromCharCode(65 + i) + ' · ' + h(b), h(report.commits?.[i + 1]?.slice(0, 12)), tag(r.agents?.[i] || 'Sem identificação'))).join('')}</details>`,
     true,
@@ -1455,15 +1559,18 @@ function ruleForm(r) {
         ['boolean', 'Booleano · v2'],
         ['json', 'Objeto ou lista JSON · v2'],
         ['events', 'Eventos e transições · v2'],
+        ['latency', 'Latência · v2'],
+        ['visual', 'Diferença visual · v2'],
       ],
       r?.contract?.type ?? 'legacy',
     ) +
+    `<small id="quality-fields"></small>` +
     `<div id="event-fields"><small>Use o relógio relativo em ms e identificadores simbólicos. Cada etapa ocorre uma vez por padrão. Use <code>max: 0</code> para proibir um evento. O prazo em <code>withinMs</code> começa na primeira ocorrência do predecessor.</small>
     <details><summary>Exemplo de política</summary><pre>${h(JSON.stringify(examplePolicy, null, 2))}</pre></details></div>` +
     area(
       'expected',
       'Valor esperado ou política em JSON',
-      JSON.stringify(r?.expected ?? 1200, null, r?.contract?.type === 'events' ? 2 : 0),
+      JSON.stringify(r?.expected ?? 1200, null, r?.contract?.type === 'events' || qualityProfile(r?.contract?.type) ? 2 : 0),
       2,
     ) +
     `<div id="path-fields">${area('paths', 'Caminhos e tolerâncias em JSON (opcional)', r?.contract?.paths ? JSON.stringify(r.contract.paths) : '', 2, false)}
@@ -1478,15 +1585,18 @@ function ruleForm(r) {
     true,
   )
   const f = dlg.querySelector('form')
+  let suggested = '1200'
+  let defaultUnit = 'tokens'
   f.addEventListener('input', (event) => {
-    if (
-      !r &&
-      event.target.name === 'measurementType' &&
-      event.target.value === 'events' &&
-      f.elements.expected.value === '1200'
-    ) {
-      f.elements.expected.value = JSON.stringify(examplePolicy, null, 2)
-      if (f.elements.unit.value === 'tokens') f.elements.unit.value = 'ms'
+    if (!r && event.target.name === 'measurementType' && f.elements.expected.value === suggested) {
+      const type = event.target.value
+      const policy = type === 'events' ? examplePolicy : qualityProfile(type) ? exampleQuality[type] : 1200
+      suggested = JSON.stringify(policy, null, 2)
+      f.elements.expected.value = suggested
+      if (f.elements.unit.value === defaultUnit) {
+        defaultUnit = { events: 'ms', latency: 'µs', visual: 'células' }[type] ?? 'tokens'
+        f.elements.unit.value = defaultUnit
+      }
     }
     previewRule(f)
   })
@@ -1498,13 +1608,18 @@ function previewRule(f) {
   el('path-fields').hidden = fields.measurementType !== 'json'
   const events = fields.measurementType === 'events'
   el('event-fields').hidden = !events
-  f.elements.expected.rows = events ? 12 : 2
+  const quality = qualityProfile(fields.measurementType)
+  el('quality-fields').hidden = !quality
+  el('quality-fields').textContent = fields.measurementType === 'latency'
+    ? 'Use o ambiente real do executor, 1 a 10 aquecimentos e 20 a 100 amostras. Defina os limites de p50 e p95 em µs e a dispersão máxima em %.'
+    : 'Substitua a referência sintética pela sua captura. Confira navegador, escala e SHA-256 das fontes. Use até 128 células RGB e zere as áreas mascaradas.'
+  f.elements.expected.rows = events || quality ? 12 : 2
   let reference,
     invalid = ''
   try {
     reference = parseReference(fields)
   } catch {
-    invalid = events
+    invalid = quality ? 'Confira ambiente, limites e referência da medição.' : events
       ? 'Revise os nomes, as transições, os predecessores e os prazos da política.'
       : 'Confira o valor esperado e os caminhos para o formato selecionado.'
   }
@@ -1522,7 +1637,8 @@ function previewRule(f) {
   const preview = el('preview')
   preview.innerHTML = `<h3>${h(name || 'Sem nome')}</h3><p>${h(description)}</p>
     ${error ? '' : `<pre>${h(value)}</pre>`}
-    <p>Esperado <strong>${reference ? displayValue(reference.expected) : '—'} ${h(unit)}</strong></p>
+    <p>Esperado <strong>${reference ? quality ? h(qualityLabel(reference.expected, reference)) : displayValue(reference.expected)+' '+h(unit) : '—'}</strong></p>
+    ${reference?.contract?.type === 'visual' ? qualityFrame(reference.expected, reference, 'Prévia da referência') : ''}
     <div role="status">${error || invalid ? tag(error || invalid, 'bad') : tag('Entrada JSON válida', 'good')}</div>`
   f.elements.namedItem('input').setCustomValidity(error)
 }
@@ -1656,7 +1772,7 @@ function proofComparison(before, after, rule) {
       ? 'Inconclusiva'
       : rule.contract?.type === 'events'
         ? sequenceValue(x.value)
-        : displayValue(x.value) + ' ' + h(rule.unit)
+        : qualityProfile(rule.contract?.type) ? h(qualityLabel(x.value, rule)) : displayValue(x.value) + ' ' + h(rule.unit)
   const lines = [...before]
     .sort((a, b) => a.mask - b.mask)
     .map((x) => {

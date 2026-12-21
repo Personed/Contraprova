@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mountLab } from '../web/app.mjs'
 import * as results from '../client/results.mjs'
 import * as contracts from '../lib/measurement.mjs'
+import * as quality from '../lib/quality.mjs'
 import * as matrix from '../lib/matrix.mjs'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -33,7 +34,7 @@ export async function openPanel(t, root, owner, url = root, prepare = () => {}) 
   w.AbortController = AbortController
   w.fetch = (path, opts = {}) =>
     fetch(root + path, { ...opts, headers: { ...opts.headers, cookie: owner.cookie } })
-  Object.assign(w, matrix, contracts, results, { mountLab })
+  Object.assign(w, matrix, contracts, quality, results, { mountLab })
   prepare(w)
   const code = await fetch(root + '/console.mjs').then((r) => r.text())
   w.eval(code.replace(/^import [^\n]+/gm, ''))

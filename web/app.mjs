@@ -1,3 +1,4 @@
+import {qualityProfile,qualityLabel,qualityStats,qualityReasons} from '../lib/quality.mjs'
 import {analyze,validate,letters,code,indices,sortedMasks,size,FORMAT} from '../lib/matrix.mjs'
 import {prompt} from '../lib/agent.mjs'
 // O painel e a página avulsa compartilham a mesma matriz. Um relatório fica só na memória.
@@ -9,6 +10,7 @@ export function mountLab(root,demo,report=null){
   function fmt(n){
     if(n===null)return '—'
     if(typeof n==='number'||typeof n==='bigint')return n.toLocaleString('pt-BR')
+    if(qualityProfile(r?.contract?.type))return qualityLabel(n,r)
     if(r?.contract?.type==='events')return n.steps?n.steps.length+' etapas':n.events.length+' eventos'
     return JSON.stringify(n)
   }
@@ -27,10 +29,10 @@ export function mountLab(root,demo,report=null){
     return s.status.endsWith('-base')?0:s.minimal[0]??s.failed[0]??s.unknown[0]??s.count-1
   }
   function metric(m){return rows[m].value}
-  function metricLabel(m){return fmt(metric(m))+(r.contract?.type==='events'?'':' '+r.unit)}
+  function metricLabel(m){return fmt(metric(m))+(r.contract?.type==='events'||qualityProfile(r.contract?.type)?'':' '+r.unit)}
   const kind=m=>metric(m)===null?'na':result.failed.includes(m)?'bad':'good'
   const symbols={good:'✓',bad:'×',na:'?'}
-  const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'As repetições geraram valores diferentes.'}
+  const errors={...qualityReasons,merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'As repetições geraram valores diferentes.'}
   function select(mask){
     selected=mask
     root.querySelectorAll('.choice').forEach((b,i)=>b.setAttribute('aria-pressed',!!(mask&(1<<i))))
@@ -43,7 +45,7 @@ export function mountLab(root,demo,report=null){
     put('group',code(mask))
     put('value',fmt(v))
     $('value').className=fmt(v).length>10?'long':''
-    put('unit',r.contract?.type==='events'?'':r.unit)
+    put('unit',r.contract?.type==='events'||qualityProfile(r.contract?.type)?'':r.unit)
     put('delta',k==='na'?'Sem medição':k==='good'?'Dentro do esperado':d===null?'Fora do esperado':(d>0n?'+':'')+fmt(d)+' vs. esperado')
     $('delta').className=k==='bad'?'loss':''
     if(!imported){
@@ -57,6 +59,18 @@ export function mountLab(root,demo,report=null){
       $('graph').replaceChildren()
       const table=list($('graph'),'div',null,'table')
       const addRow=(label,value)=>{const row=list(table,'div',null);list(row,'span',label); list(row,'b',value)}
+      if(qualityProfile(r.contract?.type)){
+        addRow('Limite',fmt(r.expected))
+        addRow('Base',fmt(metric(0)))
+        addRow(code(mask),fmt(v))
+        if(v && r.contract.type==='latency'){
+          const stats=qualityStats(v,r)
+          addRow('Custo com aquecimento',fmt(stats.costUs)+' µs')
+          addRow('Dispersão',fmt(stats.spreadPct)+'%')
+        }
+        put('note',v===null?(errors[rows[mask].error]||rows[mask].error):r.contract.type==='visual'?'Comparação com a referência aprovada, excluídas as máscaras.':'Piores percentis entre as séries válidas.')
+        return
+      }
       const first=result.deviations?.find(d=>d.mask===mask)
       if(first){
         addRow('Esperado',first.expected)
@@ -113,7 +127,8 @@ export function mountLab(root,demo,report=null){
     $('after').setAttribute('aria-pressed',version===1)
     put('mode',imported?(imported===report?'Relatório do projeto':'Relatório local')+' · '+n+' mudanças':'Exemplo de cobrança · Dados sintéticos')
     put('title',imported?r.rule:'Cobrança por geração')
-    put('summary',r.contract?.type==='events'?fmt(r.expected)+' · relógio relativo em ms · revisão '+r.ruleRevision:
+    put('summary',qualityProfile(r.contract?.type)?fmt(r.expected)+' · revisão '+r.ruleRevision:
+      r.contract?.type==='events'?fmt(r.expected)+' · relógio relativo em ms · revisão '+r.ruleRevision:
       imported?'Valor esperado de '+fmt(r.expected)+' '+r.unit+' em cada combinação.'+(r.contract?' Revisão '+r.ruleRevision:''):'Uma resposta gerou 1.200 tokens. Quantos o app descontou?')
     put('measuredLabel',imported?'Medição':'Débito observado')
     $('choices').replaceChildren()
