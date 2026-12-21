@@ -715,6 +715,13 @@ function timingLine(timing) {
   const values = metrics
     .filter(([key]) => Number.isFinite(timing[key]))
     .map(([key, label]) => label + ' ' + number(timing[key]) + ' ms')
+  if (timing.cacheHits || timing.cacheMisses)
+    values.push(
+      'Preparações reutilizadas ' +
+        (timing.cacheHits || 0) +
+        ' de ' +
+        ((timing.cacheHits || 0) + (timing.cacheMisses || 0)),
+    )
   return values.length ? '<br>' + values.join(' · ') : ''
 }
 function queueList() {
@@ -732,6 +739,9 @@ function queueList() {
               j.coverage.estimate.initial +
               ' avaliações iniciais de ' +
               j.coverage.estimate.exhaustive
+            : '') +
+          (j.progress
+            ? '<br>' + j.progress.completed + ' de ' + j.progress.total + ' estados concluídos'
             : '') +
           timingLine(j.timing) +
           (j.note ? '<br><span class="check-note">' + h(j.note) + '</span>' : ''),
@@ -2841,7 +2851,16 @@ async function submit(f) {
   if (a === 'cancel') b.jobId = id
   if (a === 'job') {
     if (!f.estimateId) throw Error('Confira a estimativa antes de agendar.')
-    b = { ...jobInput(values), estimateId: f.estimateId }
+    const input = jobInput(values)
+    const fingerprint = JSON.stringify(input)
+    if (f.request?.fingerprint !== fingerprint)
+      f.request = {
+        fingerprint,
+        id: Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+          n.toString(16).padStart(2, '0'),
+        ).join(''),
+      }
+    b = { ...input, estimateId: f.estimateId, requestId: f.request.id }
   }
   if (a === 'settings') {
     b.coverage = coverageInput(values)
@@ -2940,7 +2959,13 @@ async function submit(f) {
   if (a === 'import') history.pushState(null, '', '#execucoes/' + pid + '/' + result.id)
   await refresh()
   if (!dlg.open && a !== 'import')
-    flash(result?.reused ? 'Esta proposta já existe. A versão salva foi preservada.' : 'Alteração salva.')
+    flash(
+      result?.reused
+        ? a === 'job'
+          ? 'Agendamento já recebido. Nenhuma análise adicional foi cobrada.'
+          : 'Esta proposta já existe. A versão salva foi preservada.'
+        : 'Alteração salva.',
+    )
 }
 function failure(e, f) {
   const reason = e.message?.match(/^Prova recusada \(([a-z_]+)\)/)?.[1]

@@ -2,14 +2,74 @@ import { profileTypes } from './lib/profiles.mjs'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { realpathSync, readFileSync } from 'node:fs'
+import { realpathSync, readFileSync, existsSync } from 'node:fs'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
+import { openArtifacts } from './lib/artifacts.mjs'
 import { revisionContent } from './lib/measurement.mjs'
 import { selectRuntime, measurementArgs } from './adapters/runtimes.mjs'
 import { ref } from './platform/ref.mjs'
 const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-trusted'
+const hash = (value) => createHash('sha256').update(value).digest('hex')
+
+// Fixar a imagem local pelo ID para que uma tag móvel não misture estados.
+function execution(env, adapter) {
+  const local = env.CP_MODE === 'local-trusted'
+  const runtime = { ...selectRuntime(env) }
+  const repeat = Number(env.CP_REPEAT || 2)
+  if (!Number.isInteger(repeat) || repeat < 1 || repeat > 5) throw Error('Use CP_REPEAT de 1 a 5.')
+  const adapterId = createHash('sha256')
+    .update(readFileSync(adapter))
+    .update(local ? 'local-trusted' : runtime.image)
+    .digest('hex')
+  if (env.CP_DISTRIBUTE !== '1' && !env.CP_ARTIFACT_DIR) return { runtime, adapterId, repeat }
+  if (!local) {
+    const image = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', '--', runtime.image], {
+      encoding: 'utf8',
+      timeout: 10000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw Error('Imagem local incompatível.')
+    runtime.image = image
+  }
+  const identity = {
+    image: local ? 'local-trusted' : runtime.image,
+    tool: [git(env.CP_REPO, '--version'), process.version, process.platform, process.arch],
+    options: {
+      version: 1,
+      adapter: adapterId,
+      repeat,
+      runtime: env.CP_RUNTIME || '',
+      reuse: reuseTrees(env),
+    },
+  }
+  const executor = { adapter: adapterId, repeat, runtime: hash(JSON.stringify(identity)) }
+  return { runtime, adapterId, repeat, identity, executor }
+}
+function artifactsFor(job, env, identity) {
+  if (!env.CP_ARTIFACT_DIR || !job.project) return
+  const project = hash(JSON.stringify([env.CP_URL ?? '', job.project]))
+  const directory = resolve(env.CP_ARTIFACT_DIR)
+  let parent = directory
+  while (!existsSync(parent) && dirname(parent) !== parent) parent = dirname(parent)
+  const rel = relative(realpathSync(env.CP_REPO), realpathSync(parent))
+  if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep))
+    throw Error('Mantenha o diretório de artefatos fora do clone.')
+  try {
+    const cache = openArtifacts({
+      project,
+      directory,
+      ttlSeconds: env.CP_ARTIFACT_TTL_SECONDS ? Number(env.CP_ARTIFACT_TTL_SECONDS) : undefined,
+      maxBytes: env.CP_ARTIFACT_MAX_BYTES ? Number(env.CP_ARTIFACT_MAX_BYTES) : undefined,
+    })
+    return { identity: { ...identity, project }, cache }
+  } catch (error) {
+    if (!error.code) throw error
+    console.error('Cache local indisponível. A preparação seguirá pelo Git.')
+  }
+}
 export function measureJob(job, env, timing = { probeMs: 0 }) {
   const started = performance.now()
   const repo = realpathSync(env.CP_REPO),
@@ -33,11 +93,19 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha)
       throw Error('Commit ausente no clone local.')
   const local = env.CP_MODE === 'local-trusted'
-  const runtime = selectRuntime(env)
-  const adapterId = createHash('sha256')
-    .update(readFileSync(adapter))
-    .update(local ? 'local-trusted' : runtime.image)
-    .digest('hex')
+  const { runtime, adapterId, repeat, identity, executor } = execution(env, adapter)
+  if (
+    job.mask !== undefined &&
+    (!executor ||
+      executor.runtime !== job.executor?.runtime ||
+      adapterId !== job.executor.adapter ||
+      repeat !== job.executor.repeat)
+  )
+    throw Error('Ambiente diferente da reserva do estado.')
+  if (identity && env.CP_ARTIFACT_DIR) {
+    timing.cacheHits ??= 0
+    timing.cacheMisses ??= 0
+  }
   const parents = refs.slice(1).map((sha) => {
     const [, parent, ...others] = git(repo, 'rev-list', '--parents', '-n', '1', sha).split(' ')
     return others.length ? null : parent || null
@@ -81,25 +149,35 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     return { measure, contract, ruleRevision, expected: rule.expected, rule: rule.name, unit: rule.unit }
   })
   const batches = reuseTrees(env) ? [rules] : rules.map((rule) => [rule])
-  const reports = batches.flatMap((batch) =>
-    scanBatch({
-      repo,
-      base: job.base,
-      branches: refs.slice(1),
-      rules: batch,
-      plan: job.coverage,
-      timing,
-      repeat: Number(env.CP_REPEAT || 2),
-      onError: (m, s) => console.error('Medição inconclusiva', m, s),
-    }),
-  )
+  const artifacts = artifactsFor(job, env, identity)
+  let reports
+  try {
+    reports = batches.flatMap((batch) =>
+      scanBatch({
+        repo,
+        base: job.base,
+        branches: refs.slice(1),
+        rules: batch,
+        plan: job.coverage,
+        stateMask: job.mask,
+        artifacts,
+        timing,
+        repeat,
+        onError: (m, s) => console.error('Medição inconclusiva', m, s),
+      }),
+    )
+  } finally {
+    artifacts?.cache.close()
+  }
   timing.gitMs = Math.round(performance.now() - started - timing.probeMs)
   timing.probeMs = Math.round(timing.probeMs)
-  return reports.map((report) => {
+  return reports.map((report, index) => {
     report.branches = job.heads.map(
       (h, i) => String.fromCharCode(65 + i) + ' ' + (h.pr ? 'PR #' + h.pr : h.sha.slice(0, 12)),
     )
-    return { ...report, adapter: adapterId, parents }
+    const rule = job.rules[index]
+    const part = job.mask !== undefined ? { ruleId: rule.id, contractId: hash(revisionContent(rule)) } : {}
+    return { ...report, ...part, adapter: adapterId, parents }
   })
 }
 // As medições de Git e Docker são síncronas. A thread principal continua renovando a reserva.
@@ -122,6 +200,11 @@ async function measureWithLease(job, env, renew) {
       'CP_FETCH',
       'CP_REPEAT',
       'CP_REUSE_TREE',
+      'CP_DISTRIBUTE',
+      'CP_URL',
+      'CP_ARTIFACT_DIR',
+      'CP_ARTIFACT_TTL_SECONDS',
+      'CP_ARTIFACT_MAX_BYTES',
     ].map((k) => [k, env[k]]),
   )
   const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CP_')))
@@ -263,21 +346,44 @@ export async function work(env, once = false, inspect = false) {
       return
     }
   }
-  do {
+  const distributed = env.CP_DISTRIBUTE === '1'
+  const executor = distributed ? execution(env, realpathSync(env.CP_ADAPTER)).executor : undefined
+  const deliver = async (payload) => {
+    try {
+      return await api('complete', payload)
+    } catch (error) {
+      // Entre a renovação e a resposta, o projeto pode cancelar o trabalho
+      // ou atribuir o estado a outro processo. Não interromper toda a fila.
+      if (error.status !== 409) throw error
+      console.error('Resultado recusado. Confira a reserva e a revisão no painel.')
+      return null
+    }
+  }
+  let jobId
+  for (;;) {
     const job = await api('claim', {
       protocol: 1,
       coverage: 1,
+      ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],
       profiles: ['events', ...profileTypes],
     })
     if (job.incompatible) throw Error('Versão do executor incompatível.')
     if (job.idle) {
-      if (once) return
+      if (once) {
+        // Uma parte entregue não permite sinalizar aprovação do trabalho.
+        if (jobId) process.exitCode = 1
+        return
+      }
       await wait(8000)
       continue
     }
     const { lease, ...request } = job
-    const proof = { id: job.id, lease }
+    const proof = {
+      id: job.id,
+      lease,
+      ...(job.mask !== undefined && { mask: job.mask, revision: job.revision }),
+    }
     const reports = [],
       timing = { gitMs: 0, probeMs: 0 }
     try {
@@ -288,17 +394,34 @@ export async function work(env, once = false, inspect = false) {
         reports.push(...batch.reports)
         timing.gitMs += batch.timing.gitMs
         timing.probeMs += batch.timing.probeMs
+        for (const field of ['cacheHits', 'cacheMisses'])
+          if (batch.timing[field] !== undefined) timing[field] = (timing[field] ?? 0) + batch.timing[field]
       }
     } catch (error) {
-      await api('complete', { ...proof, error: true })
+      if (error.status !== 409) await deliver({ ...proof, error: true })
       console.error('Trabalho rejeitado ou não executado.', error.message.split('\n')[0].slice(0, 150))
-      if (once) process.exitCode = 2
+      if (once) {
+        process.exitCode = 2
+        return
+      }
       continue
     }
-    const result = await api('complete', { ...proof, reports, timing })
+    const result = await deliver({ ...proof, reports, timing })
+    if (!result) {
+      if (!once) continue
+      process.exitCode = 2
+      return
+    }
     console.log(job.id, result.status)
-    if (once && result.status !== 'passed') process.exitCode = 1
-  } while (!once)
+    if (once) {
+      if (job.mask !== undefined && result.status === 'running') {
+        jobId = job.id
+        continue
+      }
+      if (result.status !== 'passed') process.exitCode = 1
+      return
+    }
+  }
 }
 if (isMainThread && process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {

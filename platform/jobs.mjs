@@ -1,7 +1,18 @@
 import { profileTypes } from '../lib/profiles.mjs'
 import { id, hash, token, now, requireThat as check, log, integer, line, charge, may } from './common.mjs'
 import { judgeCheck, resultDescription, scopeDescription } from './check-results.mjs'
-import { currentJob } from './checks.mjs'
+import { currentJob, releaseJob } from './checks.mjs'
+import {
+  executorOf,
+  startPartition,
+  acceptsExecutor,
+  exhausted,
+  reserveState,
+  reservedState,
+  collectState,
+  updateProgress,
+  addTiming,
+} from './partitions.mjs'
 import { nextSequence, matchesRule } from './evidence.mjs'
 import { record, reportOf, approved, readCoverage } from './projects.mjs'
 import { planCoverage } from '../lib/coverage.mjs'
@@ -66,6 +77,26 @@ export async function schedule(db, p, ctx, b, preview = false) {
   check(Array.isArray(b.heads) && b.heads.length <= 5, 'Informe os commits.')
   const heads = b.heads.map((h) => ({ sha: ref(h.sha), agent: line(h.agent || 'Manual', 85) }))
   const coverage = b.coverage === undefined ? p.coverage : readCoverage(b.coverage)
+  // O registro e a cobrança pertencem à mesma transação. O mesmo pedido
+  // pode ser reenviado mesmo se a resposta se perdeu depois do commit.
+  let key, fingerprint
+  if (!preview && b.requestId !== undefined) {
+    check(
+      typeof b.requestId === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(b.requestId),
+      'Identificador de pedido inválido.',
+    )
+    key = hash(b.requestId)
+    fingerprint = hash(
+      JSON.stringify([b.base, heads, b.ruleId || null, b.coverage === undefined ? null : coverage]),
+    )
+    const existing = await db.get('jobRequest', p.id, key)
+    if (existing) {
+      check(existing.fingerprint === fingerprint, 'Identificador já usado para outro agendamento.', 409)
+      const original = await db.get('job', p.id, existing.id)
+      check(original, 'O trabalho anterior não está mais disponível.', 409)
+      return { id: original.id, coverage: original.coverage, reused: true }
+    }
+  }
   const j = await enqueue(
     db,
     p,
@@ -73,15 +104,14 @@ export async function schedule(db, p, ctx, b, preview = false) {
     { base: b.base, heads, coverage, preview, estimateId: b.estimateId },
     b.ruleId ? [b.ruleId] : null,
   )
+  if (key) await db.put('jobRequest', p.id, key, { fingerprint, id: j.id })
   return preview ? j : { id: j.id, coverage: j.coverage }
 }
 export async function outcome(db, job, status, note) {
   job.status = status
   job.note = note
   job.finished = now()
-  delete job.lease
-  delete job.until
-  await db.remove('queue', job.p, job.id)
+  await releaseJob(db, job)
   await db.put('job', job.p, job.id, job)
   if (job.checks)
     await db.put('task', '', job.id, {
@@ -114,6 +144,7 @@ export async function runnerProject(db, key) {
 export async function runner(db, key, action, b) {
   const p = await runnerProject(db, key)
   if (action === 'claim') {
+    const executor = executorOf(b)
     const compatible = b.protocol === undefined || b.protocol === 1
     const status = !compatible ? 'incompatible' : b.protocol === undefined ? 'legacy' : 'ready'
     const seen = await db.get('workerStatus', p.id, 'last')
@@ -126,11 +157,13 @@ export async function runner(db, key, action, b) {
       const item = await db.nextQueued(p.id, Date.now())
       if (!item) break
       const j = item.job
-      if (j.attempts >= 3) {
+      if (b.jobId !== undefined && b.jobId !== j.id) break
+      if (exhausted(j, Date.now())) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
       }
       if (
+        (j.partition && !acceptsExecutor(j, executor)) ||
         (j.coverage && j.coverage.mode !== 'exhaustive' && b.coverage !== 1) ||
         j.request.some(
           (r) =>
@@ -142,20 +175,26 @@ export async function runner(db, key, action, b) {
         await db.put('workerStatus', p.id, 'last', { at: Date.now(), status: 'incompatible' })
         return { idle: true, incompatible: true }
       }
+      if (executor && j.coverage && j.status === 'waiting') startPartition(j, executor)
       j.status = 'running'
       j.timing ??= { waitMs: item.waitMs }
       j.timing.selectMs = item.selectMs
-      j.attempts++
-      j.until = Date.now() + leaseMs
-      const lease = token()
-      j.lease = hash(lease)
+      let reservation
+      if (j.partition) reservation = reserveState(j, Date.now(), leaseMs)
+      else {
+        j.attempts++
+        j.until = Date.now() + leaseMs
+        const lease = token()
+        j.lease = hash(lease)
+        reservation = { lease, rules: j.request }
+      }
       await db.put('job', p.id, j.id, j)
       return {
         id: j.id,
         base: j.base,
         heads: j.heads,
-        rules: j.request,
-        lease,
+        project: p.id,
+        ...reservation,
         repo: p.github?.repo,
         ...(b.coverage === 1 && j.coverage && { coverage: j.coverage }),
       }
@@ -165,41 +204,61 @@ export async function runner(db, key, action, b) {
   const j = await db.get('job', p.id, line(b.id, 24))
   // Reenvio idêntico deve recuperar a resposta se a conexão cair depois do commit.
   const receipt = action === 'complete' ? hash(JSON.stringify(b)) : null
-  if (receipt && j?.receipt === receipt) return { ok: true, status: j.status, note: j.note, duplicate: true }
-  check(
-    j && j.status === 'running' && j.until > Date.now() && hash(line(b.lease, 64)) === j.lease,
-    'Execução expirada ou desconhecida.',
-    409,
+  if (
+    receipt &&
+    j?.status !== 'canceled' &&
+    (j?.receipt === receipt ||
+      j?.stateReceipts?.includes(receipt) ||
+      j?.partition?.states.some((s) => s.receipt === receipt))
   )
+    return { ok: true, status: j.status, note: j.note, duplicate: true }
+  check(j && j.status === 'running', 'Execução expirada ou desconhecida.', 409)
+  const slot = j.partition ? reservedState(j, b) : null
+  if (!slot)
+    check(
+      b.mask === undefined && j.until > Date.now() && hash(line(b.lease, 64)) === j.lease,
+      'Execução expirada ou desconhecida.',
+      409,
+    )
   if (j.checks) check(await currentJob(db, p, j), 'Geração do Check expirada.', 409)
   if (action === 'extend') {
     const seen = await db.get('workerStatus', p.id, 'last')
     if (seen) await db.put('workerStatus', p.id, 'last', { ...seen, at: Date.now() })
-    j.until = Date.now() + leaseMs
+    if (slot) {
+      slot.until = Date.now() + leaseMs
+      updateProgress(j)
+    } else j.until = Date.now() + leaseMs
     await db.put('job', p.id, j.id, j)
     return { ok: true }
   }
-  j.receipt = receipt
   if (b.error) {
+    if (slot && slot.attempts < 3) {
+      j.stateReceipts ??= []
+      j.stateReceipts.push(receipt)
+      delete slot.lease
+      delete slot.until
+      updateProgress(j)
+      await db.put('job', p.id, j.id, j)
+      return { ok: true, status: 'running' }
+    }
+    j.receipt = receipt
     await outcome(db, j, 'error', 'O executor não pôde medir. Verifique os registros locais.')
     return { ok: true }
   }
-  check(Array.isArray(b.reports) && b.reports.length === j.rules.length, 'Faltam resultados.')
+  const reports = slot ? await collectState(db, j, slot, b, receipt) : b.reports
+  if (slot && !reports) return { ok: true, status: 'running' }
+  j.receipt = receipt
+  check(Array.isArray(reports) && reports.length === j.rules.length, 'Faltam resultados.')
   // Tempos enviados pelo executor são informativos. Não entram na prova nem na cobrança.
-  if (b.timing && j.timing) {
-    for (const field of ['gitMs', 'probeMs']) {
-      const ms = b.timing[field]
-      if (Number.isSafeInteger(ms) && ms >= 0 && ms <= 604800000) j.timing[field] = ms
-    }
-  }
+  if (!slot) addTiming(j, b.timing)
   const refs = [j.base, ...j.heads.map((h) => h.sha)]
   const errors = [],
     partial = [],
     results = []
   j.runs = []
   for (const [i, rule] of j.request.entries()) {
-    const report = reportOf(b.reports[i])
-    const { parents, adapter } = b.reports[i]
+    const report = reportOf(reports[i])
+    const { parents, adapter } = reports[i]
     check(
       typeof adapter === 'string' && /^[0-9a-f]{64}$/.test(adapter),
       'Identificação do adaptador ausente ou inválida. Atualize o executor.',

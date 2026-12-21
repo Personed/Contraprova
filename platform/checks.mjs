@@ -35,6 +35,16 @@ export async function retireCheck(db, p, checkId) {
   })
 }
 
+export async function releaseJob(db, job) {
+  if (job.partition) {
+    await db.remove('fragments', job.p, job.id)
+    delete job.partition
+  }
+  delete job.lease
+  delete job.until
+  await db.remove('queue', job.p, job.id)
+}
+
 // O identificador do lote é (projeto, PR alvo). A geração é monotônica no projeto,
 // mesmo após fechamento, mudança A → B → A ou nova conexão ao repositório.
 export async function refreshBatch(db, p, pr, reason, remove = false) {
@@ -50,9 +60,7 @@ export async function refreshBatch(db, p, pr, reason, remove = false) {
         if (['running', 'waiting'].includes(job.status)) {
           job.status = 'canceled'
           job.finished = job.invalidated
-          delete job.lease
-          delete job.until
-          await db.remove('queue', p.id, job.id)
+          await releaseJob(db, job)
         }
         await db.put('job', p.id, job.id, job)
       }
@@ -119,15 +127,13 @@ export async function migrateChecks(db) {
     const active = ['waiting', 'running'].includes(job.status)
     const publishing = await db.get('task', '', job.id)
     if (active || publishing) {
-      await db.remove('queue', job.p, job.id)
+      await releaseJob(db, job)
       await db.remove('task', '', job.id)
       job.invalidated = now()
       if (active) {
         job.status = 'canceled'
         job.note = 'Atualização do formato de Check.'
         job.finished = job.invalidated
-        delete job.until
-        delete job.lease
       }
       await db.put('job', job.p, job.id, job)
       if (linked) {

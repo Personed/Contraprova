@@ -33,6 +33,7 @@ const parts = {
   ],
   worker: [
     'worker.mjs',
+    'lib/artifacts.mjs',
     'lib/impact.mjs',
     'lib/coverage.mjs',
     'scripts/impact.mjs',

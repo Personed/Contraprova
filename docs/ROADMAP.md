@@ -49,7 +49,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | [#45](https://github.com/Personed/Counter/issues/45) Construir o grafo de impacto por revisão · [Índice e consulta](v1.3/IMPACTO.md) | [#40](https://github.com/Personed/Counter/issues/40) |
 | [#46](https://github.com/Personed/Counter/issues/46) Selecionar grupos de PRs pelo risco de interação · [Orçamento e critérios](v1.3/SELECAO.md) | [#45](https://github.com/Personed/Counter/issues/45) |
 | [#47](https://github.com/Personed/Counter/issues/47) Planejar cobertura exaustiva, por pares e por trios · [Plano, custo e limites](v1.3/COBERTURA.md) | [#46](https://github.com/Personed/Counter/issues/46), [#22](https://github.com/Personed/Counter/issues/22) |
-| [#48](https://github.com/Personed/Counter/issues/48) Distribuir estados entre executores e reutilizar artefatos imutáveis | [#47](https://github.com/Personed/Counter/issues/47), [#21](https://github.com/Personed/Counter/issues/21) |
+| [#48](https://github.com/Personed/Counter/issues/48) Distribuir estados entre executores e reutilizar artefatos imutáveis · [Execução e recuperação](v1.3/EXECUCAO-DISTRIBUIDA.md) | [#47](https://github.com/Personed/Counter/issues/47), [#21](https://github.com/Personed/Counter/issues/21) |
 
 ## [v1.4 · Integração, ordem de entrega e reversão](https://github.com/Personed/Counter/milestone/10)
 
