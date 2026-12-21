@@ -118,4 +118,6 @@ npm test
 npm run smoke
 ```
 
+Para conferir a revisão no painel com Playwright e Chromium instalados, rode `npm run check:browser`. Use `COUNTER_CHROMIUM` para indicar um executável local. O ensaio abre a comparação com acesso de leitura em 390 × 844 e 1440 × 844, aguarda as fontes e verifica os três quadros. A diferença vertical entre os topos deve ser de no máximo 1 px mesmo quando a legenda ocupa duas linhas.
+
 Para reverter, pause novos agendamentos, conclua ou cancele trabalhos afetados e arquive as regras desses perfis. Retome apenas com políticas revisadas. Mantenha um leitor compatível para o histórico. Não há migração de banco. Antes de restaurar binários anteriores, teste a restauração em ambiente isolado e preserve as provas posteriores.

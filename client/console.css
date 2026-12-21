@@ -166,6 +166,8 @@ form [type='submit'] {
   gap: 12px;
 }
 .pixel-review figure {
+  display: grid;
+  grid-template-rows: 1fr auto;
   margin: 0;
   font-size: .86rem;
   overflow-wrap: anywhere;
