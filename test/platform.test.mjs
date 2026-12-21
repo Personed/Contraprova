@@ -362,3 +362,47 @@ test('Execução local · #41 · executor envia apenas a sequência normalizada 
   assert.equal(result.deviations[0].reason, 'deadline')
   assert.deepEqual(result.deviations[0].positions, [1, 2])
 })
+
+test('Execução local · #42 · um lote injeta atraso e deslocamento e remove pixels privados no executor', async (t) => {
+  const { performanceRule, visualRule, shifted } = await import('./profile-fixtures.mjs')
+  const { settings, sha } = await gitFixture(t)
+  const { root, owner, p, state, action } = await site(t)
+  const home = mkdtempSync(join(tmpdir(), 'counter-profile-job-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const adapter = join(home, 'adapter.mjs')
+  writeFileSync(
+    adapter,
+    `import {readFileSync} from 'node:fs'
+    const {version,ruleRevision,input,...other}=JSON.parse(readFileSync(0))
+    if(Object.keys(other).length)process.exit(1)
+    const regression=readFileSync('stream.mjs','utf8').includes('partial')
+    const value=input.kind==='latency'
+      ? {environment:${JSON.stringify(performanceRule.expected.environment)},runs:[[99,...Array(5).fill(regression?14:9)]]}
+      : {environment:${JSON.stringify(visualRule.expected.environment)},pixels:regression?'${shifted}':'fff000000fff000abc',durationsMs:[5]}
+    console.log(JSON.stringify({version,ruleRevision,value}))`,
+  )
+  for (const rule of [performanceRule, visualRule]) {
+    const draft = await action('rule', rule)
+    await action('decide', { ruleId: draft.id, status: 'approved' })
+  }
+  const { key } = await action('key')
+  await action('job', { base: sha('main'), heads: [{ sha: sha('stream') }] })
+  // O modo --once deve sinalizar as duas regressões sem encerrar o processo da suíte.
+  await assert.rejects(
+    promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
+      env: { ...process.env, ...settings, CP_URL: root, CP_KEY: key, CP_ADAPTER: adapter, CP_REPEAT: '2' },
+    }),
+    (error) => error.code === 1 && / failed/.test(error.stdout),
+  )
+  const { runs } = await state()
+  assert.equal(runs.length, 2)
+  for (const run of runs) {
+    const { report } = await owner.request('run?p=' + p.id + '&id=' + run.id)
+    assert.equal(report.repeat, 2)
+    assert.doesNotMatch(JSON.stringify(report.rows), /abc/)
+    const result = analyze(report)
+    assert.equal(result.comparison, 'regression')
+    assert.deepEqual(result.minimal, [1])
+    assert.equal(result.metrics[1].value, report.contract.type === 'visual' ? 4 : 14)
+  }
+})

@@ -1,3 +1,4 @@
+import { profileTypes } from './lib/profiles.mjs'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -286,7 +287,7 @@ export async function work(env, once = false, inspect = false) {
     }
   }
   do {
-    const job = await api('claim', { protocol: 1, contracts: [2], profiles: ['events'] })
+    const job = await api('claim', { protocol: 1, contracts: [2], profiles: ['events', ...profileTypes] })
     if (job.incompatible) throw Error('Versão do executor incompatível.')
     if (job.idle) {
       if (once) return

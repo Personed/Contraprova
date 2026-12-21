@@ -160,6 +160,27 @@ form [type='submit'] {
   align-items: center;
   padding: 16px 0;
 }
+.pixel-review {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.pixel-review figure {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  margin: 0;
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+.pixel-review svg {
+  display: block;
+  width: 100%;
+  height: clamp(90px, 18vw, 185px);
+  margin-top: 8px;
+  background: var(--base);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 .event-difference {
   padding: 0 16px;
   border-left: 3px solid var(--accent);

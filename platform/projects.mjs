@@ -248,6 +248,7 @@ export function reportOf(value) {
       expected,
       branches,
       ...(contract !== undefined && { contract }),
+      ...(repeat !== undefined && { repeat: integer(repeat, 1, 5) }),
       ...(ruleRevision !== undefined && { ruleRevision }),
       rows: rows.map(({ mask, value, error }) => {
         check(value === null || error == null, 'Medição com valor e erro simultâneos.', 422)
@@ -264,7 +265,6 @@ export function reportOf(value) {
       )
       r.commits = commits
     }
-    if (repeat !== undefined) r.repeat = integer(repeat, 1, 5)
     return r
   } catch {
     check(false, 'Relatório inválido. Confira o formato, a regra e os subconjuntos.', 422)

@@ -31,6 +31,8 @@ Em **Regras → Nova regra**, escolha o formato, informe a entrada, o valor espe
 | `boolean` | `true` ou `false` | Igualdade exata. Zero e texto são inválidos |
 | `json` | Objeto ou lista | Igualdade estrutural completa por padrão. Com `paths`, todos os caminhos declarados devem passar |
 | [`events`](EVENTOS.md) | Política de etapas e captura completa | Eventos, transições, ordem, ocorrências e prazos em milissegundos |
+| [`performance`](DESEMPENHO-E-VISUAL.md) | Orçamento por ambiente e séries em ms | Percentis, aquecimento, amostragem e dispersão |
+| [`visual`](DESEMPENHO-E-VISUAL.md) | Referência RGB444 e região observada | Máscaras, tolerância por canal e capturas estáveis |
 
 No perfil `json`, os caminhos começam com `/` e usam índices decimais a partir de zero. Use `~1` para uma barra e `~0` para um til. A leitura aceita somente propriedades próprias. Um valor ausente ou nulo na raiz ou no caminho escolhido deixa a medição inconclusiva. No modo completo, valores nulos dentro de um objeto são dados comparáveis.
 
@@ -42,7 +44,7 @@ Os limites são de 140 caracteres no nome, 24 na unidade, 5.000 bytes no objeto 
 
 O servidor atribui `ruleRevision` ao criar a regra v2. Calcula SHA-256 sobre o JSON canônico de `["counter/2", name, input, unit, expected, contract]`. A serialização ordena recursivamente as chaves por unidades UTF-16, preserva a ordem das listas e usa `JSON.stringify` para primitivos e nomes. A descrição e a aprovação ficam fora da revisão. O identificador da regra ainda é exigido. Qualquer mudança de parâmetros requer uma nova versão.
 
-A reserva usa `{"protocol":1,"contracts":[2]}`. Para regras de eventos, o executor precisa também anunciar `profiles: ["events"]`. Um executor antigo que encontre um lote v2 recebe `incompatible` sem consumir uma tentativa. Atualize o executor antes de ativar regras novas para manter a fila em movimento.
+A reserva usa `{"protocol":1,"contracts":[2]}`. O executor anuncia em `profiles` os perfis que suporta. O lote exige suporte a cada perfil de eventos, desempenho ou comparação visual que utiliza. Um executor antigo que encontre um lote v2 recebe `incompatible` sem consumir uma tentativa. Atualize o executor antes de ativar regras novas para manter a fila em movimento.
 
 O executor confere a revisão e entrega ao adaptador somente `version`, `ruleRevision` e `input`. A saída deve ser um objeto JSON de até 4.096 bytes com a mesma versão e revisão e exatamente um entre `value` e `error`. Exemplo mínimo para a entrada acima.
 

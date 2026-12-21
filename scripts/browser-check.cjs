@@ -8,6 +8,7 @@ const { chromium } = require('playwright')
     args: ['--disable-dev-shm-usage', '--disable-background-networking'],
   })
   const { site, rule, sample } = await import('../test/helpers.mjs')
+  const { visualRule, frame, shifted } = await import('../test/profile-fixtures.mjs')
   const teardown = []
   try {
     for (const width of [390, 1440]) {
@@ -102,6 +103,37 @@ const { chromium } = require('playwright')
       await page.waitForFunction(
         () => document.activeElement !== document.body && location.hash === '#execucoes',
       )
+      // As três imagens precisam ficar alinhadas mesmo quando uma legenda ocupa duas linhas.
+      const draft = await action('rule', visualRule)
+      await action('decide', { ruleId: draft.id, status: 'approved' })
+      const { name: ruleName, unit, expected, contract } = visualRule
+      const layout = await action('import', {
+        ruleId: draft.id,
+        report: {
+          format: 'counter/2',
+          rule: ruleName,
+          unit,
+          contract,
+          expected,
+          ruleRevision: draft.ruleRevision,
+          repeat: 2,
+          branches: ['layout'],
+          rows: [
+            { mask: 0, value: frame(expected.reference) },
+            { mask: 1, value: frame(shifted) },
+          ],
+        },
+      })
+      await page.goto(root + '/#execucoes/' + p.id + '/' + layout.id)
+      const frames = page.locator('.pixel-review svg')
+      await frames.first().waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const tops = await frames.evaluateAll((items) => items.map((el) => el.getBoundingClientRect().top))
+      assert.equal(tops.length, 3)
+      const offset = Math.max(...tops) - Math.min(...tops)
+      console.log(width, 'desalinhamento dos quadros em px', offset)
+      assert.ok(offset <= 1, 'Imagens desalinhadas em ' + width + ' px • ' + tops)
+      await measure('diferença visual')
       assert.deepEqual(errors, [])
       console.log(width, 'resolvida via teclado')
       await page.close()
