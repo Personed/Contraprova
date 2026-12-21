@@ -12,7 +12,7 @@ export async function until(cb) {
 }
 
 // O documento usa a URL de retorno. Toda requisição fica no servidor descartável.
-export async function openPanel(t, root, owner, url = root) {
+export async function openPanel(t, root, owner, url = root, prepare = () => {}) {
   const data = await fetch(root).then((r) => r.text())
   const dom = new JSDOM(data, { url, runScripts: 'outside-only' })
   const w = dom.window,
@@ -26,9 +26,12 @@ export async function openPanel(t, root, owner, url = root) {
   w.HTMLDialogElement.prototype.close = function () {
     this.open = false
   }
+  // O fetch do Node só aceita sinais do AbortController do mesmo ambiente.
+  w.AbortController = AbortController
   w.fetch = (path, opts) =>
     fetch(root + path, { ...opts, headers: { ...opts.headers, cookie: owner.cookie } })
   Object.assign(w, matrix)
+  prepare(w)
   const code = await fetch(root + '/console.mjs').then((r) => r.text())
   w.eval(code.replace(/^import [^\n]+/m, ''))
   await until(() => q('#view'))

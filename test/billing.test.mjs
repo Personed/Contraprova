@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import Stripe from 'stripe'
 import { site, rule, sample } from './helpers.mjs'
 import { pgOnly, isolatedPostgres } from './postgres.mjs'
-import { openPanel } from './panel-helpers.mjs'
+import { openPanel, until } from './panel-helpers.mjs'
 import { failAudit } from './brain-helpers.mjs'
 import { billing } from '../platform/billing.mjs'
 import { plans } from '../platform/common.mjs'
@@ -193,10 +193,12 @@ test('#25 · retomar pedido anterior à atualização mantém parâmetros e chav
   await f.checkout()
   const { body, key } = f.calls[0]
   const { currency, adaptive_pricing, ...legacy } = body
+  legacy.success_url = legacy.cancel_url
   await f.api.store.tx(async (db) => {
     const ws = await db.get('space', '', f.w)
     delete ws.pendingSession
     delete ws.pendingCurrency
+    delete ws.pendingReturn
     await db.put('space', '', f.w, ws)
   })
   await f.checkout()
@@ -223,8 +225,10 @@ test('Checkout repetido após falha, duplo clique, sessão concluída e atraso d
   const { body } = f.calls[0]
   assert.equal(body.subscription_data.metadata.workspace, f.w)
   assert.equal(body.client_reference_id, f.w)
-  assert.equal(body.success_url, config.APP_URL + '/#planos')
-  assert.equal(body.cancel_url, body.success_url)
+  assert.equal(body.cancel_url, config.APP_URL + '/#planos')
+  const { pendingReturn } = await f.space()
+  assert.match(pendingReturn, /^[a-f0-9]{24}$/)
+  assert.equal(body.success_url, config.APP_URL + '/?checkout=' + pendingReturn + '#planos')
   assert.deepEqual(body.line_items, [{ price: 'price_team', quantity: 1 }])
   await f.checkout(409, 'pro')
   const other = f.browser()
@@ -254,9 +258,8 @@ test('#25 · voltar a /#planos com sessão autenticada exibe apenas a cota confi
   const pg = await isolatedPostgres(t)
   const f = await setup(t, pg.env)
   const verify = async (url, plan, runs) => {
-    assert.equal(url, config.APP_URL + '/#planos')
     const { w, q } = await openPanel(t, f.root, f.user, url)
-    assert.equal(w.location.href, url)
+    assert.equal(w.location.href, config.APP_URL + '/#planos')
     assert.equal(q('#workspace').value, f.w)
     assert.equal(q('#view h1').textContent, 'Planos')
     assert.equal(q('.balance strong').textContent, plan)
@@ -378,6 +381,7 @@ test('Portal, limites, falha, recuperação, pausa de vendas e cancelamento pres
   const editor = f.browser()
   await editor.signup('editor', code)
   assert.equal((await editor.request('state')).role, 'editor')
+  await editor.request('billing', null, 403)
   for (const body of [{ plan: 'team' }, { portal: true }]) await editor.request('billing', body, 403)
   const draft = await user.request('rule', { project, ...rule })
   await user.request('decide', { project, status: 'approved', ruleId: draft.id })
@@ -579,3 +583,128 @@ for (const [name, incomplete] of [
     assert.equal((await f.state()).activity.filter((a) => a.actor === 'Stripe').length, 2)
   })
 }
+
+test('Checkout com webhook atrasado atualiza o mesmo painel aberto', pgOnly, async (t) => {
+  const pg = await isolatedPostgres(t)
+  const f = await setup(t, pg.env)
+  await f.checkout(200, 'developer')
+  const { success_url } = f.calls[0].body
+  const { w, q } = await openPanel(t, f.root, f.user, success_url)
+  const document = w.document
+  assert.equal(w.location.href, config.APP_URL + '/#planos')
+  assert.match(q('#view [role=status]').textContent, /Confirmando assinatura/)
+  assert.equal(q('[data-act="pay"]'), null)
+  assert.equal(q('#view h1').textContent, 'Planos')
+  assert.equal(q('#workspace').value, f.w)
+  assert.equal(q('.balance strong').textContent, 'Free')
+  assert.equal(q('.balance progress').max, 30)
+
+  f.publish(f.sub('active', 'developer'))
+  assert.equal((await f.state()).workspace.plan, 'free')
+  assert.ok((await f.hook(event('evt_atraso'))).ok)
+  assert.equal((await f.state()).workspace.plan, 'developer')
+
+  // Aguardar a atualização do documento original sem disparar eventos de interface.
+  const deadline = Date.now() + 20000
+  while (Date.now() < deadline && q('.balance strong')?.textContent !== 'Developer') {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.equal(w.document, document)
+  assert.equal(w.location.href, config.APP_URL + '/#planos')
+  assert.equal(q('#workspace').value, f.w)
+  assert.equal(q('.balance strong').textContent, 'Developer')
+  assert.equal(q('.balance progress').max, 500)
+  assert.equal(q('#view [role=status]'), null)
+  assert.equal(f.calls.length, 1)
+  assert.equal(q('[data-act="pay"][data-id="developer"]'), null)
+  assert.ok(q('[data-act="portal"]'))
+})
+
+// Avançar apenas os temporizadores do painel, sem afetar o servidor nem a rede.
+function panelTimers() {
+  const timers = new Map()
+  return {
+    install(w) {
+      w.setTimeout = (fn, ms) => {
+        timers.set(fn, ms)
+        return fn
+      }
+      w.clearTimeout = (fn) => timers.delete(fn)
+    },
+    async run(ms) {
+      const fn = [...timers.keys()].find((fn) => timers.get(fn) === ms)
+      assert.ok(fn, 'Faltou temporizador de ' + ms + ' ms')
+      timers.delete(fn)
+      await fn()
+    },
+    timers,
+  }
+}
+
+test('Cancelamento e marcador de outro pedido não iniciam confirmação nem alteram a cota', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const { cancel_url, success_url } = f.calls[0].body
+  const status = await f.user.request('billing')
+  assert.deepEqual(status, (await f.state()).workspace)
+  assert.doesNotMatch(JSON.stringify(status), /cus_|cs_test_|pendingKey|pendingSession|price_/)
+  await f.browser().request('billing', null, 401)
+  for (const url of [cancel_url, success_url.replace(status.checkoutReturn, 'invalido')]) {
+    const clock = panelTimers()
+    const { q } = await openPanel(t, f.root, f.user, url, clock.install)
+    assert.equal(q('.balance strong').textContent, 'Free')
+    assert.ok(q('[data-act="pay"]'))
+    assert.equal(q('#view [role=status]'), null)
+    assert.equal(clock.timers.size, 0)
+  }
+})
+
+test('Confirmação tolera falha e assinatura incompleta, para no limite e permite verificar sem recomprar', async (t) => {
+  const f = await setup(t)
+  await f.checkout(200, 'developer')
+  const clock = panelTimers()
+  const { w, q } = await openPanel(t, f.root, f.user, f.calls[0].body.success_url, clock.install)
+  const request = w.fetch
+  w.fetch = async () => {
+    throw Error('Sem rede')
+  }
+  await clock.run(1000)
+  w.fetch = request
+  f.publish(f.sub('incomplete', 'developer'))
+  await f.hook(event('incompleta', 'customer.subscription.created'))
+  for (const ms of [2000, 4000, 8000, 8000]) await clock.run(ms)
+  assert.match(q('#view [role=status]').textContent, /Confirmando assinatura/)
+  await clock.run(120000)
+  assert.equal(clock.timers.size, 0)
+  assert.equal(q('.balance strong').textContent, 'Free')
+  assert.equal(q('[data-act="pay"]'), null)
+
+  f.publish(f.sub('active', 'developer'))
+  await f.hook(event('paga'))
+  q('[data-act="verifyCheckout"]').click()
+  await clock.run(1000)
+  assert.equal(q('.balance strong').textContent, 'Developer')
+  assert.equal(clock.timers.size, 0)
+  assert.equal(f.calls.length, 1)
+})
+
+test('Sair de Planos cancela a consulta em curso e descarta sua resposta atrasada', async (t) => {
+  const f = await setup(t)
+  await f.checkout()
+  const clock = panelTimers()
+  const { w, q } = await openPanel(t, f.root, f.user, f.calls[0].body.success_url, clock.install)
+  const pending = Promise.withResolvers()
+  let signal
+  w.fetch = (path, opts) => {
+    signal = opts.signal
+    return pending.promise
+  }
+  const checking = clock.run(1000)
+  w.location.hash = 'equipe'
+  await until(() => signal.aborted)
+  pending.resolve(Response.json({ id: f.w, plan: 'team' }))
+  await checking
+  assert.equal(q('.balance strong').textContent, 'Free')
+  assert.equal(q('#view h1').textContent, 'Equipe')
+  assert.equal(clock.timers.size, 0)
+})

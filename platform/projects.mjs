@@ -29,6 +29,20 @@ export function aiEnv(env, ws) {
   if (ws.selfHosted || env.SHARE_AI_KEY === '1') return env
   return { ...env, OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined }
 }
+export function workspaceInfo({ ws, role }) {
+  const pending =
+    (ws.pendingSession && ws.pendingUntil > Date.now()) || ws.subscriptionStatus === 'incomplete'
+  return {
+    name: ws.name,
+    id: ws.id,
+    plan: ws.plan,
+    selfHosted: ws.selfHosted,
+    billing: !!ws.customer,
+    subscription: ws.subscriptionStatus,
+    hasSubscription: !!ws.subscription,
+    checkoutReturn: role === 'owner' && pending ? ws.pendingReturn : undefined,
+  }
+}
 export async function state(db, ctx, pid, env) {
   const { ws, role, user, actor } = ctx,
     w = ws.id
@@ -37,15 +51,7 @@ export async function state(db, ctx, pid, env) {
   const p = pid ? await project(db, ctx, pid) : projects[0]
   const month = now().slice(0, 7)
   const out = {
-    workspace: {
-      name: ws.name,
-      id: w,
-      plan: ws.plan,
-      selfHosted: ws.selfHosted,
-      billing: !!ws.customer,
-      subscription: ws.subscriptionStatus,
-      hasSubscription: !!ws.subscription,
-    },
+    workspace: workspaceInfo(ctx),
     role,
     username: actor,
     plans,
