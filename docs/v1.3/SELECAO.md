@@ -1,6 +1,6 @@
 # Seleção de PRs por risco de interação
 
-O [GitHub App](../INTEGRACOES.md) escolhe um grupo por PR alvo. O alvo sempre ocupa a primeira vaga. O executor mede todas as combinações **do grupo escolhido**, incluindo a base isolada. Um resultado verde cobre o grupo nas condições da política de bloqueio. Outras combinações ficam sem medição.
+O [GitHub App](../INTEGRACOES.md) escolhe um grupo por PR alvo. O alvo sempre ocupa a primeira vaga. Por padrão, o executor mede todas as combinações **do grupo escolhido**, incluindo a base isolada. O titular também pode escolher [cobertura por pares ou trios](COBERTURA.md) em grupos de quatro ou cinco PRs. Um resultado verde cobre o grupo nas condições da política de bloqueio. Outras combinações ficam sem medição.
 
 ## Configurar o grupo
 
@@ -43,7 +43,7 @@ Quando há disputa por vagas, cada candidata é comparada ao alvo na ordem abaix
 | 3 | Histórico | Execuções do executor com ambos os PRs em um mesmo conjunto mínimo de falha, nas últimas 60 execuções do projeto. Conta uma vez por execução do mesmo repositório. |
 | 4 | Arquivos | Caminhos alterados em comum, incluindo o nome anterior em renomeações. |
 
-Persistindo o empate, o menor número de PR vence. As fixadas vêm antes das vagas automáticas. Se todas couberem, as vizinhas de cada grupo entram por número e o servidor dispensa a leitura de arquivos das candidatas. O mesmo conjunto de entradas, índices, histórico e política gera o mesmo resultado em qualquer ordem da lista.
+Persistindo o empate, o menor número de PR vence. As fixadas vêm antes das vagas automáticas. Se todas couberem, as vizinhas de cada grupo entram por número e o servidor só lê os arquivos das candidatas se precisar priorizar estados para uma amostra. O mesmo conjunto de entradas, índices, histórico e política gera o mesmo resultado em qualquer ordem da lista.
 
 O grafo combina o índice da base com o de cada SHA quando disponíveis. Assim, uma remoção pode encontrar vínculos na base e uma adição pode encontrá-los no novo SHA. Importe os índices antes do evento que inicia a análise. O painel sinaliza vínculos incertos. Se o alvo não alcançar um contrato ou recurso indexado, restam histórico e caminhos de arquivos. Zero significa que nenhum sinal foi encontrado nos dados consultados. O traço identifica uma comparação dispensada.
 
@@ -51,7 +51,7 @@ Em **Auditoria → Como o grupo foi escolhido**, confira as contagens, o motivo 
 
 ## Vigência, custo e limites
 
-- A auditoria lê até 300 arquivos do alvo. Havendo disputa, a seleção consulta até 100 arquivos por candidata, com até quatro requisições simultâneas. Uma página de arquivos cheia recebe aviso de possível leitura parcial. Em repositórios grandes, confira a cota do GitHub App. Mudanças além dessas janelas podem passar despercebidas.
+- A auditoria lê até 300 arquivos do alvo. Havendo disputa ou amostragem, a seleção consulta até 100 arquivos por candidata, com até quatro requisições simultâneas. Uma página de arquivos cheia recebe aviso de possível leitura parcial. Em repositórios grandes, confira a cota do GitHub App. Mudanças além dessas janelas podem passar despercebidas.
 - Antes de cobrar uma seleção por risco, o serviço confere de novo a lista e o alvo. Uma troca durante a coleta exige nova leitura. A referência Git da base e os dados dos participantes também precisam coincidir.
 - A geração guarda os números e SHAs considerados, o orçamento e os sinais usados. Na publicação, o servidor reconfere a composição sem reclassificar o próprio resultado. Um push na base, uma alteração de política ou uma mudança na composição pode retirar um Check anterior e gerar novo ensaio. Isso inclui uma candidata anteriormente fora do grupo que ganhou um novo commit.
 - O risco orienta a escolha. A política individual ou de lote continua determinando o bloqueio. O executor mantém as verificações de autoria. Trabalhos manuais conservam os SHAs indicados pelo titular.

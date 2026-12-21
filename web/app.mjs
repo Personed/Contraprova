@@ -34,7 +34,7 @@ export function mountLab(root,demo,report=null){
   function metricLabel(m){return fmt(metric(m))+(r.contract?.type==='events'?'':' '+r.unit)}
   const kind=m=>metric(m)===null?'na':result.failed.includes(m)?'bad':'good'
   const symbols={good:'✓',bad:'×',na:'?'}
-  const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'Medição instável. Repita o ensaio.',environment_mismatch:'Ambiente incompatível.',insufficient_samples:'Amostras insuficientes.'}
+  const errors={merge:'O Git não conseguiu integrar as mudanças.',probe:'O teste não gerou um número válido.',unstable:'Medição instável. Repita o ensaio.',environment_mismatch:'Ambiente incompatível.',insufficient_samples:'Amostras insuficientes.',not_selected:'Fora da amostra. Repita com cobertura exaustiva.'}
   function select(mask){
     selected=mask
     root.querySelectorAll('.choice').forEach((b,i)=>b.setAttribute('aria-pressed',!!(mask&(1<<i))))
@@ -146,7 +146,7 @@ export function mountLab(root,demo,report=null){
       list(el,'span',null,'toggle')
       el.onclick=()=>select(selected^(1<<i))
     })
-    put('matrix-title',result.count+' combinações testadas')
+    put('matrix-title',result.unknown.length?(result.count-result.unknown.length)+' de '+result.count+' combinações medidas':result.count+' combinações testadas')
     $('legend').replaceChildren()
     const tally=(count,one,many)=>count+' '+(count===1?one:many)
     list($('legend'),'span',tally(result.passed,'passou','passaram'))
@@ -172,12 +172,23 @@ export function mountLab(root,demo,report=null){
     put('icon',clear?'✓':s.failed.length?'!':'?')
     put('finding',clear?'Todas as combinações passaram':s.status==='failed-base'?(s.finalPassed?'A base diverge e a combinação final passa':'A base já diverge'):s.status==='unknown-base'?'A base não pôde ser medida':first!==undefined?
        (s.minimal.length===1?'Conjunto mínimo · ':'Conjuntos mínimos · ')+s.minimal.map(code).join(', '):s.pending.length?'Mínimo pendente · '+s.pending.map(x=>code(x.mask)).join(', '):'Faltam medições confiáveis')
-    put('detail',!imported?version?'O cálculo usa a diferença entre totais consecutivos da mesma geração. O teste original foi mantido.':
-      batch?'A, B e C juntas descontaram 1.300 tokens a mais. D escondeu a falha no teste com as cinco branches ativas.':
-      'As cinco branches passaram sozinhas e os dez pares também. A falha apareceu ao juntar streaming, roteamento e créditos.':
-      clear?'A conclusão vale apenas para a regra informada e a ordem usada.':
-      (s.status.endsWith('base')?'Revise a referência e a medição da base antes de atribuir uma divergência às branches.':
-      (s.largest.length?'Maiores grupos em que todos os subconjuntos passaram — '+s.largest.map(code).join(', ')+'. ':'')+(s.pending.length?s.pending.map(x=>code(x.mask)+' · falta '+x.missing.map(m=>code(m.mask)+' ('+(errors[m.error]||m.error)+')').join(', ')).join('. '):s.unknown.length?'Há medições inconclusivas. Revise os erros da CLI.':'A seleção mostra quais mudanças interagem nesta regra.')))
+    if(!imported){
+      put('detail',version?'O cálculo usa a diferença entre totais consecutivos da mesma geração. O teste original foi mantido.':
+        batch?'A, B e C juntas descontaram 1.300 tokens a mais. D escondeu a falha no teste com as cinco branches ativas.':
+        'As cinco branches passaram sozinhas e os dez pares também. A falha apareceu ao juntar streaming, roteamento e créditos.')
+    }else{
+      const skipped=s.skipped||[], details=[]
+      if(skipped.length)details.push('Cobertura parcial. Estados fora da amostra — '+skipped.map(code).join(', ')+'. Repita com cobertura exaustiva.')
+      if(clear)details.push('A conclusão vale apenas para a regra informada e a ordem usada.')
+      else if(s.status.endsWith('base'))details.push('Revise a referência e a medição da base antes de atribuir uma divergência às branches.')
+      else{
+        if(s.largest.length)details.push('Maiores grupos em que todos os subconjuntos passaram — '+s.largest.map(code).join(', ')+'.')
+        if(s.pending.length)details.push(s.pending.map(x=>code(x.mask)+' · falta '+x.missing.map(m=>code(m.mask)+' ('+(errors[m.error]||m.error)+')').join(', ')).join('. '))
+        else if(s.unknown.length>skipped.length)details.push('Há medições inconclusivas. Revise os erros da CLI.')
+        else if(!skipped.length)details.push('A seleção mostra quais mudanças interagem nesta regra.')
+      }
+      put('detail',details.join(' '))
+    }
     $('next').hidden=!!imported&&first===undefined
     put('next',imported?'Selecionar mínimo':version?'Ver original':'Ver correção')
     $('next').onclick=()=>{if(imported)select(first);else{version=1-version;selected=7;render()}}

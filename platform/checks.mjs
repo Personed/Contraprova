@@ -6,6 +6,7 @@ export function policyOf(p) {
     base: p.base,
     parallel: p.parallel,
     ...(p.selection && { selection: hash(JSON.stringify(p.selection)) }),
+    ...(p.coverage && { coverage: p.coverage }),
     // A ausência deste campo preserva o contrato dos lotes estritos já agendados.
     ...(p.checkScope === 'individual' && { checkScope: 'individual' }),
     blockAudit: p.blockAudit,

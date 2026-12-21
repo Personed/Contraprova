@@ -43,6 +43,8 @@ Com executor e regras, o Check aguarda a matriz. Em **Integrações → IA e pol
 
 Se apenas A+B divergir, a combinação aparece como interação envolvendo o alvo. Qualquer divergência ou medição inconclusiva em um estado obrigatório impede o sucesso. Uma auditoria bloqueante do diff do alvo impede o sucesso nos dois modos. A configuração individual mantém as medições exploratórias no histórico e a validação de correções continua exigindo a matriz inteira aprovada.
 
+A [cobertura de estados](v1.3/COBERTURA.md) é exaustiva por padrão. Com quatro ou cinco participantes, o titular pode limitar a avaliação a pares ou trios de risco e seus vizinhos. Se a amostra deixar lacunas e não houver falha obrigatória, o Check pede nova execução nas duas políticas. Confira o plano e o limite de avaliações no resumo do Check.
+
 O Check informa a base, o PR auditado, os participantes, as mudanças conhecidas fora da matriz e a cobertura observada. Com `APP_URL` configurada, o link de detalhes abre o ensaio no painel e exige acesso ao projeto. Confira o resultado individual e os demais mínimos em **Executor → Fila e resultados**.
 
 Sem executor ou regras e com exigência ligada, o Check solicita ação. Com a exigência desligada, a revisão estática sem bloqueios termina como neutra. Um novo commit ou alteração de etiqueta provoca nova análise. O fechamento de PR cancela trabalhos pendentes associados.

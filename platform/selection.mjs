@@ -119,7 +119,6 @@ async function rank(store, p, base, target, files, choices, readFiles) {
       }),
     )
   }
-  choices.sort(priority)
   return graph
 }
 
@@ -144,10 +143,18 @@ export async function selectGroup(store, p, base, target, pool, files, readFiles
     }
   }
   const slots = budget - 1 - selected.length
-  const ranked = slots > 0 && choices.length > slots
-  const graph = ranked && (await rank(store, p, base, target, files, choices, readFiles))
+  const contested = slots > 0 && choices.length > slots
+  // Mesmo quando todas as vizinhas cabem, a amostragem dos estados precisa
+  // dos sinais. Preservar a ordem dos participantes para a prova exaustiva.
+  const sampled = p.coverage && selected.length + Math.min(slots, choices.length) >= 3
+  const ranked = Boolean(contested || sampled)
+  const inputs = sampled
+    ? [...candidates.filter((c) => c.decision === 'pinned'), ...(slots ? choices : [])]
+    : choices
+  const graph = ranked && (await rank(store, p, base, target, files, inputs, readFiles))
+  if (contested) choices.sort(priority)
   for (const [index, c] of choices.entries()) {
-    c.decision = index >= slots ? 'budget' : ranked ? 'risk' : 'available'
+    c.decision = index >= slots ? 'budget' : contested ? 'risk' : 'available'
     if (index < slots) selected.push(c.pr)
   }
   return {

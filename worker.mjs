@@ -87,6 +87,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
       base: job.base,
       branches: refs.slice(1),
       rules: batch,
+      plan: job.coverage,
       timing,
       repeat: Number(env.CP_REPEAT || 2),
       onError: (m, s) => console.error('Medição inconclusiva', m, s),
@@ -263,7 +264,12 @@ export async function work(env, once = false, inspect = false) {
     }
   }
   do {
-    const job = await api('claim', { protocol: 1, contracts: [2], profiles: ['events', ...profileTypes] })
+    const job = await api('claim', {
+      protocol: 1,
+      coverage: 1,
+      contracts: [2],
+      profiles: ['events', ...profileTypes],
+    })
     if (job.incompatible) throw Error('Versão do executor incompatível.')
     if (job.idle) {
       if (once) return

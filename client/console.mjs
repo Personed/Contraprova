@@ -631,6 +631,7 @@ function filteredHistory() {
   )
 }
 const missingReason = {
+  not_selected: 'fora da amostra',
   merge: 'conflito de merge',
   unstable: 'medição instável',
   environment_mismatch: 'ambiente incompatível',
@@ -724,6 +725,14 @@ function queueList() {
         date(j.at) +
           ' · ' +
           j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
+          (j.coverage
+            ? '<br>' +
+              h(coverageModes[j.coverage.mode]) +
+              ' · ' +
+              j.coverage.estimate.initial +
+              ' avaliações iniciais de ' +
+              j.coverage.estimate.exhaustive
+            : '') +
           timingLine(j.timing) +
           (j.note ? '<br><span class="check-note">' + h(j.note) + '</span>' : ''),
         (j.invalidated
@@ -1211,6 +1220,147 @@ function mcpSettings() {
   )
 }
 
+const coverageModes = {
+  exhaustive: 'Exaustiva',
+  pairs: 'Pares',
+  triples: 'Trios',
+  import: 'Importada',
+}
+function coverageFields() {
+  const { mode = 'exhaustive', limit = 32, seed = 0 } = p.coverage || {}
+  return (
+    '<fieldset><legend>Cobertura de estados</legend>' +
+    select(
+      'coverageMode',
+      'Estratégia',
+      [
+        ['exhaustive', 'Exaustiva'],
+        ['pairs', 'Pares'],
+        ['triples', 'Trios'],
+      ],
+      mode,
+    ) +
+    '<div class="cols" data-sampling' +
+    (mode === 'exhaustive' ? ' hidden' : '') +
+    '>' +
+    field(
+      'coverageLimit',
+      'Teto de estados por regra',
+      limit,
+      'number',
+      'required min="8" max="32" step="1"',
+    ) +
+    field(
+      'coverageSeed',
+      'Semente de desempate',
+      seed,
+      'number',
+      'required min="0" max="4294967295" step="1"',
+    ) +
+    '</div><small>Até três mudanças, a matriz é sempre exaustiva. Pares e trios podem deixar lacunas. A cobertura parcial exige nova execução para comprovar a correção.</small></fieldset>'
+  )
+}
+function coverageInput(values) {
+  return values.coverageMode === 'exhaustive'
+    ? { mode: 'exhaustive' }
+    : { mode: values.coverageMode, limit: Number(values.coverageLimit), seed: Number(values.coverageSeed) }
+}
+function jobInput(values) {
+  return {
+    project: pid,
+    base: values.base,
+    ruleId: values.ruleId,
+    coverage: coverageInput(values),
+    heads: values.heads
+      .trim()
+      .split(/\n/)
+      .map((v) => {
+        const [sha, ...name] = v.trim().split(/\s+/)
+        return { sha, agent: name.join(' ') }
+      }),
+  }
+}
+function estimateJob(f) {
+  const output = f.querySelector('[data-estimate]')
+  const submit = f.querySelector('[type=submit]')
+  let pending, request
+  const project = pid,
+    workspace = ws
+  const update = () => {
+    clearTimeout(pending)
+    request?.abort()
+    const body = jobInput(Object.fromEntries(new FormData(f)))
+    submit.disabled = true
+    f.estimateId = null
+    const valid = [body.base, ...body.heads.map((h) => h.sha)].every((s) =>
+      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(s.trim()),
+    )
+    output.textContent = valid
+      ? 'Calculando a estimativa…'
+      : 'Informe a base e os commits completos para estimar a execução.'
+    if (!valid) return
+    request = new AbortController()
+    const { signal } = request
+    const current = () => f.isConnected && pid === project && ws === workspace && !signal.aborted
+    pending = setTimeout(async () => {
+      if (!current()) return
+      try {
+        const { coverage, estimateId } = await api('job-preview', body, signal)
+        if (!current()) return
+        const { initial, maximum, exhaustive, maxProbes } = coverage.estimate
+        output.textContent =
+          coverageModes[coverage.mode] +
+          ' · ' +
+          initial +
+          ' avaliações iniciais · até ' +
+          maximum +
+          ' de ' +
+          exhaustive +
+          ' no total. Com até cinco repetições, o limite é de ' +
+          maxProbes +
+          ' medições. Custo de uma análise.'
+        f.estimateId = estimateId
+        submit.disabled = false
+      } catch (error) {
+        if (current()) output.textContent = error.message
+      }
+    }, 180)
+  }
+  f.addEventListener('input', update)
+  update()
+}
+function coverageDetails(c) {
+  if (!c || c.mode === 'exhaustive') return ''
+  const title = c.requiresRerun ? 'Cobertura parcial' : 'Cobertura integral'
+  const seed = c.seed === undefined ? '' : ' · semente ' + h(c.seed)
+  const text =
+    title +
+    ' · ' +
+    c.measured.length +
+    '/' +
+    c.universe.length +
+    ' estados medidos · ' +
+    c.gaps.length +
+    (c.gaps.length === 1 ? ' lacuna' : ' lacunas') +
+    (c.exhausted ? ' · orçamento esgotado' : '')
+  return (
+    '<section class="stack">' +
+    note(text, c.requiresRerun ? 'warn' : '') +
+    '<small>' +
+    h(coverageModes[c.mode]) +
+    seed +
+    ' · ' +
+    c.expanded.length +
+    ' estados adicionais</small>' +
+    (c.requiresRerun
+      ? '<p>Para comprovar a correção, repita a matriz exaustiva e confira os estados sem resultado confiável.</p><details><summary>Ver lacunas</summary><p>' +
+        c.gaps.map(code).join(' · ') +
+        '</p></details>'
+      : '') +
+    '</section>'
+  )
+}
+
 function selectionFields() {
   const { budget = 5, pinned = [], excluded = [], reason = '' } = p.selection || {}
   return (
@@ -1273,6 +1423,7 @@ function settings() {
             '<fieldset><legend>Políticas de revisão</legend>' +
             tick('parallel', 'Combinar até cinco PRs internos com a mesma base', p.parallel) +
             selectionFields() +
+            coverageFields() +
             select(
               'checkScope',
               'Bloqueio do Check no GitHub',
@@ -1549,6 +1700,7 @@ function reviewContext(r, s) {
   return `<section class="stack review-context">
     <div class="between"><h3>Revisão da entrega</h3><div class="flex">${actions.join('')}</div></div>
     ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
+    ${coverageDetails(r.coverage)}
     ${eventReview(r.report, s)}
     ${eventPolicyDetails(r.report)}
     ${contractDetails(r.report)}
@@ -1704,7 +1856,7 @@ function showRun(r) {
         ? note('A base não pôde ser medida. Revise a referência antes de atribuir a falha.', 'warn')
         : s.minimal.length
           ? note('Combinações mínimas · ' + s.minimal.map(code).join(', '), 'bad')
-          : s.pending.length
+          : s.pending.length || s.skipped?.length === s.unknown.length
             ? ''
             : s.unknown.length
               ? note('Há medições inconclusivas. Confira os erros da execução.', 'warn')
@@ -1751,7 +1903,7 @@ function showRun(r) {
    ${profileReview(report, sample)}
    ${reviewContext(r, s)}
    ${r.check ? '<details open><summary>Check do PR #' + h(r.pr) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
-   <section class="matrix-results stack"><div class="between"><h3>Combinações medidas</h3>${segments('Combinações', options, options[0][0])}</div>
+   <section class="matrix-results stack"><div class="between"><h3>${s.skipped?.length ? 'Estados da matriz' : 'Combinações medidas'}</h3>${segments('Combinações', options, options[0][0])}</div>
    ${table(
      ['Combinação', 'Valor medido', s.metrics ? 'Diferença vs. base' : 'Diferença', 'Resultado'],
      lines.map((x) => [
@@ -2454,11 +2606,13 @@ async function change(action, id) {
       .map((sha, i) => sha + ' ' + (r.agents?.[i] || ''))
       .join('\n')
     f.elements.ruleId.value = r.ruleId
+    f.elements.coverageMode.value = 'exhaustive'
+    f.elements.coverageMode.dispatchEvent(new Event('input', { bubbles: true }))
     f.elements.heads.focus()
     return
   }
-  if (action === 'schedule')
-    return modal(
+  if (action === 'schedule') {
+    modal(
       'Executar sobre commits',
       form(
         'job',
@@ -2468,10 +2622,14 @@ async function change(action, id) {
             ['', 'Todas as aprovadas'],
             ...data.rules.filter((r) => r.status === 'approved').map((r) => [r.id, r.name]),
           ]) +
-          note('Use de um a cinco commits disponíveis no clone do executor.'),
+          note('Use de um a cinco commits disponíveis no clone do executor.') +
+          coverageFields() +
+          '<output class="note" data-estimate aria-live="polite"></output>',
         'Colocar na fila',
       ),
     )
+    return estimateJob(dlg.querySelector('form'))
+  }
   if (action === 'import')
     return modal(
       'Importar medição',
@@ -2654,7 +2812,7 @@ async function submit(f) {
   if (a === 'filterProofs') return browseProofs(a)
   if (a === 'impact') return f.sendIndex()
   let route = a
-  const b = { ...values, project: pid }
+  let b = { ...values, project: pid }
   if (['approve', 'archive'].includes(a)) {
     route = 'decide'
     b.ruleId = id
@@ -2681,15 +2839,13 @@ async function submit(f) {
     } else b.supersedes = id
   }
   if (a === 'cancel') b.jobId = id
-  if (a === 'job')
-    b.heads = b.heads
-      .trim()
-      .split(/\n/)
-      .map((v) => {
-        const [sha, ...name] = v.trim().split(/\s+/)
-        return { sha, agent: name.join(' ') }
-      })
+  if (a === 'job') {
+    if (!f.estimateId) throw Error('Confira a estimativa antes de agendar.')
+    b = { ...jobInput(values), estimateId: f.estimateId }
+  }
   if (a === 'settings') {
+    b.coverage = coverageInput(values)
+    for (const key of ['coverageMode', 'coverageLimit', 'coverageSeed']) delete b[key]
     const numbers = (s) => {
       if (!s.trim()) return []
       return s.split(',').map((value) => {
@@ -2872,11 +3028,23 @@ document.addEventListener('submit', async (ev) => {
     await submit(f)
   } catch (e) {
     failure(e, f)
+    if (f.dataset.action === 'job' && f.isConnected) f.dispatchEvent(new Event('input'))
   } finally {
-    btn.disabled = false
+    btn.disabled = f.dataset.action === 'job' && !f.estimateId
     btn.textContent = text
   }
 })
+document.addEventListener(
+  'input',
+  (ev) => {
+    const mode = ev.target
+    if (mode.name !== 'coverageMode') return
+    const box = mode.form.querySelector('[data-sampling]')
+    box.hidden = mode.value === 'exhaustive'
+    for (const input of box.querySelectorAll('input')) input.disabled = box.hidden
+  },
+  true,
+)
 document.addEventListener('change', async (ev) => {
   const { id, value } = ev.target
   if (!['project', 'workspace'].includes(id)) return

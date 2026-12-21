@@ -1,6 +1,8 @@
 # Executor de medições
 
-O servidor web mantém regras e trabalhos. Em uma máquina de confiança separada, `worker.mjs` consulta o servidor por HTTPS. O executor recebe os hashes e os dados dos cenários aprovados. Para cada combinação, cria uma cópia Git temporária e chama o adaptador com a entrada da regra. O servidor valida os commits, refaz a análise a partir das medições e guarda a evidência.
+O servidor web mantém regras e trabalhos. Em uma máquina de confiança separada, `worker.mjs` consulta o servidor por HTTPS. O executor recebe os hashes e os dados dos cenários aprovados. Para cada combinação selecionada, cria uma cópia Git temporária e chama o adaptador com a entrada da regra. O servidor valida os commits, refaz a análise a partir das medições e guarda a evidência.
+
+Em **Agendar ensaio**, confira o [plano de cobertura e a estimativa de custo](v1.3/COBERTURA.md). Atualize o executor antes de habilitar pares ou trios no projeto. Com `--once`, uma amostra incompleta resulta no código de saída 1.
 
 ## Provar a correção do mesmo caso
 
