@@ -23,7 +23,7 @@ import {
 } from './common.mjs'
 import { analyze, code, indices, FORMAT, validate } from '../lib/matrix.mjs'
 import { audit, parseDiff } from '../lib/audit.mjs'
-import { validOrigin } from '../lib/discovery.mjs'
+import { discoveryTarget, validOrigin } from '../lib/discovery.mjs'
 import { validateRule, generate, modelName } from './ai.mjs'
 
 export function aiEnv(env, ws) {
@@ -188,20 +188,17 @@ export async function createRule(db, p, actor, b, extra = {}) {
       const base = rules.find((r) => r.id === row.supersedes)
       check(base?.status === 'approved', 'A regra escolhida mudou. Revise a proposta novamente.', 409)
     }
+    const current = discoveryTarget(rules, b.discovery.test, row.supersedes)
+    if (current) return { ...current, reused: true }
     const sameRevision = rules.find((r) => r.ruleRevision === row.ruleRevision)
-    if (sameRevision?.status === 'draft')
-      check(
-        sameRevision.supersedes === row.supersedes,
-        'Já existe um rascunho com outro destino. Revise a regra existente.',
-        409,
-      )
-    const previous =
-      sameRevision ||
-      rules.find((r) => {
-        if (r.discovery?.test !== b.discovery.test || r.status === 'archived') return false
-        return row.supersedes ? r.status === 'draft' && r.supersedes === row.supersedes : true
-      })
-    if (previous) return { ...previous, reused: true }
+    const otherTarget = rules.some(
+      (r) =>
+        r.status === 'draft' &&
+        r.supersedes !== row.supersedes &&
+        (r.ruleRevision === row.ruleRevision || (!row.supersedes && r.discovery?.test === b.discovery.test)),
+    )
+    check(!otherTarget, 'Já existe um rascunho com outro destino. Revise a regra existente.', 409)
+    if (sameRevision) return { ...sameRevision, reused: true }
     row.discovery = b.discovery
     row.source = 'Assistente de testes'
   }
