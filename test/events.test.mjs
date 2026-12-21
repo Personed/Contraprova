@@ -1,12 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { JSDOM } from 'jsdom'
+import { mountLab } from '../web/app.mjs'
 import { createRepo } from '../example/build.mjs'
 import { scanBatch } from '../lib/runner.mjs'
-import { analyze } from '../lib/matrix.mjs'
-import { readMeasurement, validateContract } from '../lib/measurement.mjs'
+import { analyze, validate } from '../lib/matrix.mjs'
+import { matches, readMeasurement, validateContract } from '../lib/measurement.mjs'
 import { judgeCheck } from '../platform/check-results.mjs'
 import { contractOf, eligibility } from '../platform/evidence.mjs'
 import { reportOf } from '../platform/projects.mjs'
@@ -281,4 +283,90 @@ test('#41 · editor cria e reabre a política sem alterar a ordem e o prazo', as
   q('#rule-detail [data-act="rule"]').click()
   assert.equal(q('dialog [name="measurementType"]').value, 'events')
   assert.deepEqual(JSON.parse(q('dialog [name="expected"]').value), policy)
+})
+
+test('#41 · todas as permutações do grafo respeitam as duas dependências mesmo com timestamps iguais', () => {
+  const dag = {
+    ...policy,
+    steps: [
+      { name: 'a' },
+      { name: 'b' },
+      { name: 'c', after: [{ event: 'a', withinMs: 0 }, { event: 'b' }] },
+      { name: 'd', after: [{ event: 'a' }] },
+    ],
+  }
+  function permutations(names) {
+    if (!names.length) return [[]]
+    return names.flatMap((n) => permutations(names.filter((k) => k !== n)).map((rest) => [n, ...rest]))
+  }
+  const sample = (names) => trace(...names.map((name) => ({ name, at: 100 })))
+  const report = matrix(null, dag)
+  report.rows[0].value = sample(['a', 'b', 'c', 'd'])
+  const orders = permutations(['a', 'b', 'c', 'd'])
+  assert.equal(orders.length, 24)
+  for (const names of orders) {
+    report.rows[1].value = sample(names)
+    const pass =
+      names.indexOf('a') < names.indexOf('c') &&
+      names.indexOf('a') < names.indexOf('d') &&
+      names.indexOf('b') < names.indexOf('c')
+    assert.equal(analyze(report).status, pass ? 'passed' : 'failed', names.join(','))
+  }
+  report.rows[1].value = sample(['a', 'b', 'd', 'c'])
+  report.rows[1].value.events[3].at++
+  assert.equal(analyze(report).deviations[0].reason, 'deadline')
+})
+
+test('#41 · uma retentativa permitida não pode ocorrer depois da confirmação ou renovar o prazo', () => {
+  const capped = {
+    ...policy,
+    steps: [
+      { name: 'send', max: 2 },
+      { name: 'ack', after: [{ event: 'send', withinMs: 50 }] },
+    ],
+  }
+  const send = { name: 'send', at: 0 },
+    ack = { name: 'ack', at: 50 }
+  const report = matrix(trace(send, { ...send, at: 40 }, ack), capped)
+  report.rows[0].value = trace(send, ack)
+  assert.equal(analyze(report).status, 'passed')
+  report.rows[1].value.events[2] = { ...ack, at: 51 }
+  assert.equal(analyze(report).deviations[0].reason, 'deadline')
+  report.rows[1].value = trace(send, ack, { ...send, at: 60 })
+  assert.deepEqual(analyze(report).deviations[0].positions, [2, 3])
+  report.rows[1].value = trace({ name: 'send', at: 10 }, { ...send, at: 15 }, { ...send, at: 20 }, ack)
+  assert.deepEqual(analyze(report).deviations[0].positions, [1, 2, 3])
+})
+
+test('#41 · comparação direta não aceita uma captura marcada como incompleta e o limite nunca trunca', () => {
+  assert.equal(matches({ ...reference, complete: false }, definition), false)
+  assert.equal(matches(trace({ ...start, at: NaN }, audit, done), definition), false)
+  const tooLong = trace(...Array.from({ length: 25 }, () => audit))
+  assert.throws(() => readMeasurement(envelope(tooLong), matrix(reference)), { code: 'output_limit' })
+})
+
+test('#41 · laboratório local explica o prazo na combinação selecionada sem dados brutos', (t) => {
+  const dom = new JSDOM(readFileSync(new URL('../web/index.html', import.meta.url), 'utf8'))
+  t.after(() => dom.window.close())
+  const doc = dom.window.document
+  const close = mountLab(doc, [], matrix(late))
+  t.after(close)
+  const graph = () => doc.querySelector('#graph').textContent
+  assert.match(graph(), /50 ms/)
+  assert.match(graph(), /51 ms/)
+  assert.doesNotMatch(doc.body.textContent, /SECRET/)
+  doc.querySelector('.cell[data-mask="0"]').click()
+  assert.doesNotMatch(graph(), /51 ms/)
+})
+
+test('#41 · reexportar uma captura só preserva metadados de medição e rótulos permitidos', () => {
+  const input = matrix(trace(start, audit, { ...done, to: 'SECRET-state' }))
+  input.debug = 'SECRET-debug'
+  input.rows[0].log = 'SECRET-log'
+  input.rows[1].value.notes = 'SECRET-notes'
+  const clean = validate(input)
+  assert.doesNotMatch(JSON.stringify(clean), /SECRET|payload/)
+  assert.equal(clean.rows[1].value.events[2].to, '?')
+  assert.deepEqual(validate(clean), clean)
+  assert.equal(analyze(clean).deviations[0].reason, 'transition')
 })

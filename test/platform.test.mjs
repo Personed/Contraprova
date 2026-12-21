@@ -14,6 +14,7 @@ import { promisify } from 'node:util'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { contractOf } from '../platform/evidence.mjs'
+import { analyze } from '../lib/matrix.mjs'
 import { charge } from '../platform/common.mjs'
 test('Autenticação, isolamento, convite de uso único e revogação de sessões', async (t) => {
   const { owner, p, action, browser, state } = await site(t)
@@ -348,4 +349,16 @@ test('Execução local · #41 · executor envia apenas a sequência normalizada 
     saved.report.rows[1].value.events.map((e) => e.at),
     [0, 5],
   )
+
+  const late = { ...draft, input: { delay: 6 } }
+  late.ruleRevision = contractOf(late)
+  const [report] = measureJob(
+    { base: sha('main'), heads: [{ sha: sha('stream') }], rules: [late] },
+    { ...settings, CP_ADAPTER: adapter },
+  )
+  assert.doesNotMatch(JSON.stringify(report), /PRIVATE/)
+  const result = analyze(report)
+  assert.equal(result.status, 'failed-base')
+  assert.equal(result.deviations[0].reason, 'deadline')
+  assert.deepEqual(result.deviations[0].positions, [1, 2])
 })
