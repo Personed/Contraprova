@@ -1,50 +1,9 @@
-import { readFileSync } from 'node:fs'
 import Stripe from 'stripe'
 import { stripeClient } from '../platform/billing.mjs'
 import { id, plans, Problem, requireThat as check } from '../platform/common.mjs'
 import { catalogErrors, checkOffer, events, mode, offers } from '../platform/stripe-catalog.mjs'
 
-async function readBody(res, max) {
-  const chunks = []
-  let length = 0
-  for await (const chunk of res.body) {
-    length += chunk.length
-    if (length > max) throw new Error('Resposta grande demais.')
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks)
-}
-
-// O fragmento #planos fica no navegador. Confira o HTML e o módulo que roteia a volta.
-async function checkDeployment(origin, get) {
-  for (const [path, file, types] of [
-    ['/healthz', null, ['application/json']],
-    ['/', 'index.html', ['text/html']],
-    ['/console.mjs', 'console.mjs', ['text/javascript', 'application/javascript']],
-  ]) {
-    const expected = file && readFileSync(new URL('../client/' + file, import.meta.url))
-    const max = expected?.length ?? 1024
-    const error = 'Confira o HTTPS, o estado e a versão da aplicação em ' + path + '.'
-    try {
-      const res = await get(origin + path, {
-        method: 'GET',
-        redirect: 'error',
-        credentials: 'omit',
-        signal: AbortSignal.timeout(10000),
-      })
-      const mime = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
-      if (res.status !== 200 || !types.includes(mime)) {
-        await res.body?.cancel()
-        throw new Problem(409, error)
-      }
-      const body = await readBody(res, max)
-      check(expected ? expected.equals(body) : JSON.parse(body).ok === true, error, 409)
-    } catch {
-      // Nunca reproduzir a resposta do servidor nem detalhes privados da conexão.
-      throw new Problem(409, error)
-    }
-  }
-}
+import { checkDeployment, readBody } from './deployment.mjs'
 
 // O diagnóstico público envia apenas {}. O assinado usa um tipo alheio à cobrança,
 // sem cliente, para que o servidor descarte o evento antes de consultar o banco.

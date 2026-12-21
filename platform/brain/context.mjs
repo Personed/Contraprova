@@ -48,7 +48,7 @@ function official({ body, ...link }, projectId) {
     'Referência de prova indisponível.',
     409,
   )
-  return { ...link, status: run.summary.status }
+  return { ...link, status: run.summary.status, reviewPath: '/#execucoes/' + projectId + '/' + link.runId }
 }
 
 export async function getProjectContext(
@@ -94,6 +94,7 @@ export async function getProjectContext(
       title,
       status,
       ruleId: resolution?.ruleId || protectedBy || ruleId,
+      ...(lastRun && { reviewPath: '/#execucoes/' + project.id + '/' + lastRun }),
       caseRevision: sequence,
       lastRun,
       resolvedBy,
@@ -108,6 +109,7 @@ export async function getProjectContext(
       at,
       ruleId,
       ruleRevision: scope.contract,
+      reviewPath: '/#execucoes/' + project.id + '/' + id,
       runRevision: started,
       status: summary.status,
       source,

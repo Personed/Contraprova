@@ -17,9 +17,13 @@ function pgTool(name, args, input) {
   ]
   const container = process.env.CP_TEST_PG_CONTAINER
   if (container)
-    return execFileSync('docker', ['exec', '-i', container, name, ...destination, ...args], { input })
+    return execFileSync('docker', ['exec', '-i', container, name, ...destination, ...args], {
+      input,
+      stdio: 'pipe',
+    })
   return execFileSync(name, [...destination, ...args], {
     input,
+    stdio: 'pipe',
     env: {
       ...process.env,
       PGHOST: url.hostname,
@@ -66,11 +70,44 @@ test(
       embedding: vector([1, 0, 0]),
     }
     const saved = await run('checkpoint', step)
+    await store.tx(async (db) => {
+      await db.put('finding', 'a', 'incident', {
+        id: 'incident',
+        status: 'open',
+        requiredSource: 'worker',
+        lastRun: 'execucao',
+      })
+      await db.put('queue', 'a', 'pending', { id: 'pending' })
+      await db.put('job', 'a', 'pending', { id: 'pending', status: 'waiting', attempts: 0 })
+    })
+    // Forma de instalação anterior à v1.1, com o mesmo esquema v4 e sem o novo índice.
+    await admin.query('DROP INDEX cp_queue_fifo')
+    const backupStart = performance.now()
     const backup = pgTool('pg_dump', ['-Fc', '-n', schema])
+    const backupMs = Math.round(performance.now() - backupStart)
     await admin.query(`ALTER SCHEMA ${schema} RENAME TO ${schema}_before`)
     try {
-      pgTool('pg_restore', ['--single-transaction', '--no-owner', '--no-acl'], backup)
+      const restore = (data) => pgTool('pg_restore', ['--single-transaction', '--no-owner', '--no-acl'], data)
+      assert.throws(() => restore(backup.subarray(0, Math.floor(backup.length * 0.75))))
+      assert.equal((await admin.query('SELECT to_regnamespace($1) AS ns', [schema])).rows[0].ns, null)
+      const start = performance.now()
+      restore(backup)
       const restored = await connect()
+      await restored.tx(async (db) => {
+        assert.equal((await db.get('finding', 'a', 'incident')).requiredSource, 'worker')
+        assert.equal((await db.nextQueued('a', Date.now())).job.id, 'pending')
+      })
+      await connect()
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname=$1 AND indexname='cp_queue_fifo'",
+            [schema],
+          )
+        ).rows[0].count,
+        '1',
+      )
+      t.diagnostic(JSON.stringify({ backupMs, restoreAndReopenMs: Math.round(performance.now() - start) }))
       assert.deepEqual(await call(restored, 'decide', op), decision)
       assert.equal((await call(restored, 'search', { text: 'restauração' })).items.length, 2)
       assert.equal((await call(restored, 'search', { embedding: op.embedding })).items.length, 2)

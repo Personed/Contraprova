@@ -34,7 +34,7 @@ const iconPaths = {
 }
 const icon = (name, w = 18) =>
   `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`
-const edition = 'Counter · v1.0.1 Comercial'
+const edition = 'Counter · v1.1.0-dev.0'
 const brand = `<div class="brand" title="${edition}"><svg viewBox="0 0 36 36" width="28" height="28" fill="#ff7529" aria-hidden="true"><path d="M18 1.8 35 10.5 18 19.2 1 10.5zM1 18l4.8-2.45L18 21.8l12.2-6.25L35 18l-17 8.7zM1 25.5l4.8-2.45L18 29.3l12.2-6.25L35 25.5l-17 8.7z"/></svg>Counter</div>`
 const art = `<figure class="login-chart"><figcaption class="between">Cobrança por geração <small>Exemplo</small></figcaption><svg viewBox="0 0 440 174" role="img" aria-label="Exemplo. A cobrança sobe de 1.200 para 2.500 tokens e volta a 1.200 na versão final.">
 <defs><linearGradient id="peak" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff7529" stop-opacity=".4"/><stop offset="1" stop-color="#ff7529" stop-opacity="0"/></linearGradient></defs>
@@ -440,15 +440,85 @@ const recent = (list) =>
         'Importe um relatório da CLI ou conecte o executor.',
         addRun(),
       )
+function workerHealth() {
+  const seen = data.workerStatus
+  if (!p.runner) return ['Sem chave', 'Gere a chave na configuração do executor.']
+  if (!seen)
+    return ['Aguardando conexão', 'Confira a máquina com npm run worker -- --check e inicie o executor.']
+  if (Date.now() - seen.at > 10 * 60000)
+    return ['Sem contato recente', 'Último contato em ' + date(seen.at) + '. Confira a máquina e a rede.']
+  if (seen.status === 'incompatible')
+    return ['Versão incompatível', 'Atualize o executor antes de reservar trabalhos.']
+  if (seen.status === 'legacy')
+    return [
+      'Versão não informada',
+      'O executor antigo ainda pode receber trabalhos. Atualize para conferir o protocolo.',
+    ]
+  return ['Conectado', 'Último contato em ' + date(seen.at) + '.']
+}
+function guideSteps(active) {
+  const [connection, detail] = workerHealth()
+  const agent = p.mcp || data.mcpTokens?.some((t) => Date.parse(t.expiresAt) > Date.now())
+  const steps = [
+    [
+      'Aprovar uma regra',
+      active ? 'Pronta para medir.' : 'Defina a entrada, o valor esperado e a unidade.',
+      'regras',
+      active,
+    ],
+    ['Conectar o executor', detail, 'fila', connection === 'Conectado'],
+    [
+      'Medir a base e uma mudança',
+      'Agende um ensaio com os commits do clone ou importe a matriz da CLI.',
+      'execucoes',
+      data.historyTotal,
+    ],
+  ]
+  const extra = [
+    [
+      'GitHub App',
+      p.github
+        ? p.github.repo + ' · ' + p.base
+        : data.config.github
+          ? 'Valide o repositório na branch padrão.'
+          : 'Configure o App para automatizar PRs.',
+      'integracoes',
+      p.github,
+    ],
+    [
+      'Brain',
+      data.config.brain
+        ? 'PostgreSQL com pgvector disponível.'
+        : 'Modo local. Configure PostgreSQL com pgvector para usar o Brain.',
+      'integracoes',
+      data.config.brain,
+    ],
+    [
+      'MCP por projeto',
+      agent ? 'Acesso emitido.' : 'O titular pode emitir e revogar tokens em Integrações.',
+      'integracoes',
+      agent,
+    ],
+  ]
+  const list = (entries) =>
+    entries
+      .map(([title, desc, path, ready]) =>
+        row(h(title), h(desc), `<a class="link" href="#${path}">${ready ? '✓ Conferir' : 'Abrir'}</a>`),
+      )
+      .join('')
+  return (
+    list(steps) +
+    '<details><summary>Integrações opcionais</summary>' +
+    list(extra) +
+    '</details>' +
+    '<div class="flex"><a class="link" href="#laboratorio">Explorar exemplo sem configurar</a>' +
+    (owner && active && p.runner ? btn('schedule', 'Agendar ensaio', 'alt tiny') : '') +
+    '</div>'
+  )
+}
 function overview() {
   const { runs, rules } = data
   const active = rules.filter((r) => r.status === 'approved').length
-  const guide = [
-    ['Definir e aprovar uma regra', 'regras', active],
-    ['Vincular o repositório', 'integracoes', p.github],
-    ['Emitir a chave do executor', 'fila', p.runner],
-    ['Executar o primeiro teste', 'execucoes', runs.length],
-  ]
   const last = runs[0]
   const counts = last?.summary
   const failed = counts ? counts.count - counts.passed - counts.unknown : 0
@@ -460,14 +530,7 @@ function overview() {
     <div class="flex investigation">${btn('run', last.summary.status === 'passed' ? 'Ver medição' : 'Investigar', '', last.id, 'search')}
     <small>${failed ? `${failed} de ${counts.count} com divergência` : `${counts.passed} de ${counts.count} passaram`}${counts.unknown ? ' · ' + counts.unknown + ' inconclusiva' + (counts.unknown > 1 ? 's' : '') : ''}</small></div>
     </div><div id="latest"><p>Calculando a sequência…</p></div></section>`
-    : card(
-        'Primeiros passos',
-        guide
-          .map(([t, k, done]) =>
-            row(t, '', `<a class="link" href="#${k}">${done ? '✓ Concluído' : 'Abrir'}</a>`),
-          )
-          .join(''),
-      )
+    : card('Primeiros passos', guideSteps(active))
   const stats = [
     ['execucoes', 'Execuções', data.historyTotal, 'Histórico do projeto'],
     ['regras', 'Regras aprovadas', active, 'Em uso no executor'],
@@ -590,6 +653,20 @@ function findingsList() {
     pager(page, 'findings')
   )
 }
+function timingLine(timing) {
+  if (!timing) return ''
+  const metrics = [
+    ['waitMs', 'Espera inicial'],
+    ['selectMs', 'Consulta da fila'],
+    ['gitMs', 'Preparação'],
+    ['probeMs', 'Medição'],
+    ['publishMs', 'Publicação'],
+  ]
+  const values = metrics
+    .filter(([key]) => Number.isFinite(timing[key]))
+    .map(([key, label]) => label + ' ' + number(timing[key]) + ' ms')
+  return values.length ? '<br>' + values.join(' · ') : ''
+}
 function queueList() {
   const items = data.jobs
     .map((j) =>
@@ -598,6 +675,7 @@ function queueList() {
         date(j.at) +
           ' · ' +
           j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
+          timingLine(j.timing) +
           (j.note ? '<br><span class="check-note">' + h(j.note) + '</span>' : ''),
         (j.invalidated
           ? tag('Desatualizado', 'warn')
@@ -765,13 +843,20 @@ function reviews() {
   ]
 }
 function jobs() {
+  const [connection, detail] = workerHealth()
+  const waiting =
+    data.oldestWaitMs == null
+      ? 'Nenhum trabalho disponível para reserva.'
+      : 'Maior espera disponível para reserva · ' + number(data.oldestWaitMs) + ' ms'
   const instructions = `<div class="stack"><div class="flex">${tag(p.runner ? 'Chave emitida' : 'Sem chave', p.runner ? 'good' : 'warn')}${owner ? btn('key', p.runner ? 'Trocar chave' : 'Gerar chave', 'alt tiny') + (p.runner ? btn('revoke', 'Revogar', 'danger tiny') : '') : ''}</div><p>Execute o serviço em uma máquina isolada com um clone de confiança. A chave fica apenas no executor. A pasta do projeto na nuvem não executa código dos PRs.</p><pre>CP_URL=${h(location.origin)}
+CP_PROJECT=${h(p.id)}
 CP_KEY=&lt;chave privada&gt;
 CP_REPO=/srv/meu-projeto
 CP_ADAPTER=/srv/adapter.mjs
 CP_GITHUB_REPO=${h(p.github?.repo || 'dono/repo')}
 CP_AUTHORS=autor-confiavel
-CP_FETCH=1</pre><p>Salve as variáveis fora do repositório. Com Docker ativo e a imagem já baixada, use o comando abaixo.</p><pre>node --env-file=.env.worker worker.mjs</pre><small>O adaptador recebe a entrada como JSON pela entrada padrão e imprime um inteiro. Consulte o exemplo do pacote.</small></div>`
+CP_FETCH=1</pre><p>Salve as variáveis fora do repositório. Com Docker ativo e a imagem já baixada, use o comando abaixo.</p><pre>npm run worker -- --check
+npm run worker</pre><small>O adaptador recebe a entrada como JSON pela entrada padrão e imprime um inteiro. Consulte o exemplo do pacote.</small></div>`
   return [
     'O executor busca trabalhos e devolve os valores medidos.',
     panels([
@@ -780,8 +865,12 @@ CP_FETCH=1</pre><p>Salve as variáveis fora do repositório. Com Docker ativo e 
         'Fila e resultados',
         card(
           'Fila e resultados',
-          '<div id="jobs" tabindex="-1" aria-label="Ensaios do projeto">' + queueList() + '</div>',
-        ) + note('A emissão de uma chave não confirma que a máquina está conectada.'),
+          row('Executor · ' + h(connection), h(detail)) +
+            note(waiting) +
+            '<div id="jobs" tabindex="-1" aria-label="Ensaios do projeto">' +
+            queueList() +
+            '</div>',
+        ),
       ],
       ['machine', 'Configuração', card('Conectar máquina', instructions)],
     ]),
@@ -829,7 +918,25 @@ function metrics() {
   ]
 }
 function mcpSettings() {
-  const url = '<pre>' + h(location.origin) + '/mcp</pre>'
+  const envName = 'COUNTER_TOKEN_' + p.id.toUpperCase()
+  const config = {
+    mcpServers: {
+      ['counter-' + p.id]: {
+        type: 'http',
+        url: location.origin + '/mcp',
+        headers: { Authorization: 'Bearer ${env:' + envName + '}' },
+      },
+    },
+  }
+  const url =
+    '<pre>' +
+    h(location.origin) +
+    '/mcp</pre>' +
+    '<details><summary>Configuração deste projeto</summary><pre>' +
+    h(JSON.stringify(config, null, 2)) +
+    '</pre><p>Para clientes com substituição de variáveis de ambiente. Guarde o token em ' +
+    h(envName) +
+    ' fora do repositório. Revogue o acesso nesta página ao desconectar o agente.</p></details>'
   const access = (t) => (t.access === 'coordinate' ? 'Coordenação' : 'Leitura')
   const tokens = data.mcpTokens
     ?.map((t) =>
@@ -1093,6 +1200,37 @@ function filterMatrix(selected) {
     tr.hidden = selected !== '' && tr.dataset.outcome !== selected
   }
 }
+function reviewContext(r, s) {
+  const rule = data.rules.find((item) => item.id === r.ruleId)
+  const decisions = r.decisions?.map((d) => row('Decisão · revisão ' + h(d.revision), h(d.text))).join('')
+  const findings = r.finding
+  const actions = []
+  if (owner && p.runner && r.source === 'worker' && rule?.status === 'approved' && r.report.commits)
+    actions.push(btn('repeatRun', 'Repetir ensaio', 'alt tiny'))
+  if (write && findings?.status === 'open' && !findings.reviewRequired)
+    actions.push(
+      findings.protectedBy
+        ? btn('resolve', 'Validar correção', 'tiny', findings.id)
+        : btn('protect', 'Proteger caso', 'tiny', findings.id),
+    )
+  const rows = new Map(r.report.rows.map((x) => [x.mask, x.value]))
+  const masked = new Set()
+  for (const failed of s.failed) {
+    for (let bit = 1; bit < s.count; bit *= 2) {
+      if (!(bit & failed) && rows.get(failed | bit) === r.report.expected)
+        masked.add(code(bit) + ' oculta a divergência em ' + code(failed))
+    }
+  }
+  const participants = r.report.branches.map((b, i) => String.fromCharCode(65 + i) + ' · ' + h(b)).join(' / ')
+  return `<section class="stack review-context">
+    <div class="between"><h3>Revisão da entrega</h3><div class="flex">${actions.join('')}</div></div>
+    ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
+    ${decisions || '<small>Sem decisão vinculada a esta medição.</small>'}
+    <small>${participants}</small>
+    <p>${s.count - s.unknown.length}/${s.count} combinações medidas · ${s.rollout.failed}/${s.rollout.total} ordens simuladas com divergência · ${s.rollout.unknown} inconclusivas</p>
+    ${masked.size ? note([...masked].join(' · ') + '. O efeito foi observado nas combinações medidas.', 'warn') : ''}
+  </section>`
+}
 function showRun(r) {
   const { report } = r,
     sample = measurement(report)
@@ -1139,6 +1277,7 @@ function showRun(r) {
      ],
      ['Passaram', s.passed + ' / ' + s.count, s.unknown.length + ' inconclusivas'],
    ])}${reference}${s.pending.length ? note(pendingText(s.pending), 'warn') : ''}
+   ${reviewContext(r, s)}
    ${r.check ? '<details open><summary>Check do PR #' + h(r.pr) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
    <section class="matrix-results stack"><div class="between"><h3>Combinações medidas</h3>${segments('Combinações', options, options[0][0])}</div>
    ${table(
@@ -1271,10 +1410,11 @@ async function browseProofs(action) {
   target.focus()
 }
 async function proofPicker(id) {
-  const target = el('findings')
-  const issue = data.analysis.find((x) => x.id === id)
+  const direct = activeRun?.finding?.id === id && dlg.open
+  const target = direct ? dlg.querySelector('.review-context') : el('findings')
+  const issue = direct ? activeRun.finding : data.analysis.find((x) => x.id === id)
   const page = await api('proofs?p=' + pid + '&issueId=' + id + '&cursor=')
-  if (!target.isConnected || dlg.open) return
+  if (!target?.isConnected || Boolean(direct) !== dlg.open) return
   if (page.lastRun !== issue.lastRun || page.ruleId !== (issue.protectedBy || issue.ruleId))
     throw Error('O caso mudou. Atualize a lista.')
   page.trail = ['']
@@ -1317,11 +1457,45 @@ async function proofPicker(id) {
     true,
   )
   el('proofs').page = page
+  el('proofs').issue = issue
+  el('proofs').focus()
+}
+function proofComparison(before, after, rule) {
+  if (!before || !after) return note('Comparação indisponível para esta versão do histórico.', 'warn')
+  const byMask = new Map(after.map((x) => [x.mask, x]))
+  const value = (x) => (x?.value == null ? 'Inconclusiva' : number(x.value) + ' ' + h(rule.unit))
+  const lines = [...before]
+    .sort((a, b) => a.mask - b.mask)
+    .map((x) => {
+      const y = byMask.get(x.mask)
+      return [
+        code(x.mask),
+        value(x),
+        value(y),
+        y?.value !== rule.expected
+          ? 'Revisar'
+          : x.value === null
+            ? 'Agora medida'
+            : x.value === y.value
+              ? 'Preservada'
+              : 'Corrigida',
+      ]
+    })
+  const passed = after.filter((x) => x.value === rule.expected).length
+  return (
+    '<section class="stack comparison"><h3 tabindex="-1">Antes e depois · ' +
+    passed +
+    '/' +
+    after.length +
+    ' passaram</h3>' +
+    table(['Combinação', 'Antes', 'Depois', 'Resultado'], lines) +
+    '</section>'
+  )
 }
 function confirmProof(action, runId) {
   const target = el('proofs')
   const id = target.dataset.id
-  const issue = data.analysis.find((i) => i.id === id)
+  const issue = target.issue
   const proof = target.page.items.find((x) => x.id === runId)
   const metadata = hidden('lastRun', issue.lastRun) + hidden('runId', runId)
   if (action === 'reviewMapping') {
@@ -1364,6 +1538,7 @@ function confirmProof(action, runId) {
           h(runId) +
           '</code>' +
           metadata +
+          proofComparison(target.page.before, proof.observations, rule) +
           (proof.equivalent
             ? note(
                 'Regra ' +
@@ -1386,10 +1561,11 @@ function confirmProof(action, runId) {
         proof.equivalent ? 'Reconhecer e comprovar correção' : 'Vincular evidência',
         id,
       ),
+      true,
     )
   }
   dlg.scrollTop = 0
-  dlg.querySelector('[name="reason"],[type="submit"]').focus()
+  dlg.querySelector('.comparison h3,[name="reason"],[type="submit"]').focus()
 }
 
 function confirmAction(action, id, text) {
@@ -1536,6 +1712,19 @@ async function change(action, id) {
         'Examinar alterações',
       ),
     )
+  if (action === 'repeatRun' && activeRun && owner) {
+    const r = activeRun
+    await change('schedule')
+    const f = dlg.querySelector('form')
+    f.elements.base.value = r.report.commits[0]
+    f.elements.heads.value = r.report.commits
+      .slice(1)
+      .map((sha, i) => sha + ' ' + r.agents[i])
+      .join('\n')
+    f.elements.ruleId.value = r.ruleId
+    f.elements.heads.focus()
+    return
+  }
   if (action === 'schedule')
     return modal(
       'Executar sobre commits',

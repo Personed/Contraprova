@@ -131,6 +131,7 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   assert.equal((await state()).runs.length, 1)
   assert.ok(await api.github.tick())
   assert.equal(checks[1].conclusion, 'failure')
+  assert.ok((await state()).jobs.find((j) => j.id === job.id).timing.publishMs >= 0)
   assert.equal((await state()).runs[0].pr, 1)
   await action('disconnect')
   assert.ok(!(await state()).current.github)

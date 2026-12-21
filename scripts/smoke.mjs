@@ -1,4 +1,5 @@
 // Inicia um servidor temporário com dados sintéticos, testa o primeiro acesso e encerra.
+import { checkDeployment } from './deployment.mjs'
 import { postgresSandbox } from '../test/postgres.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -32,10 +33,12 @@ const cleanEnv = Object.fromEntries(
     .map((k) => [k, process.env[k]]),
 )
 const pg = process.env.CP_TEST_POSTGRES ? await postgresSandbox() : null
+const revision = process.env.GITHUB_SHA || 'a'.repeat(40)
 const server = spawn(process.execPath, [env.MAIN], {
   stdio: 'inherit',
   env: {
     ...cleanEnv,
+    CP_REVISION: revision,
     NODE_ENV: pg ? 'production' : 'development',
     PORT: port,
     APP_URL: origin,
@@ -55,7 +58,7 @@ try {
       break
     await sleep(75)
   }
-  assert.ok((await (await fetch(root + '/healthz')).json()).ok)
+  await checkDeployment(root, fetch, revision)
   for (const path of ['/', '/lab', '/console.mjs', '/lib/matrix.mjs', '/demo.json', '/style.css'])
     assert.equal((await fetch(root + path)).status, 200)
   for (const path of ['/.env', '/.env.example', '/worker.mjs', '/platform/common.mjs'])

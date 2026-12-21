@@ -402,6 +402,7 @@ export function github(env, store, fetcher = fetch) {
     const conclusion =
       { passed: 'success', failed: 'failure', canceled: 'cancelled' }[task.status] || 'action_required'
     try {
+      const started = performance.now()
       await patch(c.checkId, {
         status: 'completed',
         conclusion,
@@ -419,6 +420,7 @@ export function github(env, store, fetcher = fetch) {
           summary: safe(task.note),
         },
       })
+      task.publishMs = Math.round(performance.now() - started)
       if (conclusion === 'success' && !(await valid())) await invalidate()
     } catch (error) {
       // PATCH pode ter sido aplicado mesmo em caso de timeout. Nunca deixar um
@@ -657,7 +659,15 @@ export function github(env, store, fetcher = fetch) {
     try {
       await processTask(task)
       await store.tx(async (db) => {
-        if (await owned(db, task)) await db.remove('task', '', task.id)
+        if (!(await owned(db, task))) return
+        if (task.type === 'publish' && Number.isInteger(task.publishMs)) {
+          const job = await db.get('job', task.p, task.id)
+          if (job?.timing) {
+            job.timing.publishMs = task.publishMs
+            await db.put('job', task.p, task.id, job, Date.parse(job.finished))
+          }
+        }
+        await db.remove('task', '', task.id)
       })
     } catch (e) {
       await store.tx(async (db) => {

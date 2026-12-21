@@ -15,10 +15,10 @@ import { openPanel, until } from './panel-helpers.mjs'
 
 const file = (name) => fileURLToPath(new URL('../' + name, import.meta.url))
 const json = (name) => JSON.parse(readFileSync(file(name), 'utf8'))
-const identity = { name: 'counter', version: '1.0.1' }
-const edition = `Counter · v${identity.version} Comercial`
+const identity = { name: 'counter', version: '1.1.0-dev.0' }
+const edition = `Counter · v${identity.version}`
 
-test('O pacote e as duas entradas do lockfile identificam a versão comercial', () => {
+test('O pacote e as duas entradas do lockfile identificam a versão de desenvolvimento', () => {
   const pkg = json('package.json')
   const lock = json('package-lock.json')
   for (const { name, version } of [pkg, lock, lock.packages['']])
@@ -35,12 +35,13 @@ test('O MCP anuncia a mesma versão do Counter nos dois protocolos', () => {
 
 test('O README aponta para as notas da versão comercial atual', () => {
   const readme = readFileSync(file('README.md'), 'utf8')
-  const url = `https://github.com/Personed/Counter/releases/tag/v${identity.version}`
-  assert.ok(readme.includes(`**v${identity.version} Comercial**`))
+  const url = 'https://github.com/Personed/Counter/releases/tag/v1.0.1'
+  assert.ok(readme.includes('**v1.0.1 Comercial**'))
+  assert.ok(readme.includes(edition))
   assert.ok(readme.includes(`[Notas da versão](${url})`))
 })
 
-test('O painel, a entrada e o laboratório usam a identidade comercial', async (t) => {
+test('O painel, a entrada e o laboratório usam a identidade do pacote', async (t) => {
   const { root, owner } = await site(t)
   const { w, q } = await openPanel(t, root, owner)
   assert.match(w.document.title, /^Counter ·/)

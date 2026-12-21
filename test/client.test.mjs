@@ -271,6 +271,8 @@ test('#4 · prévia lista o caso, titular reconhece a versão e a resolução pr
   assert.match(q('#proofs').textContent, /exige confirmação do titular/)
   click('selectProof')
   assert.ok(q('dialog [data-action="equivalent"]'))
+  assert.match(q('dialog .comparison').textContent, /8\/8 passaram/)
+  assert.match(q('dialog .comparison').textContent, /2\.500 tokens1\.200 tokensCorrigida/)
   q('dialog [name="reason"]').value = 'Regra equivalente validada com o mesmo teste'
   confirm()
   await until(() => q('#findings').textContent.includes('Resolvida'))

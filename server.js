@@ -1,3 +1,4 @@
+import pkg from './package.json' with {type: 'json'}
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
@@ -24,7 +25,7 @@ const pages = new Map([
   ['/style.css', ['text/css', load('./web/style.css')]],
   ['/demo.json', ['application/json', load('./web/demo.json')]],
 ])
-export function makeServer({ api, token = process.env.MCP_TOKEN, origin = process.env.MCP_ORIGIN } = {}) {
+export function makeServer({ api, revision = process.env.CP_REVISION, token = process.env.MCP_TOKEN, origin = process.env.MCP_ORIGIN } = {}) {
   const active = Boolean(token && token.length >= 32)
   return createServer({ requestTimeout: 15000, headersTimeout: 10000 }, async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -62,7 +63,8 @@ export function makeServer({ api, token = process.env.MCP_TOKEN, origin = proces
       if (path === '/healthz') {
         try {
           if (api) await api.store.tx((db) => db.count('user', ''))
-          return send(200, { ok: true, mcp: active })
+          return send(200, { ok: true, mcp: active, version: pkg.version,
+            revision: /^[0-9a-f]{40}$/.test(revision) ? revision : null })
         } catch {
           return send(503, { ok: false })
         }

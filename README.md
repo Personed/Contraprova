@@ -2,6 +2,8 @@
 
 **v1.0.1 Comercial** · [Notas da versão](https://github.com/Personed/Counter/releases/tag/v1.0.1) · [Validação comercial](https://github.com/Personed/Counter/issues/26)
 
+[Planejamento da v1.1 à v2.0](docs/ROADMAP.md) · [Instalação, operação e ensaios da v1.1](docs/v1.1/README.md)
+
 Verifique se mudanças de vários agentes continuam respeitando as regras do produto quando entram juntas. O servidor registra as decisões e os resultados. Um executor separado monta as combinações em Git e mede o comportamento do código.
 
 O exemplo em **Laboratório** tem cinco branches que passam juntas. Desative D e o débito de 1.200 tokens sobe para 2.500. O problema aparece na interação entre A, B e C. A correção mantém o valor certo em todos os 32 estados medidos.
@@ -23,7 +25,7 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 
 ## Atualizar uma instalação
 
-Nesta revisão, o pacote e o [servidor MCP](docs/unificacao/M3.md#contrato-http) identificam o Counter como `counter@1.0.1`. A tela de acesso exibe **Counter · v1.0.1 Comercial**. No painel, passe o ponteiro sobre a marca Counter para conferir a versão.
+Nesta revisão, o pacote e o [servidor MCP](docs/unificacao/M3.md#contrato-http) identificam o Counter como `counter@1.1.0-dev.0`. A tela de acesso exibe **Counter · v1.1.0-dev.0**. A versão em desenvolvimento não foi publicada como release. No painel, passe o ponteiro sobre a marca Counter para conferir a versão.
 
 O alinhamento interno veio depois da publicação. A tag [v1.0.1](https://github.com/Personed/Counter/releases/tag/v1.0.1) preserva o [commit `dc2333f`](https://github.com/Personed/Counter/commit/dc2333fb59a10419b8cd530f256522b2462ce96d), cujo pacote ainda indica `1.0.0`. A tag [v1.0](https://github.com/Personed/Counter/releases/tag/v1.0) preserva a revisão anterior à mudança de nome.
 

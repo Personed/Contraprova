@@ -111,7 +111,7 @@ export async function createApi(env, options = {}) {
     }
     if (worker) {
       check(
-        post && ['runner/claim', 'runner/complete', 'runner/extend'].includes(action),
+        post && ['runner/inspect', 'runner/claim', 'runner/complete', 'runner/extend'].includes(action),
         'Rota inválida.',
         404,
       )
@@ -177,6 +177,12 @@ export async function createApi(env, options = {}) {
         if (action === 'run') {
           const row = await db.get('run', p.id, line(url.searchParams.get('id'), 24))
           check(row, 'Execução inexistente.', 404)
+          if (db.runDecisions) row.decisions = await db.runDecisions(p, row)
+          const occurrence = await db.get('occurrence', p.id, row.id)
+          if (occurrence) {
+            const issue = await db.get('finding', p.id, occurrence.issueId)
+            if (issue?.lastRun === row.id) row.finding = issue
+          }
           if (row.job && row.pr) {
             const job = await db.get('job', p.id, row.job)
             if (job?.checks && job.runs?.includes(row.id))

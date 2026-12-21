@@ -141,7 +141,10 @@ test('Execução local sob demanda em cópias Git, erro, revogação e aprovaç�
     )
     assert.equal(result.code, ledger === 'ledger' ? 1 : 0, result.stderr)
     assert.match(result.stdout, ledger === 'ledger' ? / failed/ : / passed/)
-    const { analysis, runs } = await state()
+    const { analysis, runs, jobs, workerStatus } = await state()
+    assert.equal(workerStatus.status, 'ready')
+    const timing = jobs.find((j) => j.runs?.includes(runs[0].id)).timing
+    for (const metric of ['gitMs', 'probeMs', 'selectMs', 'waitMs']) assert.ok(timing[metric] >= 0)
     if (ledger === 'ledger') {
       issueId = analysis[0].id
       assert.deepEqual(runs[0].summary.minimal, ['A+B+C'])
@@ -234,4 +237,18 @@ test('PostgreSQL embarcado executa esquema, transações, cota e rollback', asyn
   })
   assert.deepEqual(config.ssl, { rejectUnauthorized: true, ca: 'CA', cert: 'client', key: 'key' })
   assert.doesNotMatch(config.connectionString, /sslmode/)
+})
+
+test('Execução local · #22 · duas regras preservam todas as medições nos dois modos', async (t) => {
+  const { settings, sha } = await gitFixture(t)
+  const env = { ...settings, CP_REPEAT: '2' }
+  const job = {
+    base: sha('main'),
+    heads: [{ sha: sha('stream') }],
+    rules: [rule, { ...rule, name: 'Segundo total', expected: 900, input: { total: 900 } }],
+  }
+  const standard = measureJob(job, env)
+  const batch = measureJob(job, { ...env, CP_REUSE_TREE: '1' })
+  assert.deepEqual(batch, standard)
+  for (const r of batch) assert.ok(r.rows.every((x) => x.value === r.expected))
 })
