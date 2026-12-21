@@ -2,6 +2,7 @@ import { enabled, offers, paused } from './stripe-catalog.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
 import { selectionPolicy } from './selection.mjs'
+import { coveragePolicy, coverageResult, planCoverage } from '../lib/coverage.mjs'
 import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf, matchesRule } from './evidence.mjs'
 import {
   id,
@@ -139,6 +140,13 @@ export async function createProject(db, ctx, b) {
   await log(db, w, ctx.actor, 'Criou projeto', p.name)
   return cleanProject(p)
 }
+export function readCoverage(input) {
+  try {
+    return coveragePolicy(input)
+  } catch (error) {
+    check(false, error.message)
+  }
+}
 export async function configure(db, ctx, p, b, env) {
   may(ctx, 'owner')
   const previous = policyOf(p)
@@ -159,6 +167,11 @@ export async function configure(db, ctx, p, b, env) {
   for (const k of ['blockAudit', 'requireRuns', 'parallel', 'autoAI'])
     if (b[k] !== undefined) p[k] = choice(b[k], [true, false])
   if (b.checkScope !== undefined) p.checkScope = choice(b.checkScope, ['batch', 'individual'])
+  if (b.coverage !== undefined) {
+    const policy = readCoverage(b.coverage)
+    if (policy.mode === 'exhaustive') delete p.coverage
+    else p.coverage = policy
+  }
   if (b.selection !== undefined) {
     const selection = selectionPolicy(b.selection)
     if (selection.budget === 5 && !selection.pinned.length && !selection.excluded.length) delete p.selection
@@ -328,6 +341,16 @@ export async function record(db, p, actor, b, job = null) {
   const seq = await nextSequence(db, p.id)
   const report = reportOf(b.report),
     s = analyze(report)
+  // A reserva define o plano. Nunca aceitar contagens ou lacunas declaradas pelo executor.
+  let coverage
+  if (job || s.skipped?.length) {
+    const plan = job && (job.coverage ?? planCoverage(report.branches.length))
+    try {
+      coverage = coverageResult(plan, report, s)
+    } catch (error) {
+      check(false, error.message, 422)
+    }
+  }
   const rule = b.ruleId ? await db.get('rule', p.id, line(b.ruleId, 24)) : null
   if (b.ruleId || report.contract)
     check(
@@ -343,6 +366,7 @@ export async function record(db, p, actor, b, job = null) {
     ruleId: rule?.id || null,
     title: report.rule,
     report,
+    ...(coverage && { coverage }),
     agents,
     source,
     scope: scopeFor(p, rule, report, job, b.adapter, b.parents),

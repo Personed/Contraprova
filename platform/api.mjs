@@ -282,8 +282,9 @@ export async function createApi(env, options = {}) {
           return changeRule(db, ctx, p, b)
         case 'audit':
           return manualAudit(db, ctx, p, b)
+        case 'job-preview':
         case 'job':
-          return schedule(db, p, ctx, b)
+          return schedule(db, p, ctx, b, action === 'job-preview')
         case 'cancel':
           return cancel(db, p, ctx, b)
         case 'regression':

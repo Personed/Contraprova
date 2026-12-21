@@ -12,14 +12,18 @@ export function judgeCheck(summary, { pr, heads, policy }) {
         : 'passed'
   const involving = summary.minimal.filter((m) => m & mask)
   const others = summary.minimal.filter((m) => !(m & mask))
-  const blocked = policy.checkScope === 'individual' ? individual !== 'passed' : summary.status !== 'passed'
+  const blocked =
+    Boolean(summary.skipped?.length) ||
+    (policy.checkScope === 'individual' ? individual !== 'passed' : summary.status !== 'passed')
   return { individual, involving, others, blocked }
 }
 
 function describeSelection(selection, heads) {
   if (!selection) return []
   const { candidates, budget, states, unavailable } = selection
-  const lines = ['Orçamento · ' + heads.length + ' de ' + budget + ' PRs · ' + states + ' estados por regra']
+  const lines = [
+    'Orçamento · ' + heads.length + ' de ' + budget + ' PRs · ' + states + ' estados possíveis por regra',
+  ]
   if (selection.ranked && !selection.graph)
     lines.push('Sem contratos ou recursos indexados para o alvo. Prioridade por histórico e arquivos.')
   for (const { pr } of heads.slice(1)) {
@@ -57,6 +61,7 @@ export function scopeDescription({
   partial = false,
   audit,
   selection,
+  coverage: plan,
 }) {
   const individual = policy.checkScope === 'individual'
   const participants = heads.map(
@@ -64,6 +69,22 @@ export function scopeDescription({
   )
   const target = heads.find((h) => h.pr === pr)
   const coverage = excluded.length ? ' · fora da matriz ' + excluded.map((n) => '#' + n).join(', ') : ''
+  const estimate = plan
+    ? [
+        'Plano ' +
+          { exhaustive: 'exaustivo', pairs: 'por pares', triples: 'por trios' }[plan.mode] +
+          ' · ' +
+          plan.initial.length +
+          ' iniciais · até ' +
+          Math.min(plan.limit, plan.universe.length) +
+          ' de ' +
+          plan.universe.length +
+          ' estados por regra · até ' +
+          plan.estimate.maximum +
+          ' avaliações antes das repetições' +
+          (plan.mode === 'exhaustive' ? '' : ' · semente ' + plan.seed),
+      ]
+    : []
   return [
     'Base ' +
       ref +
@@ -73,6 +94,7 @@ export function scopeDescription({
       (individual ? 'individual' : 'de lote obrigatório'),
     'PRs selecionados · ' + participants.join(', ') + coverage + (partial ? ' · lista parcial de PRs' : ''),
     ...describeSelection(selection, heads),
+    ...estimate,
     'Diff auditado · PR #' + pr + ' @ ' + target.sha.slice(0, 12) + (audit ? ' · ' + audit.trim() : ''),
   ].join('\n')
 }

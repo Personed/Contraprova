@@ -21,6 +21,7 @@ import { scopeDescription } from './check-results.mjs'
 import { selectGroup } from './selection.mjs'
 import { approved, propose } from './projects.mjs'
 import { audit, auditBlocks } from '../lib/audit.mjs'
+import { planCoverage } from '../lib/coverage.mjs'
 import { enqueue, ref, outcome } from './jobs.mjs'
 const encode = (v) => Buffer.from(JSON.stringify(v)).toString('base64url')
 function appJwt(e) {
@@ -582,6 +583,8 @@ export function github(env, store, fetcher = fetch) {
     const hasRules = rules.length > 0
     const blocking = p.blockAudit && auditBlocks(analysis)
     const run = hasRules && p.workerHash
+    const signals = heads.slice(1).map((h) => selection.candidates.find((c) => c.pr === h.pr))
+    const coverage = run && planCoverage(heads.length, p.coverage, rules.length, signals)
     const auditSummary =
       analysis.high +
       ' alerta(s) forte(s), ' +
@@ -600,6 +603,7 @@ export function github(env, store, fetcher = fetch) {
       partial,
       pool,
       selection,
+      ...(coverage && { coverage }),
       policy: policyOf(p),
       audit: auditSummary,
     }
@@ -697,7 +701,7 @@ export function github(env, store, fetcher = fetch) {
           if (current?.github?.repoId === gh.repoId) await retireCheck(db, p, checkId)
           return false
         }
-        await charge(db, await db.get('space', '', p.w))
+        if (!run) await charge(db, await db.get('space', '', p.w))
         const job = run ? await enqueue(db, p, 'GitHub', { base, heads, checks }) : null
         await saveBatch(db, p, {
           pr: task.pr,

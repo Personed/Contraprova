@@ -3,7 +3,8 @@ import { id, hash, token, now, requireThat as check, log, integer, line, charge,
 import { judgeCheck, resultDescription, scopeDescription } from './check-results.mjs'
 import { currentJob } from './checks.mjs'
 import { nextSequence, matchesRule } from './evidence.mjs'
-import { record, reportOf, approved } from './projects.mjs'
+import { record, reportOf, approved, readCoverage } from './projects.mjs'
+import { planCoverage } from '../lib/coverage.mjs'
 import { analyze } from '../lib/matrix.mjs'
 import { ref } from './ref.mjs'
 export { ref }
@@ -18,6 +19,17 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
   )
   const rules = (await approved(db, p)).filter((r) => !ruleIds || ruleIds.includes(r.id))
   check(rules.length, 'Aprove pelo menos uma regra para rodar.', 409)
+  const coverage = details.checks?.coverage ?? planCoverage(heads.length, details.coverage, rules.length)
+  if (details.preview || details.estimateId !== undefined) {
+    const estimateId = hash(JSON.stringify([p.id, base, heads, rules.map((r) => r.id).sort(), coverage]))
+    if (details.preview) return { coverage, estimateId }
+    check(
+      details.estimateId === estimateId,
+      'A estimativa mudou. Confira novamente o plano antes de agendar.',
+      409,
+    )
+  }
+  await charge(db, await db.get('space', '', p.w))
   const job = {
     id: id(),
     p: p.id,
@@ -31,6 +43,7 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     attempts: 0,
     base,
     heads,
+    coverage,
     checks: details.checks || null,
     rules: rules.map((r) => r.id),
     request: rules.map(({ id, name, unit, input, expected, contract, ruleRevision }) => ({
@@ -47,14 +60,20 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
   await log(db, p.w, actor, 'Enfileirou testes', job.id)
   return job
 }
-export async function schedule(db, p, ctx, b) {
+export async function schedule(db, p, ctx, b, preview = false) {
   may(ctx, 'owner')
   check(p.workerHash, 'Gere uma chave de executor primeiro.', 409)
   check(Array.isArray(b.heads) && b.heads.length <= 5, 'Informe os commits.')
   const heads = b.heads.map((h) => ({ sha: ref(h.sha), agent: line(h.agent || 'Manual', 85) }))
-  await charge(db, ctx.ws)
-  const j = await enqueue(db, p, ctx.actor, { base: b.base, heads }, b.ruleId ? [b.ruleId] : null)
-  return { id: j.id }
+  const coverage = b.coverage === undefined ? p.coverage : readCoverage(b.coverage)
+  const j = await enqueue(
+    db,
+    p,
+    ctx.actor,
+    { base: b.base, heads, coverage, preview, estimateId: b.estimateId },
+    b.ruleId ? [b.ruleId] : null,
+  )
+  return preview ? j : { id: j.id, coverage: j.coverage }
 }
 export async function outcome(db, job, status, note) {
   job.status = status
@@ -112,6 +131,7 @@ export async function runner(db, key, action, b) {
         continue
       }
       if (
+        (j.coverage && j.coverage.mode !== 'exhaustive' && b.coverage !== 1) ||
         j.request.some(
           (r) =>
             (r.contract && !(Array.isArray(b.contracts) && b.contracts.includes(r.contract.version))) ||
@@ -130,7 +150,15 @@ export async function runner(db, key, action, b) {
       const lease = token()
       j.lease = hash(lease)
       await db.put('job', p.id, j.id, j)
-      return { id: j.id, base: j.base, heads: j.heads, rules: j.request, lease, repo: p.github?.repo }
+      return {
+        id: j.id,
+        base: j.base,
+        heads: j.heads,
+        rules: j.request,
+        lease,
+        repo: p.github?.repo,
+        ...(b.coverage === 1 && j.coverage && { coverage: j.coverage }),
+      }
     }
     return { idle: true }
   }
@@ -166,6 +194,7 @@ export async function runner(db, key, action, b) {
   }
   const refs = [j.base, ...j.heads.map((h) => h.sha)]
   const errors = [],
+    partial = [],
     results = []
   j.runs = []
   for (const [i, rule] of j.request.entries()) {
@@ -203,17 +232,35 @@ export async function runner(db, key, action, b) {
     )
     j.runs.push(row.id)
     const s = analyze(report)
+    const sampled = row.coverage.mode !== 'exhaustive' && row.coverage.requiresRerun
+    if (sampled) {
+      const c = row.coverage
+      partial.push(
+        rule.name +
+          ' · Cobertura parcial · ' +
+          c.measured.length +
+          '/' +
+          s.count +
+          ' estados medidos · ' +
+          c.gaps.length +
+          ' lacunas' +
+          (c.exhausted ? ' · orçamento esgotado' : '') +
+          '. Repita com a matriz exaustiva.',
+      )
+      j.highlight ??= row.id
+    }
     if (j.checks) {
       const decision = judgeCheck(s, j.checks)
       const description = resultDescription(rule.name, s, j.checks, decision)
-      if (decision.blocked) {
+      const required = j.checks.policy.checkScope === 'individual' ? decision.individual : s.status
+      if (decision.blocked && (!sampled || required === 'failed' || required === 'failed-base')) {
         if (!errors.length) j.highlight = row.id
         errors.push(description)
       } else {
         if (!j.highlight && s.status !== 'passed') j.highlight = row.id
         results.push(description)
       }
-    } else if (s.status !== 'passed')
+    } else if (s.status !== 'passed' && (!sampled || s.failed.length))
       errors.push(
         rule.name +
           ' · ' +
@@ -234,13 +281,13 @@ export async function runner(db, key, action, b) {
     errors.push('Regras mudaram. Solicite nova análise.')
   if (j.checks?.blocking)
     errors.push('A auditoria encontrou alertas fortes ou arquivos pendentes de análise.')
-  const detail = j.checks && [scopeDescription(j.checks), ...errors, ...results].join('\n\n')
+  const detail = j.checks && [scopeDescription(j.checks), ...partial, ...errors, ...results].join('\n\n')
   const note = j.checks
     ? detail.length > 6000
       ? detail.slice(0, 5900) + '\n\nResumo parcial. Confira as demais regras no painel.'
       : detail
-    : errors.join('\n').slice(0, 6000) ||
+    : [...partial, ...errors].join('\n').slice(0, 6000) ||
       j.rules.length + ' regra(s) passaram em ' + (1 << j.heads.length) + ' combinações.'
-  await outcome(db, j, errors.length ? 'failed' : 'passed', note)
+  await outcome(db, j, errors.length ? 'failed' : partial.length ? 'incomplete' : 'passed', note)
   return { ok: true, status: j.status, note }
 }
