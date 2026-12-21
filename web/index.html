@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Contraprova · Laboratório de integração</title>
+<title>Counter · Laboratório de integração</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header><div class="wrap nav">
-  <div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" fill="none" aria-hidden="true"><rect x="0" y="0" width="32" height="32" rx="9" fill="#224c42"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#C4FF84" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Contraprova</div>
+  <div class="brand"><svg viewBox="0 0 32 32" width="31" height="31" fill="none" aria-hidden="true"><rect x="0" y="0" width="32" height="32" rx="9" fill="#224c42"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#C4FF84" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Counter</div>
   <div class="actions">
     <button class="btn flat" id="how"><svg viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>Usar com IA</button>
     <button class="btn outline" id="import"><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Importar JSON</button>
@@ -60,7 +60,7 @@
 </main>
 <dialog id="guidance" aria-labelledby="guide-title">
   <div class="row"><h2 id="guide-title">Teste com seu agente de IA</h2><button id="close" aria-label="Fechar">×</button></div>
-  <p>Use o prompt abaixo com seu agente de programação e o pacote da Contraprova. A CLI executa código no computador que tem o Git. Use só branches e testes confiáveis, em um ambiente descartável sem segredos.</p>
+  <p>Use o prompt abaixo com seu agente de programação e o pacote do Counter. A CLI executa código no computador que tem o Git. Use só branches e testes confiáveis, em um ambiente descartável sem segredos.</p>
   <textarea id="instructions" rows="9" readonly aria-label="Instrução para o agente"></textarea>
   <button class="btn dark" id="copy">Copiar prompt</button>
   <h3>Ver o resultado</h3>

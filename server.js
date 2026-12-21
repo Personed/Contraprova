@@ -121,7 +121,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const port = Number(process.env.PORT || 80)
   const api = await createApi(process.env)
   const server = makeServer({ api }).listen(port, '0.0.0.0', () =>
-    console.log('Contraprova na porta ' + port + ' · ' + api.store.driver),
+    console.log('Counter na porta ' + port + ' · ' + api.store.driver),
   )
   for (const sig of ['SIGTERM', 'SIGINT'])
     process.once(sig, () =>

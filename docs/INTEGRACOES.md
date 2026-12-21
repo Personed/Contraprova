@@ -7,8 +7,14 @@ O núcleo funciona sem credenciais externas. As variáveis ficam no ambiente pri
 1. Crie um [GitHub App](https://github.com/settings/apps/new) com a página inicial igual a `APP_URL`. A URL do webhook é `https://seu-dominio/api/hooks/github`. Selecione envio em JSON e defina um segredo aleatório exclusivo.
 2. Autorize leitura de **Contents**, **Metadata** e **Pull requests** e leitura e escrita de **Checks**. Assine eventos de **Pull request** e **Push**. Em instalações existentes, ajuste também as assinaturas do aplicativo antes de reativar os Checks. O serviço também trata remoção de repositórios da instalação e desinstalação.
 3. Configure `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY` com o PEM RSA completo e `GITHUB_WEBHOOK_SECRET`. Aceita quebras de linha ou `\n` literal no PEM. `GITHUB_APP_SLUG` é opcional e habilita o atalho de instalação no painel.
-4. Instale o app apenas nos repositórios escolhidos. Em **Integrações**, copie o código exclusivo do projeto para `.contraprova/connect.txt` na branch padrão do repositório escolhido. Faça commit por seu fluxo normal. Informe `proprietário/repositório` e confirme. O arquivo pode ser removido após a verificação.
-5. Cadastre uma regra, aprove-a e vincule o [executor](EXECUTOR.md). Abra um PR interno, em estado pronto para revisão, mirando a base configurada. Verifique **Auditoria**, **Executor** e o Check **Contraprova** no GitHub. Exigir o Check para merge é uma configuração à parte nas regras do repositório.
+4. Instale o app apenas nos repositórios escolhidos. Em **Integrações**, copie o código exclusivo do projeto para `.counter/connect.txt` na branch padrão do repositório escolhido. Faça commit por seu fluxo normal. Informe `proprietário/repositório` e confirme. O arquivo pode ser removido após a verificação.
+5. Cadastre uma regra, aprove-a e vincule o [executor](EXECUTOR.md). Abra um PR interno, em estado pronto para revisão, mirando a base configurada. Verifique **Auditoria**, **Executor** e o Check **Counter** no GitHub. Exigir o Check para merge é uma configuração à parte nas regras do repositório.
+
+### Atualizar o vínculo
+
+Repositórios já conectados mantêm o vínculo. Se uma conexão estiver em andamento, o serviço só consulta o arquivo anterior quando o GitHub retorna 404 para `.counter/connect.txt`. Um código incorreto no caminho novo interrompe a verificação.
+
+Se a proteção de branch exige o Check anterior, confirme que o GitHub App publicou **Counter** para a revisão atual e substitua o nome exigido nas regras de proteção. As tentativas de recuperar um Check já enviado conferem o aplicativo, o commit e a geração antes de criar outro.
 
 ### O que é verificado
 

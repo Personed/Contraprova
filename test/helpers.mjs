@@ -29,7 +29,7 @@ export async function site(t, opts = {}) {
         method: b ? 'POST' : 'GET',
         headers: {
           'content-type': 'application/json',
-          'x-contraprova': '1',
+          'x-counter': '1',
           cookie: c.cookie,
           ...(c.workspace ? { 'x-workspace': c.workspace } : {}),
           ...headers,
@@ -63,7 +63,7 @@ export const rule = {
   description: 'Total final por geração',
 }
 export const sample = (bad = true) => ({
-  format: 'contraprova/1',
+  format: 'counter/1',
   rule: rule.name,
   expected: 1200,
   unit: 'tokens',

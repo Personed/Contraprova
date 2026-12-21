@@ -22,6 +22,7 @@ test('CLI testa branches reais sem alterar a árvore original',t=>{
   const flags=['--repo',repo,'--probe',probe,'--unit','tokens','--expected','1200','--repeat','2']
   const r=spawnSync(process.execPath,[cli,...flags,'--out',out,'stream','router','ledger'],{encoding:'utf8'})
   assert.equal(r.status,1,r.stderr)
+  assert.equal(JSON.parse(readFileSync(out)).format,'counter/1')
   assert.deepEqual(analyze(JSON.parse(readFileSync(out))).minimal,[7])
   const after=spawnSync(process.execPath,[cli,...flags,'stream','router','ledger-fix'],{encoding:'utf8'})
   assert.equal(after.status,0,after.stderr)

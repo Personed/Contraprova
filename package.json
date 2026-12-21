@@ -1,7 +1,7 @@
 {
-  "name": "contraprova",
+  "name": "counter",
   "description": "Ensaios de integração entre branches, com um teste externo ao código sob avaliação",
-  "version": "1.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {

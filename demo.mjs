@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import {branches, createRepo} from './example/build.mjs'
 import {scan} from './lib/runner.mjs'
 import {analyze,code} from './lib/matrix.mjs'
-const temp=mkdtempSync(join(tmpdir(),'contraprova-demo-'))
+const temp=mkdtempSync(join(tmpdir(),'counter-demo-'))
 try {
   const repo=join(temp,'repo')
   createRepo(repo)

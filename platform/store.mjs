@@ -2,7 +2,7 @@ import { currentVersion, migrateBrain } from './brain/migrate.mjs'
 import { brainFor } from './brain/index.mjs'
 import { migrateChecks } from './checks.mjs'
 import { migrateCases } from './evidence.mjs'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Pool } from 'pg'
 const versionSchema = [
@@ -126,7 +126,10 @@ export async function openStore(env = {}, emulator = null) {
     close = () => (emulator ? pool.close() : pool.end())
   } else {
     const { DatabaseSync } = await import('node:sqlite')
-    const path = env.DB_FILE || '.data/contraprova.sqlite'
+    // Não abrir uma base vazia quando o desenvolvedor já tem histórico local.
+    const current = '.data/counter.sqlite'
+    const previous = '.data/contraprova.sqlite'
+    const path = env.DB_FILE || (existsSync(current) || !existsSync(previous) ? current : previous)
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
     const db = new DatabaseSync(path)
     db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;')

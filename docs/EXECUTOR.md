@@ -12,10 +12,10 @@ Se a base avançou ou um participante foi absorvido por outro, repita a matriz n
 
 ## Testar o fluxo com o exemplo
 
-1. Na raiz do código do Contraprova, rode `npm ci --ignore-scripts` e `node example/create.mjs demo-git`. Escolha uma pasta nova. O exemplo cria um repositório Git sintético. Não execute o adaptador dentro do clone principal.
+1. Na raiz do código do Counter, rode `npm ci --ignore-scripts` e `node example/create.mjs demo-git`. Escolha uma pasta nova. O exemplo cria um repositório Git sintético. Não execute o adaptador dentro do clone principal.
 2. No painel, crie um projeto e em **Regras** cadastre `Débito por geração`, entrada `{"total":1200}`, unidade `tokens`, referência `1200`. Aprove a regra.
 3. Em **Executor**, gere a chave exclusiva. Copie `.env.worker.example` para `.env.worker` na máquina de testes e configure os valores da tabela. A chave é exibida uma vez. Não a coloque em argumentos de comandos, logs ou no clone dos PRs.
-4. Na máquina do executor, instale Docker com suporte a containers Linux e baixe a imagem com `docker pull node:24-alpine`. Ela já inclui o utilitário `timeout`. Execute `npm run worker` na pasta do Contraprova. O processo continua consultando a fila. Para um único trabalho já agendado, use `npm run worker -- --once`.
+4. Na máquina do executor, instale Docker com suporte a containers Linux e baixe a imagem com `docker pull node:24-alpine`. Ela já inclui o utilitário `timeout`. Execute `npm run worker` na pasta do Counter. O processo continua consultando a fila. Para um único trabalho já agendado, use `npm run worker -- --once`.
 5. Obtenha os hashes no terminal e copie a primeira linha como base e as cinco seguintes como mudanças no agendamento manual. Use um hash completo por linha. Depois de cada hash, você pode escrever um espaço e o nome do agente.
 
 ```sh

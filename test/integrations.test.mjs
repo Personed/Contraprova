@@ -45,6 +45,8 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   const secret = 'secret-local-no-provider'
   const env = { GITHUB_PRIVATE_KEY: privateKey, GITHUB_APP_ID: '111', GITHUB_WEBHOOK_SECRET: secret }
   let proof = 'missing'
+  let proofStatus = 200
+  const paths = []
   const checks = []
   const prs = [1, 2, 3].map((number) => ({
     number,
@@ -63,8 +65,12 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
     if (path.endsWith('/access_tokens')) return reply({ token: 'issued' })
     if (path === '/repos/org/fixture')
       return reply({ id: 3, full_name: 'Org/fixture', default_branch: 'main' })
-    if (path.endsWith('connect.txt'))
+    if (path.endsWith('connect.txt')) {
+      paths.push(path)
+      if (proofStatus !== 200 && path.endsWith('/.counter/connect.txt'))
+        return new Response('erro', { status: proofStatus })
       return reply({ type: 'file', encoding: 'base64', content: Buffer.from(proof).toString('base64') })
+    }
     if (path.endsWith('/git/ref/heads/main'))
       return reply({ ref: 'refs/heads/main', object: { type: 'commit', sha: prs[0].base.sha } })
     if (/\/pulls\/\d+$/.test(path)) return reply(prs[Number(path.split('/').pop()) - 1])
@@ -79,8 +85,14 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   }
   const { api, state, action, owner } = await site(t, { env, fetcher })
   await action('connect', { repo: 'org/fixture' }, 403)
+  assert.deepEqual(paths, ['/repos/org/fixture/contents/.counter/connect.txt'])
   proof = (await state()).proof
+  proofStatus = 503
+  await action('connect', { repo: 'org/fixture' }, 502)
+  assert.equal(paths.length, 2)
+  proofStatus = 404
   await action('connect', { repo: 'org/fixture' })
+  assert.equal(paths.at(-1), '/repos/org/fixture/contents/.contraprova/connect.txt')
   const r = await action('rule', rule)
   await action('decide', { status: 'approved', ruleId: r.id })
   const { key } = await action('key')
@@ -101,6 +113,7 @@ test('GitHub App verifica controle, recebe webhook assinado e publica Check do r
   assert.ok((await owner.request('hooks/github', payload, 200, headers)).duplicate)
   assert.ok(await api.github.tick())
   assert.equal(checks[0]?.status, 'in_progress')
+  assert.equal(checks[0]?.name, 'Counter')
   assert.match(checks[0].output.summary, /^0 alerta/)
   assert.equal((await state()).reviews[0].blockingOmitted, 0)
   const bearer = { authorization: 'Bearer ' + key }

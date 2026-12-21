@@ -37,7 +37,7 @@ test('Painel compara as versões, muda grupos e abre relatórios locais',async()
   assert.match(get('counts').textContent,/120 de 120/)
   byClass('.choice')[0].onclick()
   assert.equal(get('value').textContent,'1.200')
-  get('file').files=[{size:50,text:async()=>JSON.stringify({format:'contraprova/1',expected:1,rule:'Uma vez',unit:'vez',branches:['first','second'],rows:[1,1,1,2].map((value,mask)=>({mask,value}))})}]
+  get('file').files=[{size:50,text:async()=>JSON.stringify({format:'counter/1',expected:1,rule:'Uma vez',unit:'vez',branches:['first','second'],rows:[1,1,1,2].map((value,mask)=>({mask,value}))})}]
   await get('file').onchange()
   assert.equal(get('title').textContent,'Uma vez')
   assert.equal(get('group').textContent,'A+B')

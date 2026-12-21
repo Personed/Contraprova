@@ -13,6 +13,7 @@ const cfg = readFileSync('vertracloud.config', 'utf8')
   .map((x) => x.split(/=(.*)/))
 const env = Object.fromEntries(cfg)
 assert.equal(cfg.length, Object.keys(env).length, 'Chave duplicada no arquivo de publicação')
+assert.equal(env.NAME, 'counter')
 assert.equal(env.START, 'npm start')
 assert.equal(env.MAIN, 'server.js')
 assert.equal(env.VERSION, '24')
@@ -61,12 +62,12 @@ try {
     assert.equal((await fetch(root + path)).status, 404)
   const res = await fetch(root + '/api/signup', {
     method: 'POST',
-    headers: { origin, 'x-contraprova': '1', 'content-type': 'application/json' },
+    headers: { origin, 'x-counter': '1', 'content-type': 'application/json' },
     body: JSON.stringify({ code, name: 'teste-smoke', password: randomBytes(16).toString('hex') }),
   })
   assert.equal(res.status, 200)
   const cookie = res.headers.get('set-cookie')
-  assert.match(cookie, /^__Host-contraprova=.+HttpOnly.+Secure/)
+  assert.match(cookie, /^__Host-counter=.+HttpOnly.+Secure/)
   const state = await (await fetch(root + '/api/state', { headers: { cookie: cookie.split(';')[0] } })).json()
   assert.equal(state.role, 'owner')
   assert.equal(state.projects.length, 0)

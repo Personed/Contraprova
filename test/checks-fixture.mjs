@@ -50,8 +50,11 @@ export async function fixture(t, store) {
       return reply(remote.list ?? prs.filter((pr) => pr.state === 'open' && pr.base.ref === 'main'))
     if (path.includes('/pulls/')) return reply(prs.find((p) => p.number === Number(path.split('/').pop())))
     if (path.includes('/check-runs')) {
-      if (options.method === 'GET')
-        return reply({ total_count: checks.length, check_runs: checks.filter((c) => c.head_sha) })
+      if (options.method === 'GET') {
+        const name = new URL(url).searchParams.get('check_name')
+        const matches = checks.filter((c) => c.head_sha && c.name === name)
+        return reply({ total_count: matches.length, check_runs: matches })
+      }
       const body = JSON.parse(options.body)
       const id =
         options.method === 'POST'
@@ -99,7 +102,7 @@ export async function fixture(t, store) {
   const claim = () => runner('claim', {})
   const complete = (job, code = 200) => {
     const report = {
-      format: 'contraprova/1',
+      format: 'counter/1',
       adapter: 'd'.repeat(64),
       rule: rule.name,
       unit: rule.unit,

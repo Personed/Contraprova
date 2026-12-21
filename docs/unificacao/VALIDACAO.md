@@ -1,6 +1,6 @@
 # Validação da v1.0 Comercial
 
-[SDD](SDD.md) · [Plano de execução](TASKS.md) · [P0](P0.md) · [Aceite da versão](https://github.com/Personed/Contraprova/issues/26)
+[SDD](SDD.md) · [Plano de execução](TASKS.md) · [P0](P0.md) · [Aceite da versão](https://github.com/Personed/Counter/issues/26)
 
 Este roteiro especifica ensaios a executar. A publicação do planejamento e a CI da documentação não comprovam a implementação. A decisão comercial requer **quatro resultados positivos para a mesma revisão**.
 
@@ -10,17 +10,17 @@ Executar os [cenários completos](P0.md) antes de qualquer funcionalidade. Repet
 
 | Frente | Ensaio exigido | Condição de aprovação |
 |---|---|---|
-| [#1](https://github.com/Personed/Contraprova/issues/1) · Cobertura | Abrir A+B+C. Tentar fechar apenas com `trace`. Repetir com `ledger-fix` e com duas resoluções concorrentes | A prova alheia recebe 409. A correção com 8/8 estados e mapeamento válido encerra somente o caso correspondente, uma vez |
-| [#1](https://github.com/Personed/Contraprova/issues/1) · Propriedades | Variar isoladamente cada uma das 62 posições para lotes de 1 a 5 mudanças. Forçar duplicação, ausência, troca, erro e divergência | Todas as variantes inválidas são recusadas. Aceitar a matriz íntegra de cada tamanho |
-| [#2](https://github.com/Personed/Contraprova/issues/2) · Origem | Exercitar as transições de origem, inversões, reenvios e gravações concorrentes, inclusive após reinício | Após falha do executor, nenhuma importação resolve o caso ou rebaixa a exigência. O executor pode provar a correção |
-| [#3](https://github.com/Personed/Contraprova/issues/3) · Check | Alterar base, PR, regra, política ou geração em cada etapa. Atrasar webhook e resposta. Simular falha de leitura | Sem autorização de sucesso diante de divergência ou incerteza. Mudança durante o envio é detectada e reconciliada. Sem duplicar trabalho ou cota |
+| [#1](https://github.com/Personed/Counter/issues/1) · Cobertura | Abrir A+B+C. Tentar fechar apenas com `trace`. Repetir com `ledger-fix` e com duas resoluções concorrentes | A prova alheia recebe 409. A correção com 8/8 estados e mapeamento válido encerra somente o caso correspondente, uma vez |
+| [#1](https://github.com/Personed/Counter/issues/1) · Propriedades | Variar isoladamente cada uma das 62 posições para lotes de 1 a 5 mudanças. Forçar duplicação, ausência, troca, erro e divergência | Todas as variantes inválidas são recusadas. Aceitar a matriz íntegra de cada tamanho |
+| [#2](https://github.com/Personed/Counter/issues/2) · Origem | Exercitar as transições de origem, inversões, reenvios e gravações concorrentes, inclusive após reinício | Após falha do executor, nenhuma importação resolve o caso ou rebaixa a exigência. O executor pode provar a correção |
+| [#3](https://github.com/Personed/Counter/issues/3) · Check | Alterar base, PR, regra, política ou geração em cada etapa. Atrasar webhook e resposta. Simular falha de leitura | Sem autorização de sucesso diante de divergência ou incerteza. Mudança durante o envio é detectada e reconciliada. Sem duplicar trabalho ou cota |
 | M0 · Banco | Repetir e interromper a migração num PostgreSQL descartável. Restaurar em outro destino de teste | IDs, vínculos, origem exigida e auditoria preservados. Dados ambíguos não habilitam resolução automática |
 
-**Bloqueio operacional.** Somente prosseguir após fechar as três issues e o [M0](https://github.com/Personed/Contraprova/milestone/1). Reabrir qualquer P0 suspende toda funcionalidade e invalida o aceite comercial até nova verificação.
+**Bloqueio operacional.** Somente prosseguir após fechar as três issues e o [M0](https://github.com/Personed/Counter/milestone/1). Reabrir qualquer P0 suspende toda funcionalidade e invalida o aceite comercial até nova verificação.
 
 ## 2. Brain embutido · M2
 
-Usar o Contraprova em Node 24 ESM, um PostgreSQL real com pgvector e clientes independentes. Criar dois projetos com nomes de tarefas e conteúdos semelhantes. Não usar um emulador como única evidência de concorrência.
+Usar o Counter em Node 24 ESM, um PostgreSQL real com pgvector e clientes independentes. Criar dois projetos com nomes de tarefas e conteúdos semelhantes. Não usar um emulador como única evidência de concorrência.
 
 Confira a busca em português no próprio banco de destino antes de importar os dados. No ensaio com PostgreSQL 17.12 em Linux, `C.UTF-8` encontrou o termo e `C` falhou mesmo com codificação UTF-8. A consulta abaixo deve devolver `true` na coluna `encontrou`. Se falhar, confira a localidade usada ao criar o banco e repita o [teste de busca](../../test/brain-memory.test.mjs).
 
@@ -32,12 +32,12 @@ FROM pg_database WHERE datname = current_database();
 
 | Frente | Ensaio | Condição de aprovação |
 |---|---|---|
-| [#9](https://github.com/Personed/Contraprova/issues/9) · Instalação | Instalar e atualizar, repetir migração, reiniciar, restaurar backup. Simular ausência de `DATABASE_URL` e de extensão `vector` | Produção exige PostgreSQL mesmo com `ALLOW_SQLITE=1`. A extensão é conferida antes da liberação. Apenas um banco é usado |
-| [#9](https://github.com/Personed/Contraprova/issues/9) · Busca | Inserir decisões distintas com o mesmo termo. Usar vetores sintéticos conhecidos, uma dimensão incompatível e dados sem vetor | `tsvector` encontra o texto confirmado sem API externa. `pgvector` classifica apenas os registros compatíveis do projeto |
-| [#7](https://github.com/Personed/Contraprova/issues/7) · Reserva | Renovar, expirar, retomar e concluir por revisor. Injetar falha ao auditar | Uma reserva vigente por tarefa. Geração antiga recusada. Estado, prazo e auditoria avançam ou são desfeitos juntos |
-| [#8](https://github.com/Personed/Contraprova/issues/8) · Tarefa e checkpoint | Cinco clientes disputam a única tarefa livre. Testar dependência pendente, perda da resposta após commit e reinício | Um vencedor. Um único checkpoint por operação. O novo detentor recupera a revisão confirmada |
+| [#9](https://github.com/Personed/Counter/issues/9) · Instalação | Instalar e atualizar, repetir migração, reiniciar, restaurar backup. Simular ausência de `DATABASE_URL` e de extensão `vector` | Produção exige PostgreSQL mesmo com `ALLOW_SQLITE=1`. A extensão é conferida antes da liberação. Apenas um banco é usado |
+| [#9](https://github.com/Personed/Counter/issues/9) · Busca | Inserir decisões distintas com o mesmo termo. Usar vetores sintéticos conhecidos, uma dimensão incompatível e dados sem vetor | `tsvector` encontra o texto confirmado sem API externa. `pgvector` classifica apenas os registros compatíveis do projeto |
+| [#7](https://github.com/Personed/Counter/issues/7) · Reserva | Renovar, expirar, retomar e concluir por revisor. Injetar falha ao auditar | Uma reserva vigente por tarefa. Geração antiga recusada. Estado, prazo e auditoria avançam ou são desfeitos juntos |
+| [#8](https://github.com/Personed/Counter/issues/8) · Tarefa e checkpoint | Cinco clientes disputam a única tarefa livre. Testar dependência pendente, perda da resposta após commit e reinício | Um vencedor. Um único checkpoint por operação. O novo detentor recupera a revisão confirmada |
 
-Confirmar as contagens com uma conexão independente após o commit e após o rollback. Registrar a revisão do esquema e o resultado de restauração. Encerrar o [M2](https://github.com/Personed/Contraprova/milestone/3) após esses ensaios.
+Confirmar as contagens com uma conexão independente após o commit e após o rollback. Registrar a revisão do esquema e o resultado de restauração. Encerrar o [M2](https://github.com/Personed/Counter/milestone/3) após esses ensaios.
 
 ## 3. MCP unificado · M3
 
@@ -45,16 +45,16 @@ Reproduzir o [contrato e os testes de integração do M3](M3.md#validação). Us
 
 | Frente | Ensaio | Condição de aprovação |
 |---|---|---|
-| [#10](https://github.com/Personed/Contraprova/issues/10) · Bearer | Trocar o projeto nos argumentos, revogar, rotacionar e repetir a chamada. Verificar o escopo em `tools/list` e `tools/call` | Dados, contagens, IDs e permissões permanecem isolados. Chaves antigas não ganham escrita. Credenciais não aparecem nos registros |
-| [#11](https://github.com/Personed/Contraprova/issues/11) · ACID | Interromper uma operação que vincula decisão, execução e auditoria após cada escrita. Repetir após perda da resposta | Tudo ou nada no mesmo PostgreSQL. A leitura seguinte vê os vínculos e o veredito oficial sem atraso de entrega nem duplicação |
-| [#12](https://github.com/Personed/Contraprova/issues/12) · Contexto | Usar um cliente MCP HTTP para inicializar, listar, ler, buscar e paginar. Derrubar a conexão ao banco | Uma chamada autorizada encontra a decisão, o checkpoint e a prova. A indisponibilidade produz erro explícito sem fornecer aprovação ou dados de outro projeto |
-| [#13](https://github.com/Personed/Contraprova/issues/13) · Comandos | Registrar decisão, reservar tarefa, salvar checkpoint e liberar. Retomar por outro agente. Repetir um comando antigo | Uma geração vencida não escreve. O segundo agente recupera a revisão correta. O agente não altera regras aprovadas, cobrança, política ou resolução de casos |
+| [#10](https://github.com/Personed/Counter/issues/10) · Bearer | Trocar o projeto nos argumentos, revogar, rotacionar e repetir a chamada. Verificar o escopo em `tools/list` e `tools/call` | Dados, contagens, IDs e permissões permanecem isolados. Chaves antigas não ganham escrita. Credenciais não aparecem nos registros |
+| [#11](https://github.com/Personed/Counter/issues/11) · ACID | Interromper uma operação que vincula decisão, execução e auditoria após cada escrita. Repetir após perda da resposta | Tudo ou nada no mesmo PostgreSQL. A leitura seguinte vê os vínculos e o veredito oficial sem atraso de entrega nem duplicação |
+| [#12](https://github.com/Personed/Counter/issues/12) · Contexto | Usar um cliente MCP HTTP para inicializar, listar, ler, buscar e paginar. Derrubar a conexão ao banco | Uma chamada autorizada encontra a decisão, o checkpoint e a prova. A indisponibilidade produz erro explícito sem fornecer aprovação ou dados de outro projeto |
+| [#13](https://github.com/Personed/Counter/issues/13) · Comandos | Registrar decisão, reservar tarefa, salvar checkpoint e liberar. Retomar por outro agente. Repetir um comando antigo | Uma geração vencida não escreve. O segundo agente recupera a revisão correta. O agente não altera regras aprovadas, cobrança, política ou resolução de casos |
 
-Verificar que a aplicação usa diretamente as tabelas `brain_*` e `cp_items`. Não iniciar servidor Brain nem tarefas de replicação. Encerrar o [M3](https://github.com/Personed/Contraprova/milestone/4) com o contrato HTTP reproduzido.
+Verificar que a aplicação usa diretamente as tabelas `brain_*` e `cp_items`. Não iniciar servidor Brain nem tarefas de replicação. Encerrar o [M3](https://github.com/Personed/Counter/milestone/4) com o contrato HTTP reproduzido.
 
-## 4. Stripe em BRL · [#25](https://github.com/Personed/Contraprova/issues/25)
+## 4. Stripe em BRL · [#25](https://github.com/Personed/Counter/issues/25)
 
-Os [testes de integração](../../test/integrations.test.mjs) e de [cobrança](../../test/billing.test.mjs) usam respostas controladas. Os testes de concorrência e recuperação usam PostgreSQL real com `CP_TEST_POSTGRES`. Consulte o [registro do ensaio no sandbox](STRIPE.md) e a [conferência comercial](https://github.com/Personed/Contraprova/issues/25#issuecomment-7890348345). Para cada candidato, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
+Os [testes de integração](../../test/integrations.test.mjs) e de [cobrança](../../test/billing.test.mjs) usam respostas controladas. Os testes de concorrência e recuperação usam PostgreSQL real com `CP_TEST_POSTGRES`. Consulte o [registro do ensaio no sandbox](STRIPE.md) e a [conferência comercial](https://github.com/Personed/Counter/issues/25#issuecomment-7890348345). Para cada candidato, executar o percurso completo num ambiente de teste do Stripe conforme o [guia do repositório](../INTEGRACOES.md#stripe). Usar um espaço secundário. Não efetuar cobrança real.
 
 | Etapa | Exercício | Condição de aprovação |
 |---|---|---|
@@ -66,9 +66,9 @@ Os [testes de integração](../../test/integrations.test.mjs) e de [cobrança](.
 
 ## Decisão e reversão
 
-Na [#26](https://github.com/Personed/Contraprova/issues/26), reunir apenas as quatro evidências acima. Registrar SHA, versão de Node, PostgreSQL e extensão, identificação da imagem do adaptador Docker, resultado da CI e decisão do titular. Usar identificadores mascarados para o Stripe. O [milestone comercial](https://github.com/Personed/Contraprova/milestone/7) permanece aberto enquanto faltar qualquer evidência.
+Na [#26](https://github.com/Personed/Counter/issues/26), reunir apenas as quatro evidências acima. Registrar SHA, versão de Node, PostgreSQL e extensão, identificação da imagem do adaptador Docker, resultado da CI e decisão do titular. Usar identificadores mascarados para o Stripe. O [milestone comercial](https://github.com/Personed/Counter/milestone/7) permanece aberto enquanto faltar qualquer evidência.
 
-A instalação limpa e o ensaio do candidato devem funcionar sem Bun, sqlite-vec, arquivo de banco do Brain, serviço de sincronização ou Krygo. Conferir dependências, imagens e comandos obrigatórios. Apenas o adaptador isolado do Contraprova via Docker executa o código avaliado. M1, M4 e M5 não participam do aceite.
+A instalação limpa e o ensaio do candidato devem funcionar sem Bun, sqlite-vec, arquivo de banco do Brain, serviço de sincronização ou Krygo. Conferir dependências, imagens e comandos obrigatórios. Apenas o adaptador isolado do Counter via Docker executa o código avaliado. M1, M4 e M5 não participam do aceite.
 
 | Se ocorrer | Ação imediata | Antes de retomar |
 |---|---|---|

@@ -1,4 +1,6 @@
-# Contraprova
+# Counter
+
+**v1.0 Comercial** · [Notas da versão](https://github.com/Personed/Counter/releases/tag/v1.0) · [Validação comercial](https://github.com/Personed/Counter/issues/26)
 
 Verifique se mudanças de vários agentes continuam respeitando as regras do produto quando entram juntas. O servidor registra as decisões e os resultados. Um executor separado monta as combinações em Git e mede o comportamento do código.
 
@@ -19,6 +21,14 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 
 **Para publicar**, siga o [guia da Vertra Cloud](docs/VERTRACLOUD.md). A configuração usa Node.js 24, 512 MB para o app web e PostgreSQL com TLS e pgvector para produção. SQLite atende ao desenvolvimento local. O painel pode ser usado com importações manuais antes de configurar GitHub, IA, executor ou cobrança.
 
+## Atualizar uma instalação
+
+O pacote e o servidor MCP identificam esta versão como `counter@1.0.0`. A [tag comercial v1.0](https://github.com/Personed/Counter/releases/tag/v1.0) preserva a revisão publicada antes da mudança de nome.
+
+- O painel, a CLI e o laboratório leem relatórios anteriores. As novas exportações usam `counter/1`. Atualize o servidor antes dos executores que enviam esse formato.
+- A atualização conserva o banco PostgreSQL e as sessões válidas no mesmo domínio. Em desenvolvimento, `DB_FILE` tem prioridade. Sem essa variável, o servidor usa `.data/counter.sqlite` ou reutiliza a base local anterior se o novo arquivo ainda não existir.
+- Se o projeto exige um Check para merge, confira a [transição no GitHub](docs/INTEGRACOES.md#github-app). Para uma implantação existente, siga as [orientações da Vertra](docs/VERTRACLOUD.md#3-criar-o-app).
+
 ## Como funciona
 
 1. Crie um projeto e defina o contrato do seu adaptador em **Integrações**.
@@ -30,7 +40,7 @@ Abra [localhost:8080](http://localhost:8080). No primeiro cadastro, use o `SETUP
 
 ## Quando abrir uma regressão
 
-Desde a versão 1.1, o Contraprova abre uma regressão automaticamente quando a base passa e uma combinação medida falha. Isso inclui uma etapa intermediária que falha mesmo que a versão completa passe. Se a própria base divergir, o histórico registra o problema e mostra se a combinação final passou. A aprovação continua exigindo todos os estados válidos. A atualização preserva os registros existentes.
+O Counter abre uma regressão automaticamente quando a base passa e uma combinação medida falha. Isso inclui uma etapa intermediária que falha mesmo que a versão completa passe. Se a própria base divergir, o histórico registra o problema e mostra se a combinação final passou. A aprovação continua exigindo todos os estados válidos. A atualização preserva os registros existentes.
 
 A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os outros arquivos do mesmo pacote e os trechos alterados. O painel e o Check distinguem alertas fortes, itens para revisar e arquivos sem diff que ainda exigem análise.
 
@@ -56,7 +66,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | `CP_TEST_POSTGRES` e `npm test` | Adiciona os testes de migração, concorrência, busca, isolamento e coordenação via MCP, além dos testes de concorrência e recuperação dos webhooks do Stripe, em um PostgreSQL descartável com a extensão `vector` habilitada em `public`. Use `pg_dump` e `pg_restore` da mesma versão no PATH. A CI usa os binários do contêiner |
 | `npm run smoke` | Verifica cadastro, sessão segura e conteúdo público. Com `CP_TEST_POSTGRES`, usa produção em um schema descartável. Sem a variável, usa o laboratório local com SQLite |
 | `npm run demo` | Refaz quatro matrizes em Git, verifica o resultado e atualiza os dados sintéticos em `web/demo.json` |
-| `node offline.mjs` | Gera `Contraprova.html` para abrir o laboratório sem servidor |
+| `node offline.mjs` | Gera `Counter.html` para abrir o laboratório sem servidor |
 | `npm run worker -- --once` | Busca no máximo um trabalho com as credenciais de `.env.worker` |
 
 ## Arquitetura e limites

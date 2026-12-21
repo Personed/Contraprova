@@ -170,6 +170,7 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
               currency: pending.pendingCurrency,
               adaptive_pricing: { enabled: false },
             }),
+            // Identificador da integração registrada na Stripe, também usado nos reenvios.
             ...(pending.pendingPrice && { integration_identifier: 'contraprova_brl_jqvmhxta' }),
           },
           { idempotencyKey: pending.pendingKey },
