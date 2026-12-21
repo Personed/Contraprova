@@ -768,8 +768,7 @@ dialog::backdrop {
     gap: 12px;
   }
   .hero-art,
-  .hero .eyebrow,
-  .hero-foot > span {
+  .hero .eyebrow {
     display: none;
   }
   .hero p {

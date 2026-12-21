@@ -24,7 +24,8 @@ const iconPaths = {
 }
 const icon = (name, w = 18) =>
   `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${iconPaths[name]}"/></svg>`
-const brand = `<div class="brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c3f696"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#153a31" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Counter</div>`
+const edition = 'Counter · v1.0.1 Comercial'
+const brand = `<div class="brand" title="${edition}"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#c3f696"/><path d="M7 11l9-5 9 5-9 5zM7 16l9 5 9-5M7 21l9 5 9-5" stroke="#153a31" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>Counter</div>`
 const art = `<svg class="hero-art" viewBox="0 0 490 180" fill="none" role="img" aria-label="Três mudanças convergem. Uma etapa diverge e outra mantém a regra."><g stroke-width="2.8" stroke-linecap="round"><path stroke="#619a85" d="M18 92H452M42 92Q66 92 93 48T151 12H194Q224 12 246 52T292 92"/><path stroke="#bbef8f" d="M18 92H54C108 92 92 162 154 162H312C368 162 363 92 412 92H472"/><path stroke="#ff976b" d="M194 12Q224 12 246 52T292 92H339" stroke-dasharray="6 6"/></g><g stroke="#bff28d" stroke-width="3" fill="#153833">${[
   [18, 92],
   [153, 162],
@@ -208,7 +209,7 @@ function access(create) {
                 : ''),
           first ? 'Configurar meu espaço' : create ? 'Criar conta' : 'Entrar',
         )
-  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>Counter · v1.0 Comercial</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
+  app.innerHTML = `<div class="access"><section class="hero">${brand}<article><div class="eyebrow">Qualidade de software · IA</div><h1>O que quebra <br>quando tudo <br><em>se junta?</em></h1><p>Teste mudanças de vários agentes em conjunto e descubra em qual etapa uma regra deixa de valer.</p>${art}</article><div class="between hero-foot"><span>${edition}</span><a class="flex" href="/lab">Explorar demonstração ${icon('arrow', 16)}</a></div></section><section class="access-right"><div class="entry"><div><h2>${first ? 'Primeiro acesso' : create ? 'Crie sua conta' : 'Entre no seu espaço'}</h2><p>${first ? 'A primeira conta administra o espaço inicial.' : create ? 'Use sua identificação pessoal e uma senha com 12 ou mais caracteres.' : 'Acesse seus projetos, regras e relatórios.'}</p></div>${auth}${first ? '' : link(create ? 'login' : 'signup', create ? 'Já tenho uma conta' : session.open ? 'Criar uma conta' : 'Recebi um convite')}</div></section></div>`
 }
 async function boot() {
   session = await api('session')
