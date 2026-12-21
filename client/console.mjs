@@ -968,7 +968,7 @@ async function impactExplorer() {
       box.innerHTML = `<div class="cols">${select('impactSha', 'Revisão', choices, revision.sha)}
         ${files.length ? select('impactFile', 'Arquivo de origem', pathsByName, result.file) : ''}</div>
         <div class="impact-meta"><code>${h(revision.sha)}</code>
-        <small>Índice declarado · ${files.length} arquivos${revision.base ? ' · base ' + h(revision.base.slice(0, 12)) + ' · ' + changed.length + ' novos ou alterados' : ''}</small></div>
+        <small>Índice declarado · ${h(revision.format || 'counter-impact/1')} · ${files.length} arquivos${revision.base ? ' · base ' + h(revision.base.slice(0, 12)) + ' · ' + changed.length + ' novos ou alterados' : ''}</small></div>
         ${removed.length ? `<details><summary>Arquivos removidos · ${removed.length}</summary><small>Selecione um arquivo para consultar o impacto na base anterior.</small><ul>${removed.map((s) => '<li><button type="button" class="link" data-previous-file="' + h(s) + '">' + h(s) + '</button></li>').join('')}</ul></details>` : ''}
         <div class="between"><div><h3>${total === 1 ? '1 caminho' : total + ' caminhos'}</h3><small>Até ${result.maxDepth} etapas · regras em vigor</small></div>
         ${destinations.length > 1 ? select('impactKind', 'Filtrar por destino', destinations, kind) : ''}</div>
@@ -1003,7 +1003,7 @@ async function impactExplorer() {
       const file = uploadForm.elements.index.files[0]
       if (!file || file.size > 340001) throw Error('Escolha o índice JSON de até 340 KB.')
       const index = JSON.parse(await file.text())
-      if (index?.format !== 'counter-impact/1' || !Array.isArray(index.files))
+      if (!['counter-impact/1', 'counter-impact/2'].includes(index?.format) || !Array.isArray(index.files))
         throw Error('Escolha o JSON gerado por scripts/impact.mjs.')
       if (!current()) return
       const saved = await api('impact', { project, index })
