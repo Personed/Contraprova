@@ -448,3 +448,209 @@ test('#45 · rotas incertas preservam a proveniência e um vínculo estático te
   assert.equal(target(graph, 'Total').uncertain, false)
   assert.deepEqual(extractFacts('src/a.ts', "import {\n total\n} from './cart'"), [['import', './cart', 3]])
 })
+
+test('#45 · comentários não publicam vínculos e a linha de código depois do bloco mantém a origem', () => {
+  const source = [
+    "const cart = require('./cart') // bus.emit('not.sent')",
+    "bus.on('created', handler) /* fetch('/ignored')",
+    "require('./ghost')",
+    "*/ app.get('/orders', handler)",
+    "/* inativo */ import './billing.js'",
+    "bus.publish(name, payload) // require('./billing.js')",
+  ].join('\n')
+  assert.deepEqual(extractFacts('src/shop.ts', source), [
+    ['symbol', 'cart', 1],
+    ['import', './cart', 1],
+    ['listen', 'created', 2],
+    ['route', '/orders', 4],
+    ['import', './billing.js', 5],
+    ['dynamic', 'event', 6],
+  ])
+})
+
+test('#45 · exemplos em strings não viram imports, testes, eventos ou rotas nas quatro linguagens', () => {
+  const example = "test('exemplo', run)\nrequire('./ghost')\nbus.emit('order.created')\nfetch('/private')"
+  for (const [path, body] of [
+    ['example.ts', 'const note = `' + example + '`'],
+    ['example.go', 'var note = `' + example + '`'],
+    ['example.rs', 'const note: &str = r#"' + example + '"#;'],
+    ['example.py', 'note = """' + example + '"""'],
+  ]) {
+    const facts = extractFacts(path, body + "\napp.get('/real', handle)")
+    assert.deepEqual(
+      facts.filter(([kind]) => kind !== 'symbol'),
+      [['route', '/real', 5]],
+      path,
+    )
+  }
+  assert.deepEqual(extractFacts('example.py', 'text = "# link"  # fetch("/internal")\n@app.get("/items")'), [
+    ['route', '/items', 2],
+  ])
+  assert.deepEqual(
+    extractFacts('example.js', String.raw`const msg = "quote: \" // require('./ghost')"; bus.on("ok", fn)`),
+    [
+      ['symbol', 'msg', 1],
+      ['listen', 'ok', 1],
+    ],
+  )
+})
+
+test('#45 · SQL preserva tabelas reais e descarta comentários, texto de colunas e UPDATE de conflito', () => {
+  const sql = [
+    'CREATE TABLE invoices (id int, note text); -- DROP TABLE old',
+    "UPDATE invoices SET note = 'FROM fictitious'; /* JOIN ignored",
+    'DELETE FROM retired; */ ALTER TABLE customers ADD COLUMN label text;',
+    'INSERT INTO invoices VALUES (1) ON CONFLICT (id) DO UPDATE SET note = NULL;',
+  ].join('\n')
+  assert.deepEqual(extractFacts('migrations/001.sql', sql), [
+    ['table', 'invoices', 1],
+    ['table', 'invoices', 2],
+    ['table', 'customers', 3],
+    ['table', 'invoices', 4],
+  ])
+  const embedded = [
+    'const sql = `SELECT *',
+    'FROM billing.invoices -- JOIN ignored',
+    'JOIN customers ON true`',
+    'db.query("SELECT * FROM payments") // UPDATE old',
+    'db.query(`SELECT * FROM $' + '{source}`)',
+  ].join('\n')
+  assert.deepEqual(extractFacts('src/db.mjs', embedded), [
+    ['symbol', 'sql', 1],
+    ['table', 'billing.invoices', 2],
+    ['table', 'customers', 3],
+    ['table', 'payments', 4],
+    ['dynamic', 'table', 5],
+  ])
+})
+
+function changedCalls(t) {
+  const { dir, add, commit } = repository(t)
+  add('src/cart.js', "import './pay.js'\nbus.emit('order.created', payload)")
+  add('src/pay.js', "import './cart.js'")
+  add('src/notify.js', "bus.on('order.created', notify)")
+  add(approved.test, "const cart = require('../src/cart.js')\ntest('total', run)")
+  const base = collectImpact(dir, commit())
+  add(
+    'src/cart.js',
+    "import './pay.js'\nconst doc = \"bus.emit('order.created', payload)\"\nbus.emit(eventName, payload)",
+  )
+  add(approved.test, "const cart = load() // require('../src/cart.js')\ntest('total', run)")
+  const sha = commit()
+  return { base, delta: collectImpact(dir, sha, base.sha), rebuilt: collectImpact(dir, sha) }
+}
+
+test('#45 · o delta remove a ligação até a regra e o assinante quando a chamada vira texto', (t) => {
+  const { base, delta, rebuilt } = changedCalls(t)
+  const first = materialize(base)
+  const next = materialize(delta, first)
+  const full = materialize(rebuilt)
+  assert.deepEqual(
+    delta.files.map((f) => f.path),
+    ['src/cart.js', approved.test],
+  )
+  assert.deepEqual(next, full)
+  for (const f of next.files) assert.deepEqual(paths(next, f.path), paths(full, f.path))
+  for (const origin of ['src/cart.js', 'src/pay.js']) {
+    const hits = paths(next, origin)
+    assert.equal(target(hits, approved.name), undefined)
+    assert.equal(target(hits, 'src/notify.js'), undefined)
+    const event = hits.find((p) => p.steps.at(-1).kind === 'dynamic')
+    assert.ok(event.uncertain)
+    assert.equal(event.steps.at(-1).line, 3)
+    assert.ok(target(paths(first, origin), approved.name))
+    assert.ok(target(paths(first, origin), 'src/notify.js'))
+  }
+})
+
+function lazyCalls(t) {
+  const { dir, add, commit } = repository(t)
+  add('src/cart.js', 'export const total = 10')
+  add(
+    approved.test,
+    [
+      'const text = "require(\'../src/cart.js\')"',
+      "const cart = import(/* carregar sob demanda */ '../src/cart.js')",
+      "const other = import('../src/' + name)",
+      "test('total', run)",
+    ].join('\n'),
+  )
+  return collectImpact(dir, commit())
+}
+
+test('#45 · o painel distingue o único import dinâmico real de um exemplo estático no mesmo teste', async (t) => {
+  const { root, owner, action } = await site(t)
+  const index = lazyCalls(t)
+  const { id } = await action('rule', rule)
+  await action('decide', { ruleId: id, status: 'approved' })
+  await action('impact', { index })
+  const { q } = await openPanel(t, root, owner, root + '/#auditoria')
+  q('[data-act=impact]').click()
+  await until(() => q('[name=impactSha]')?.value === index.sha)
+  const path = q('.impact-path').textContent
+  assert.match(path, /Total do carrinho/)
+  assert.match(path, /Incerto/)
+  assert.match(path, /Carregado dinamicamente por/)
+  assert.match(path, /tests\/cart.test.js · linha 2/)
+  assert.doesNotMatch(path, /Importado por/)
+})
+
+test('#45 · comentário no argumento preserva imports literais e uma expressão segue desconhecida', (t) => {
+  const snapshot = materialize(lazyCalls(t))
+  const hit = target(paths(snapshot, 'src/cart.js'), approved.name)
+  assert.equal(hit.steps[0].relation, 'lazyBy')
+  assert.equal(hit.steps[0].line, 2)
+  assert.equal(hit.uncertain, true)
+  const refs = paths(snapshot, approved.test).filter((p) =>
+    ['import', 'dynamic'].includes(p.steps.at(-1).kind),
+  )
+  assert.deepEqual(refs.map((p) => [p.steps[0].line, p.steps[0].kind, p.uncertain]).sort(), [
+    [2, 'import', true],
+    [3, 'dynamic', true],
+  ])
+  assert.deepEqual(extractFacts('src/a.js', "require(/* ativo */ './cart.js')"), [['import', './cart.js', 1]])
+})
+
+test('#45 · um delta não herda referências de outro coletor e o projeto ainda consulta o índice antigo', async (t) => {
+  const { owner, action, p } = await site(t)
+  const { base, delta, rebuilt } = changedCalls(t)
+  const legacy = { ...base, format: 'counter-impact/1' }
+  const first = materialize(legacy)
+  const storedBeforeUpgrade = { sha: first.sha, files: first.files }
+  assert.throws(() => materialize(delta, storedBeforeUpgrade), /índice completo/i)
+  assert.equal(materialize({ ...delta, format: legacy.format }, storedBeforeUpgrade).sha, delta.sha)
+  assert.throws(() => materialize({ ...base, format: 'counter-impact/99' }), /inválido/i)
+  await action('impact', { index: legacy })
+  const previous = await owner.request(route(p.id, base.sha, 'src/cart.js'))
+  await action('impact', { index: delta }, 422)
+  await owner.request(route(p.id, delta.sha, 'src/cart.js'), undefined, 404)
+  assert.equal((await action('impact', { index: rebuilt })).reused, false)
+  assert.equal((await action('impact', { index: rebuilt })).reused, true)
+  assert.deepEqual((await owner.request(route(p.id, base.sha, 'src/cart.js'))).paths, previous.paths)
+  assert.equal(
+    target((await owner.request(route(p.id, delta.sha, 'src/cart.js'))).paths, 'src/notify.js'),
+    undefined,
+  )
+})
+
+test(
+  '#45 · API e MCP retiram as mesmas regras após o delta e preservam o SHA anterior',
+  pgOnly,
+  async (t) => {
+    const { create, action, owner, p, root } = await mcpSite(t)
+    const { base, delta, rebuilt } = changedCalls(t)
+    const { id } = await action('rule', rule)
+    await action('decide', { ruleId: id, status: 'approved' })
+    await action('impact', { index: base })
+    await action('impact', { index: delta })
+    assert.equal((await action('impact', { index: rebuilt })).reused, true)
+    const m = client(root, (await create('leitor', 'read')).key)
+    for (const sha of [delta.sha, base.sha]) {
+      const impact = { sha, file: 'src/pay.js', kind: 'rule' }
+      const context = await m.tool('get_project_context', { impact })
+      const api = await owner.request(route(p.id, sha, impact.file) + '&kind=rule')
+      assert.deepEqual(context.impact.paths, api.paths)
+      assert.equal(context.impact.total, sha === base.sha ? 1 : 0)
+    }
+  },
+)
