@@ -117,8 +117,9 @@ test('#46 · um mínimo confirmado do executor tem prioridade sobre coincidênci
 test('#46 · os dois SHAs do grafo, o nome anterior e as incertezas contam sem divulgar o patch', async (t) => {
   const f = await fixture(t)
   batch(f)
+  change(f, 1, 'src/1.js', 'src/shared.js')
   change(f, 8, 'src/new.js')
-  f.remote.files[8][0].previous_filename = 'src/1.js'
+  f.remote.files[8][0].previous_filename = 'src/shared.js'
   f.remote.files[8][0].patch = '+const PRIVATE_PATCH = 99'
   await index(f, oldBase, { 'src/1.js': [['table', 'orders', 1]] })
   await index(f, f.prs[6].head.sha, { 'src/7.js': [['table', 'orders', 2]] })
@@ -281,4 +282,57 @@ test('#46 · painel grava a política e detalha orçamento, motivo e candidatas 
   assert.equal(view.querySelector('bloco'), null)
   assert.match(view.textContent, /#5.*fixad/i)
   assert.match(view.textContent, /#8.*exclu/i)
+})
+
+test('#46 · uma troca durante a coleta exige reler o lote antes de cobrar ou publicar', async (t) => {
+  const f = await fixture(t)
+  batch(f)
+  const changes = f.remote.files[8]
+  Object.defineProperty(f.remote.files, 8, {
+    configurable: true,
+    get() {
+      f.prs[7].head.sha = 'f'.repeat(40)
+      delete f.remote.files[8]
+      change(f, 8, 'src/1.js')
+      return changes
+    },
+  })
+  await f.pull()
+  await f.api.github.tick()
+  assert.equal((await f.state()).usage, 0)
+  assert.equal(f.checks.length, 0)
+  await f.api.github.tick(Date.now() + 90000)
+  const job = await f.claim()
+  assert.deepEqual(numbers(job), [1, 8, 2, 3, 4])
+  assert.equal(job.heads[1].sha, 'f'.repeat(40))
+  assert.equal((await f.state()).usage, 1)
+})
+
+test('#46 · não há leitura dos arquivos das vizinhas sem disputa ou na confirmação do resultado', async (t) => {
+  const f = await fixture(t)
+  const files = () => f.calls.filter(([, path]) => path.endsWith('/files')).length
+  const job = await f.start()
+  assert.equal(files(), 1)
+  await f.complete(job)
+  await f.drain()
+  assert.equal(files(), 1)
+  batch(f)
+  change(f, 8, ...Array.from({ length: 101 }, (_, i) => 'src/file' + i + '.js'))
+  f.calls.length = 0
+  const large = await analyze(f, 'synchronize')
+  assert.equal(files(), 8)
+  assert.equal(detail((await f.state()).jobs[0].checks.selection, 8).partial, true)
+  await f.complete(large)
+  await f.drain()
+  assert.equal(files(), 8)
+  assert.match(f.checks.at(-1).output.summary, /arquivos.*parcial/i)
+})
+
+test('#46 · limites de política não migram para outro vínculo e entradas desconhecidas não apagam a lista', async (t) => {
+  const f = await fixture(t)
+  await f.action('settings', { selection: policy() })
+  await f.action('settings', { selection: { pin: [4] } }, 400)
+  assert.deepEqual((await f.state()).current.selection, policy())
+  await f.action('disconnect')
+  assert.equal((await f.state()).current.selection, undefined)
 })
