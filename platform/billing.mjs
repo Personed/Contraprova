@@ -8,7 +8,52 @@ const closed = ['canceled', 'incomplete_expired']
 const entitled = ['active', 'trialing']
 const conflict = 'O estado da assinatura mudou. Tente novamente.'
 const unavailable = 'Stripe temporariamente indisponível. Tente novamente.'
+const invalidCode = 'Código promocional inválido ou indisponível para esta assinatura.'
 const revision = (ws) => ws.billingRevision ?? 0
+
+function normalizeCode(value = '') {
+  check(typeof value === 'string' && value.length <= 128, invalidCode)
+  const code = value.trim()
+  check(/^[a-zA-Z0-9_-]*$/.test(code), invalidCode)
+  return code.toUpperCase()
+}
+
+async function resolvePromotion(stripe, env, customer, code) {
+  if (!code) return null
+  const filter = { active: true, code, limit: 2 }
+  let page = await stripe.promotionCodes.list(filter)
+  // Códigos públicos são únicos. Um mesmo texto pode existir para vários clientes.
+  if (page.has_more) {
+    check(customer, invalidCode)
+    page = await stripe.promotionCodes.list({ ...filter, customer })
+  }
+  check(Array.isArray(page.data) && page.has_more === false, unavailable, 503)
+  const matches = page.data.filter(
+    (row) =>
+      row.active === true &&
+      row.livemode === mode(env) &&
+      row.code?.toUpperCase() === code &&
+      row.promotion?.type === 'coupon' &&
+      !row.customer_account &&
+      (row.customer === null || (customer && row.customer === customer)) &&
+      (row.expires_at == null || row.expires_at > Date.now() / 1000) &&
+      (row.max_redemptions == null || row.times_redeemed < row.max_redemptions),
+  )
+  check(matches.length === 1 && typeof matches[0].id === 'string' && matches[0].id, invalidCode)
+  return matches[0].id
+}
+
+function clearPending(ws, keepReturn = false) {
+  ws.pendingUntil = 0
+  if (!keepReturn) delete ws.pendingReturn
+  delete ws.pendingSession
+  delete ws.pendingPrice
+  delete ws.pendingCurrency
+  delete ws.pendingPromotionCodes
+  delete ws.pendingPromotionId
+  delete ws.pendingKey
+  delete ws.pendingPlan
+}
 
 // Consultar todas as páginas sem manter um cliente de banco ocupado.
 // Uma resposta parcial ou incoerente deve permitir nova tentativa.
@@ -107,7 +152,9 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
     }
     check(!paused(env), 'Novas compras estão suspensas.', 409)
     const plan = choice(b.plan, ['developer', 'pro', 'team'])
+    const code = normalizeCode(b.promotionCode)
     const price = await checkOffer(stripe, env, plan)
+    const promotionId = await resolvePromotion(stripe, env, ws.customer, code)
     let cust = ws.customer
     if (!cust) {
       const customer = await stripe.customers.create(
@@ -130,7 +177,9 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
       check(!row.subscription && (!row.customer || row.customer === cust), conflict, 409)
       if (row.pendingUntil > Date.now()) {
         check(
-          row.pendingPlan === plan && (!row.pendingPrice || row.pendingPrice === price.id),
+          row.pendingPlan === plan &&
+            (!row.pendingPrice || row.pendingPrice === price.id) &&
+            (!promotionId || row.pendingPromotionId === promotionId),
           'Há uma sessão em aberto. Aguarde sua expiração.',
           409,
         )
@@ -144,6 +193,8 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
       row.pendingPrice = price.id
       row.pendingCurrency = price.currency
       row.pendingPromotionCodes = true
+      if (promotionId) row.pendingPromotionId = promotionId
+      else delete row.pendingPromotionId
       row.pendingKey = 'checkout-' + id()
       // Identificador público do retorno, independente da chave idempotente e da sessão Stripe.
       row.pendingReturn = id()
@@ -152,35 +203,57 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
       await db.put('customer', '', cust, { id: ws.id })
       return saveSpace(db, row)
     })
-    const session = pending.pendingSession
-      ? await stripe.checkout.sessions.retrieve(pending.pendingSession)
-      : await stripe.checkout.sessions.create(
-          {
-            mode: 'subscription',
-            customer: cust,
-            client_reference_id: ws.id,
-            line_items: [{ price: price.id, quantity: 1 }],
-            success_url: pending.pendingReturn
-              ? env.APP_URL + '/?checkout=' + pending.pendingReturn + '#planos'
-              : base,
-            cancel_url: base,
-            subscription_data: { metadata: { workspace: ws.id } },
-            expires_at: pending.pendingUntil / 1000,
-            // Reenvios com a mesma chave precisam preservar o corpo da versão original.
-            ...(pending.pendingCurrency && {
-              currency: pending.pendingCurrency,
-              adaptive_pricing: { enabled: false },
-            }),
-            // A Stripe aplica o código e só pede um meio de pagamento se houver valor devido.
-            ...(pending.pendingPromotionCodes && {
-              allow_promotion_codes: true,
-              payment_method_collection: 'if_required',
-            }),
-            // Identificador da integração registrada na Stripe, também usado nos reenvios.
-            ...(pending.pendingPrice && { integration_identifier: 'contraprova_brl_jqvmhxta' }),
-          },
-          { idempotencyKey: pending.pendingKey },
-        )
+    let session
+    try {
+      session = pending.pendingSession
+        ? await stripe.checkout.sessions.retrieve(pending.pendingSession)
+        : await stripe.checkout.sessions.create(
+            {
+              mode: 'subscription',
+              customer: cust,
+              client_reference_id: ws.id,
+              line_items: [{ price: price.id, quantity: 1 }],
+              success_url: pending.pendingReturn
+                ? env.APP_URL + '/?checkout=' + pending.pendingReturn + '#planos'
+                : base,
+              cancel_url: base,
+              subscription_data: { metadata: { workspace: ws.id } },
+              expires_at: pending.pendingUntil / 1000,
+              // Reenvios com a mesma chave precisam preservar o corpo da versão original.
+              ...(pending.pendingCurrency && {
+                currency: pending.pendingCurrency,
+                adaptive_pricing: { enabled: false },
+              }),
+              // A Stripe aplica o código e só pede um meio de pagamento se houver valor devido.
+              ...(pending.pendingPromotionCodes && {
+                ...(pending.pendingPromotionId
+                  ? { discounts: [{ promotion_code: pending.pendingPromotionId }] }
+                  : { allow_promotion_codes: true }),
+                payment_method_collection: 'if_required',
+              }),
+              // Identificador da integração registrada na Stripe, também usado nos reenvios.
+              ...(pending.pendingPrice && { integration_identifier: 'contraprova_brl_jqvmhxta' }),
+            },
+            { idempotencyKey: pending.pendingKey },
+          )
+    } catch (err) {
+      // Só uma recusa explícita do desconto permite liberar a reserva. Uma falha de rede
+      // pode ter ocorrido após a criação, e exige reenvio com a mesma chave.
+      if (
+        !pending.pendingPromotionId ||
+        pending.pendingSession ||
+        !(err instanceof Stripe.errors.StripeInvalidRequestError) ||
+        !/^discounts(?:\[|$)/.test(err.param || '')
+      )
+        throw err
+      await store.tx(async (db) => {
+        const row = await owner(db, auth, w)
+        if (row.pendingKey !== pending.pendingKey || row.pendingSession || row.subscription) return
+        clearPending(row)
+        await saveSpace(db, row)
+      })
+      throw new Problem(400, invalidCode)
+    }
     check(
       session.livemode === mode(env) &&
         session.customer === cust &&
@@ -193,6 +266,18 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
       conflict,
       409,
     )
+    if (pending.pendingPromotionId)
+      check(
+        session.discounts?.length === 1 &&
+          session.discounts[0].promotion_code === pending.pendingPromotionId &&
+          session.amount_subtotal === price.unit_amount &&
+          session.total_details?.amount_discount > 0 &&
+          Number.isInteger(session.amount_total) &&
+          session.amount_total >= 0 &&
+          session.amount_total === price.unit_amount - session.total_details.amount_discount,
+        'A Stripe não confirmou o desconto. Confira o cupom antes de tentar novamente.',
+        409,
+      )
     await store.tx(async (db) => {
       const row = await owner(db, auth, w)
       check(
@@ -264,16 +349,7 @@ export function billing(env, store, stripe = enabled(env) ? stripeClient(env) : 
         ws.subscription = sub?.id || null
         ws.subscriptionStatus = sub?.status || 'canceled'
         ws.plan = plan
-        if (sub) {
-          ws.pendingUntil = 0
-          if (sub.status !== 'incomplete') delete ws.pendingReturn
-          delete ws.pendingSession
-          delete ws.pendingPrice
-          delete ws.pendingCurrency
-          delete ws.pendingPromotionCodes
-          delete ws.pendingKey
-          delete ws.pendingPlan
-        }
+        if (sub) clearPending(ws, sub.status === 'incomplete')
         await saveSpace(db, ws)
         await db.put('stripeEvent', '', event.id, {
           at: now(),

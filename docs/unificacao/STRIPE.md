@@ -82,10 +82,12 @@ npm run dev
 
 ## Cupons e total zero
 
-Os novos pedidos usam `allow_promotion_codes=true` e `payment_method_collection=if_required`. A reserva do pedido preserva essas opções ao repetir a mesma chave idempotente. Reservas anteriores continuam com os parâmetros originais. O servidor não aceita preço, valor ou desconto informado pelo navegador como prova de pagamento.
+Em novos pedidos, o Counter usa `payment_method_collection=if_required`. Se o titular informar um código, o servidor consulta a Stripe, confere o cliente e envia `discounts[0][promotion_code]` ao criar a sessão. O redirecionamento exige o mesmo ID e um desconto positivo confirmado pela Stripe. Se o campo ficar vazio, o servidor usa `allow_promotion_codes=true` para oferecer o resgate na página hospedada.
 
-1. No sandbox, crie um cupom de 100% com duração permanente, limitado ao produto Pro e a um resgate. Use um espaço Free de validação sem meio de pagamento.
-2. Escolha **Pro** no painel. Confira cliente, preço, quantidade e origem do retorno. Gere o código promocional para esse cliente, com validade curta e um único resgate. Aplique o código na sessão aberta pelo Counter.
+Reenvios mantêm os parâmetros originais e a mesma chave idempotente, inclusive após falhas de comunicação. Um pedido em aberto mantém o desconto original até expirar. Uma recusa explícita da Stripe no parâmetro de descontos libera a reserva para correção. Confira a [permissão de leitura](../INTEGRACOES.md#cupons-no-checkout) antes da publicação.
+
+1. No sandbox, crie um cupom de 100% com duração permanente, limitado ao produto Pro e a um resgate. Use um espaço Free de validação sem meio de pagamento. Gere um código de validade curta e limite o resgate ao cliente do espaço quando já estiver vinculado.
+2. Escolha **Pro** no painel e informe o código antes de abrir o Checkout. Confira cliente, preço, quantidade, desconto e origem do retorno na única sessão criada pelo Counter.
 3. Confirme apenas se a página mostrar R$ 0,00 agora e nas renovações, sem pedir cartão. Confira a volta a `/#planos`, a cota de 2.000 análises e a persistência após recarregar.
 4. Verifique uma única sessão, uma assinatura e uma fatura de total zero. Confira a entrega dos eventos e a ausência de cobranças. Cancele a assinatura de validação sem rateio ou nova fatura e confirme a volta ao Free.
 

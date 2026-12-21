@@ -73,6 +73,12 @@ async function setup(t, env = {}) {
               currency: 'brl',
               status: 'open',
               mode: body.mode,
+              ...(body.discounts && {
+                discounts: body.discounts,
+                amount_subtotal: 7990,
+                amount_total: 0,
+                total_details: { amount_discount: 7990 },
+              }),
             })
           return sessions.get(key)
         },
@@ -271,12 +277,187 @@ test('Cupom no Checkout mantém preço e sessão e só o webhook libera o Pro co
   assert.equal(f.sessions.size, 1)
 })
 
-test('Planos orienta o titular a usar o cupom na Stripe somente quando há ofertas disponíveis', async (t) => {
+test('Planos oferece um campo opcional de cupom somente quando há ofertas disponíveis', async (t) => {
   const f = await setup(t)
-  const panel = async () => (await openPanel(t, f.root, f.user, config.APP_URL + '/#planos')).q('#view')
-  assert.match((await panel()).textContent, /código promocional no Checkout da Stripe/)
+  const panel = async () => (await openPanel(t, f.root, f.user, config.APP_URL + '/#planos')).q
+  const q = await panel()
+  assert.match(q('#view').textContent, /cupom/i)
+  q('[data-act="pay"][data-id="pro"]').click()
+  const field = q('form[data-action="pay"] input[name="promotionCode"]')
+  assert.ok(field)
+  assert.equal(field.required, false)
+  assert.equal(field.autocomplete, 'off')
+  field.value = 'NAO-EXISTE'
+  f.stripe.promotionCodes = { list: async () => ({ data: [], has_more: false }) }
+  q('form[data-action="pay"] button[type="submit"]').click()
+  await until(() => q('form[data-action="pay"] .form-error').textContent.includes('Código promocional'))
+  assert.equal(f.calls.length, 0)
   f.env.STRIPE_CHECKOUT_PAUSED = '1'
-  assert.doesNotMatch((await panel()).textContent, /código promocional/)
+  assert.doesNotMatch((await panel())('#view').textContent, /cupom/i)
+})
+
+const promotion = (patch = {}) => ({
+  id: 'promo_pro',
+  code: 'PROMO-EXEMPLO',
+  active: true,
+  livemode: false,
+  customer: null,
+  customer_account: null,
+  promotion: { type: 'coupon', coupon: 'cupom_pro' },
+  expires_at: null,
+  max_redemptions: 1,
+  times_redeemed: 0,
+  ...patch,
+})
+const applyCode = (f, promotionCode, status = 200) =>
+  f.user.request('billing', { plan: 'pro', promotionCode }, status)
+
+test('Cupom do painel cria uma sessão com desconto, retomada idempotente e ativação por webhook', async (t) => {
+  const f = await setup(t)
+  await f.api.store.tx(async (db) => {
+    const ws = await db.get('space', '', f.w)
+    await db.put('customer', '', customer, { id: f.w })
+    await db.put('space', '', f.w, { ...ws, customer, pendingUntil: 0 })
+  })
+  f.stripe.promotionCodes = {
+    list: async ({ code, active }) => {
+      assert.equal(active, true)
+      const row =
+        code === 'OUTRO' ? promotion({ code, id: 'promo_outro', customer }) : promotion({ customer })
+      assert.equal(code, row.code)
+      return { data: [promotion({ customer: 'cus_outro' }), row], has_more: false }
+    },
+  }
+  const create = f.stripe.checkout.sessions.create
+  f.stripe.checkout.sessions.create = async (...args) => {
+    await create(...args)
+    throw offline()
+  }
+  await applyCode(f, '   promo-exemplo   ', 503)
+  f.stripe.checkout.sessions.create = create
+  const result = await applyCode(f, 'PROMO-EXEMPLO')
+  assert.deepEqual(f.calls[0], f.calls[1])
+  const { body } = f.calls[0]
+  assert.equal(body.allow_promotion_codes, undefined)
+  assert.deepEqual(body.discounts, [{ promotion_code: 'promo_pro' }])
+  assert.equal(body.payment_method_collection, 'if_required')
+  assert.deepEqual(body.line_items, [{ price: 'price_pro', quantity: 1 }])
+  assert.doesNotMatch(JSON.stringify([body, await f.space()]), /promo-exemplo/i)
+  assert.doesNotMatch(JSON.stringify(await f.state()), /promo_pro|promo-exemplo/i)
+  assert.deepEqual(await f.checkout(200, 'pro'), result)
+  await applyCode(f, 'OUTRO', 409)
+  assert.equal(f.sessions.size, 1)
+  assert.equal((await f.state()).workspace.plan, 'free')
+  f.publish(f.sub('active', 'pro'))
+  const [session] = f.sessions.values()
+  await f.hook(event('cupom-pago', 'checkout.session.completed', { ...session, payment_status: 'paid' }))
+  assert.equal((await f.state()).workspace.plan, 'pro')
+  assert.equal((await f.space()).pendingPromotionId, undefined)
+})
+
+test('Cupom inválido, ambíguo, esgotado ou de outro cliente nunca abre Checkout sem desconto', async (t) => {
+  const f = await setup(t)
+  const create = f.stripe.customers.create
+  f.stripe.customers.create = () => assert.fail('Código inválido não deve criar um cliente')
+  for (const invalid of [123, {}, 'CÓDIGO COM ESPAÇOS', 'a'.repeat(129)]) await applyCode(f, invalid, 400)
+  for (const data of [
+    [],
+    [promotion({ active: false })],
+    [promotion({ code: 'OUTRO' })],
+    [promotion({ expires_at: 1 })],
+    [promotion({ times_redeemed: 1 })],
+    [promotion({ customer: 'cus_outro' })],
+    [promotion({ customer: null, customer_account: 'acct_outro' })],
+    [promotion({ livemode: true })],
+    [promotion(), promotion({ id: 'promo_outro' })],
+  ]) {
+    f.stripe.promotionCodes = { list: async () => ({ data, has_more: false }) }
+    await applyCode(f, 'PROMO-EXEMPLO', 400)
+  }
+  f.stripe.promotionCodes = {
+    list: async () => {
+      throw offline()
+    },
+  }
+  await applyCode(f, 'PROMO-EXEMPLO', 503)
+  assert.equal(f.calls.length, 0)
+  assert.equal((await f.space()).pendingKey, undefined)
+  f.stripe.customers.create = create
+  await applyCode(f, '  ')
+  assert.equal(f.calls[0].body.allow_promotion_codes, true)
+  assert.equal(f.calls[0].body.discounts, undefined)
+})
+
+test('Pedido sem cupom não aceita a troca na mesma reserva e a próxima compra após expirar aceita', async (t) => {
+  const f = await setup(t)
+  const initial = await f.checkout(200, 'pro')
+  const [original] = f.sessions.values()
+  const { q } = await openPanel(t, f.root, f.user, config.APP_URL + '/#planos')
+  q('[data-act="pay"][data-id="pro"]').click()
+  assert.match(q('form[data-action="pay"]').textContent, /pedido em aberto/)
+  assert.equal(q('input[name="promotionCode"]'), null)
+  const code = promotion({ customer })
+  f.stripe.promotionCodes = {
+    list: async (filter) => {
+      if (!filter.customer) return { data: [], has_more: true }
+      assert.equal(filter.customer, customer)
+      return { data: [code], has_more: false }
+    },
+  }
+  await applyCode(f, code.code, 409)
+  assert.deepEqual(await f.checkout(200, 'pro'), initial)
+  assert.equal(f.sessions.size, 1)
+  original.status = 'expired'
+  await f.api.store.tx(async (db) => {
+    const ws = await db.get('space', '', f.w)
+    await db.put('space', '', f.w, { ...ws, pendingUntil: 0 })
+  })
+  await applyCode(f, code.code)
+  assert.notEqual(f.calls[0].key, f.calls[1].key)
+  assert.deepEqual(f.calls[1].body.discounts, [{ promotion_code: code.id }])
+  assert.equal([...f.sessions.values()].filter((s) => s.status === 'open').length, 1)
+})
+
+test('O Checkout com cupom exige o desconto confirmado na sessão e aceita descontos parciais', async (t) => {
+  const f = await setup(t)
+  const code = promotion({ customer: null })
+  f.stripe.promotionCodes = { list: async () => ({ data: [code], has_more: false }) }
+  const create = f.stripe.checkout.sessions.create
+  f.stripe.checkout.sessions.create = async (...args) => ({
+    ...(await create(...args)),
+    amount_total: 7990,
+    total_details: { amount_discount: 0 },
+  })
+  await applyCode(f, code.code, 409)
+  const [session] = f.sessions.values()
+  f.stripe.checkout.sessions.create = create
+  session.amount_total = 3995
+  session.total_details = { amount_discount: 3995 }
+  session.discounts = [{ promotion_code: 'promo_outro' }]
+  await applyCode(f, code.code, 409)
+  session.discounts = [{ promotion_code: code.id }]
+  await applyCode(f, code.code)
+  assert.equal(f.sessions.size, 1)
+})
+
+test('Recusa definitiva do desconto na Stripe libera nova tentativa sem perder o cliente', async (t) => {
+  const f = await setup(t)
+  f.stripe.promotionCodes = { list: async () => ({ data: [promotion()], has_more: false }) }
+  const create = f.stripe.checkout.sessions.create
+  f.stripe.checkout.sessions.create = async () => {
+    throw new Stripe.errors.StripeInvalidRequestError({
+      param: 'discounts[0][promotion_code]',
+      message: 'detalhe confidencial',
+    })
+  }
+  assert.doesNotMatch((await applyCode(f, 'PROMO-EXEMPLO', 400)).error, /confidencial/)
+  const ws = await f.space()
+  assert.equal(ws.pendingKey, undefined)
+  assert.equal(ws.customer, customer)
+  assert.equal(f.sessions.size, 0)
+  f.stripe.checkout.sessions.create = create
+  await f.checkout(200, 'pro')
+  assert.equal(f.sessions.size, 1)
 })
 
 test('Checkout repetido após falha, duplo clique, sessão concluída e atraso do webhook', async (t) => {

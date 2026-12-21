@@ -100,7 +100,11 @@ Em downgrade, o histórico é preservado. O limite de projetos vale na criação
 
 Crie o cupom e o [código promocional](https://docs.stripe.com/billing/subscriptions/coupons) na Stripe. Restrinja a oferta aos produtos e clientes elegíveis e defina a duração do desconto, a data de expiração e o limite de resgates. Confira as promoções existentes na conta, pois códigos sem restrição de produto podem valer para outros planos.
 
-Em **Planos**, escolha uma oferta e informe o código na página hospedada pela Stripe. Confira o valor de hoje e o das renovações. A Stripe valida o código e recalcula o total na mesma sessão. O Counter mantém o preço de catálogo em BRL e não recebe o código no formulário. Com total zero, o Checkout dispensa o meio de pagamento. Se o desconto for temporário, as faturas posteriores poderão ter saldo a pagar.
+Para consultar o código antes do redirecionamento, a chave restrita do servidor precisa de **Promotion Codes → Read**. O Counter não precisa criar ou alterar cupons. Ele envia o texto para a [consulta de códigos ativos](https://docs.stripe.com/api/promotion_codes/list) e guarda apenas o ID da promoção na reserva do pedido. Evite registrar o corpo das requisições de cobrança e as consultas à Stripe.
+
+Em **Planos**, escolha uma oferta, preencha **Código promocional (opcional)** e clique em **Continuar para a Stripe**. O Counter abre uma única sessão com o desconto aplicado ao preço de catálogo em BRL. Um código recusado interrompe a compra antes do redirecionamento. Sem código, a sessão continua oferecendo o campo hospedado pela Stripe.
+
+Confira o valor de hoje e o das renovações. Com total zero, o Checkout dispensa o meio de pagamento. Se o desconto for temporário, as faturas posteriores poderão ter saldo a pagar.
 
 As sessões já abertas mantêm as opções originais até expirar. O retorno ao painel só mostra o plano pago depois que o webhook confirmar uma assinatura elegível. Veja o [roteiro de verificação](unificacao/STRIPE.md#cupons-e-total-zero).
 
