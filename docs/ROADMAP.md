@@ -47,7 +47,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | Entrega | Depende de |
 | --- | --- |
 | [#45](https://github.com/Personed/Counter/issues/45) Construir o grafo de impacto por revisão · [Índice e consulta](v1.3/IMPACTO.md) | [#40](https://github.com/Personed/Counter/issues/40) |
-| [#46](https://github.com/Personed/Counter/issues/46) Selecionar grupos de PRs pelo risco de interação | [#45](https://github.com/Personed/Counter/issues/45) |
+| [#46](https://github.com/Personed/Counter/issues/46) Selecionar grupos de PRs pelo risco de interação · [Orçamento e critérios](v1.3/SELECAO.md) | [#45](https://github.com/Personed/Counter/issues/45) |
 | [#47](https://github.com/Personed/Counter/issues/47) Planejar cobertura exaustiva, por pares e por trios | [#46](https://github.com/Personed/Counter/issues/46), [#22](https://github.com/Personed/Counter/issues/22) |
 | [#48](https://github.com/Personed/Counter/issues/48) Distribuir estados entre executores e reutilizar artefatos imutáveis | [#47](https://github.com/Personed/Counter/issues/47), [#21](https://github.com/Personed/Counter/issues/21) |
 

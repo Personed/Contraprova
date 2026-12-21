@@ -1,6 +1,7 @@
 import { enabled, offers, paused } from './stripe-catalog.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
+import { selectionPolicy } from './selection.mjs'
 import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf, matchesRule } from './evidence.mjs'
 import {
   id,
@@ -158,6 +159,11 @@ export async function configure(db, ctx, p, b, env) {
   for (const k of ['blockAudit', 'requireRuns', 'parallel', 'autoAI'])
     if (b[k] !== undefined) p[k] = choice(b[k], [true, false])
   if (b.checkScope !== undefined) p.checkScope = choice(b.checkScope, ['batch', 'individual'])
+  if (b.selection !== undefined) {
+    const selection = selectionPolicy(b.selection)
+    if (selection.budget === 5 && !selection.pinned.length && !selection.excluded.length) delete p.selection
+    else p.selection = selection
+  }
   if (!same(previous, policyOf(p))) await changePolicy(db, p)
   else await db.put('project', ctx.ws.id, p.id, p)
   await log(db, ctx.ws.id, ctx.actor, 'Atualizou políticas e integração', p.name)

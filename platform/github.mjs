@@ -18,6 +18,7 @@ import {
 } from './common.mjs'
 import { batchOf, saveBatch, refreshBatch, retireCheck, currentJob, policyOf, same } from './checks.mjs'
 import { scopeDescription } from './check-results.mjs'
+import { selectGroup } from './selection.mjs'
 import { approved, propose } from './projects.mjs'
 import { audit, auditBlocks } from '../lib/audit.mjs'
 import { enqueue, ref, outcome } from './jobs.mjs'
@@ -195,6 +196,8 @@ export function github(env, store, fetcher = fetch) {
       if (batch.jobId) await db.remove('task', '', batch.jobId)
     }
     delete p.github
+    // Números de PR e justificativas pertencem ao vínculo anterior.
+    delete p.selection
     p.proof = token()
     await db.put('project', p.w, p.id, p)
     for (const q of await db.list('queue', p.id)) {
@@ -283,7 +286,13 @@ export function github(env, store, fetcher = fetch) {
         if (push && e.after && e.after === batch.base) continue
         // Se nenhum dos dois extremos coincide, pode ser uma entrega atrasada
         // ou um avanço com eventos perdidos. Conferir antes de gastar outra cota.
-        if (push && batch.generation && batch.base && e.before && e.before !== batch.base) {
+        // Uma candidata que estava fora da matriz pode ganhar prioridade.
+        // Conferir a lista antes de debitar uma nova análise dos outros alvos.
+        const other = !push && batch.pr !== e.number && !batch.heads?.some((h) => h.pr === e.number)
+        if (
+          (push && batch.generation && batch.base && e.before && e.before !== batch.base) ||
+          (other && p.parallel && batch.pool && (eligible || batch.excluded?.includes(e.number)))
+        ) {
           const id = hash(JSON.stringify([p.id, batch.pr, batch.generation, event]))
           await db.put('task', '', id, {
             id,
@@ -303,7 +312,7 @@ export function github(env, store, fetcher = fetch) {
           push ||
           batch.pr === e.number ||
           batch.heads?.some((h) => h.pr === e.number) ||
-          (p.parallel && eligible && (batch.heads?.length || 0) < 5)
+          (p.parallel && eligible)
         )
           targets.add(batch.pr)
       }
@@ -318,9 +327,20 @@ export function github(env, store, fetcher = fetch) {
     })
   }
 
-  // Reconstruir a mesma composição em cada leitura. Ausência de dados é
-  // diferente de um PR explicitamente fechado ou transferido para outra base.
-  async function snapshot(p, target, get) {
+  async function readFiles(get, number, pages) {
+    const files = []
+    for (let page = 1; page <= pages; page++) {
+      const batch = await get('/pulls/' + number + '/files?per_page=100&page=' + page)
+      check(Array.isArray(batch) && batch.length <= 100, 'Lista de arquivos inválida.', 502)
+      files.push(...batch)
+      if (batch.length < 100) break
+    }
+    return files
+  }
+
+  // Congelar os sinais usados na escolha. A própria medição pode mudar o histórico.
+  // Revalidar a base, todo o universo de candidatos e os detalhes de cada participante.
+  async function snapshot(p, target, get, previous) {
     const valid = (pr) => {
       check(
         pr &&
@@ -341,48 +361,73 @@ export function github(env, store, fetcher = fetch) {
     check(pr.number === target, 'PR divergente.', 502)
     if (!valid(pr)) return null
     const heads = [summarize(pr)]
-    const excluded = []
-    let partial = false
     const base = ref(pr.base.sha)
-    if (p.parallel) {
-      const list = await get('/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base))
-      check(
-        Array.isArray(list) && (list.length === 100 || list.some((x) => x.number === target)),
-        'Lista incompleta de PRs.',
-        502,
-      )
-      const listed = list.find((x) => x.number === target)
-      check(
-        new Set(list.map((x) => x.number)).size === list.length &&
-          (!listed || (valid(listed) && listed.base.sha === base && same(summarize(listed), heads[0]))),
-        'Leituras divergentes do PR alvo.',
-        502,
-      )
-      partial = list.length === 100
-      for (const x of list) {
-        if (
-          x.number === target ||
-          !valid(x) ||
-          x.head.sha === base ||
-          heads.some((h) => h.sha === x.head.sha)
-        )
-          continue
-        if (heads.length >= 5) {
-          excluded.push(integer(x.number, 1))
-          continue
-        }
-        const item = await get('/pulls/' + integer(x.number, 1))
+    if (heads[0].sha === base) return null
+    async function readPool(confirm = false) {
+      const listed = new Map()
+      let partial = false
+      if (p.parallel) {
+        const list = await get('/pulls?state=open&per_page=100&base=' + encodeURIComponent(p.base))
         check(
-          valid(item) &&
-            item.number === x.number &&
-            item.base.sha === base &&
-            x.base.sha === base &&
-            same(summarize(item), summarize(x)),
-          'PR alterado durante a leitura.',
+          Array.isArray(list) &&
+            list.length <= 100 &&
+            (list.length === 100 || list.some((x) => x.number === target)),
+          'Lista incompleta de PRs.',
           502,
         )
-        heads.push(summarize(item))
+        // Em páginas cheias o alvo pode não aparecer na lista das vizinhas.
+        const self = list.find((x) => x.number === target) || (confirm ? await get('/pulls/' + target) : pr)
+        check(
+          new Set(list.map((x) => x.number)).size === list.length &&
+            valid(self) &&
+            self.base.sha === base &&
+            same(summarize(self), heads[0]),
+          'Leituras divergentes do PR alvo.',
+          502,
+        )
+        partial = list.length === 100
+        for (const x of list) {
+          if (x.number === target || !valid(x)) continue
+          check(x.base.sha === base, 'Base divergente na lista de PRs.', 502)
+          listed.set(integer(x.number, 1), x)
+        }
       }
+      const candidates = [...listed.values()]
+        .map((x) => ({ pr: x.number, sha: ref(x.head.sha) }))
+        .sort((a, b) => a.pr - b.pr)
+      const pool = hash(JSON.stringify([base, heads[0].sha, candidates, partial]))
+      return { listed, candidates, pool, partial }
+    }
+    const { listed, candidates, pool, partial } = await readPool()
+    const view = { pr, base, heads, partial, pool }
+    if (previous && previous.pool !== pool) return view
+    let selected
+    if (previous) selected = previous.heads.slice(1).map((h) => h.pr)
+    else {
+      const files = await readFiles(get, target, 3)
+      const plan = await selectGroup(store, p, base, heads[0], candidates, files, (number) =>
+        readFiles(get, number, 1),
+      )
+      // A rota de arquivos não fixa um SHA. Uma troca durante a coleta invalida
+      // inclusive o risco atribuído a uma candidata que ficou fora do grupo.
+      if (plan.selection.ranked) {
+        const confirmed = await readPool(true)
+        check(confirmed.pool === pool, 'PR alterado durante a seleção.', 502)
+      }
+      selected = plan.selected
+      Object.assign(view, { files, selection: plan.selection, excluded: plan.excluded })
+    }
+    for (const number of selected) {
+      const item = await get('/pulls/' + number)
+      check(
+        valid(item) &&
+          item.number === number &&
+          item.base.sha === base &&
+          same(summarize(item), summarize(listed.get(number))),
+        'PR alterado durante a leitura.',
+        502,
+      )
+      heads.push(summarize(item))
     }
     const branch = await get('/git/ref/heads/' + p.base.split('/').map(encodeURIComponent).join('/'))
     check(
@@ -392,14 +437,14 @@ export function github(env, store, fetcher = fetch) {
       'Base divergente durante a consulta.',
       502,
     )
-    return { pr, base, heads, excluded, partial }
+    return view
   }
 
   const sameBatch = (view, c) =>
     view &&
     view.base === c.base &&
     same(view.heads, c.heads) &&
-    same(view.excluded, c.excluded || []) &&
+    view.pool === c.pool &&
     view.partial === Boolean(c.partial)
   const rulesOf = async (db, p) => (await approved(db, p)).map((r) => r.id).sort()
   const owned = async (db, task) => (await db.get('task', '', task.id))?.claim === task.claim
@@ -429,7 +474,7 @@ export function github(env, store, fetcher = fetch) {
         )
       })
     const valid = async () => {
-      const view = await snapshot(p, c.pr, get)
+      const view = await snapshot(p, c.pr, get, c)
       return sameBatch(view, c) && (await locallyCurrent())
     }
     const invalidate = () =>
@@ -510,7 +555,9 @@ export function github(env, store, fetcher = fetch) {
     if (task.type === 'retire') return patch(task.checkId, suspended)
     if (task.type === 'publish') return publish(task, p, get, patch)
     if (task.type === 'reconcile') {
-      const view = await snapshot(p, task.pr, get)
+      const batch = await store.tx((db) => batchOf(db, p, task.pr))
+      if (batch?.generation !== task.generation) return
+      const view = await snapshot(p, task.pr, get, batch)
       return store.tx(async (db) => {
         if (await owned(db, task)) await reconcile(db, p, task, view)
       })
@@ -529,13 +576,7 @@ export function github(env, store, fetcher = fetch) {
       return store.tx(async (db) => {
         if (await pending(db)) await refreshBatch(db, p, task.pr, 'PR fora da base ou encerrado.', true)
       })
-    const { pr, base, heads, excluded, partial } = view
-    const files = []
-    for (let page = 1; page <= 3; page++) {
-      const batch = await get('/pulls/' + task.pr + '/files?per_page=100&page=' + page)
-      files.push(...batch)
-      if (batch.length < 100) break
-    }
+    const { pr, base, heads, excluded, partial, pool, selection, files } = view
     const analysis = audit(files, { unlisted: Math.max(0, integer(pr.changed_files, 0) - files.length) })
     const rules = await store.tx((db) => rulesOf(db, p))
     const hasRules = rules.length > 0
@@ -557,6 +598,8 @@ export function github(env, store, fetcher = fetch) {
       heads,
       excluded,
       partial,
+      pool,
+      selection,
       policy: policyOf(p),
       audit: auditSummary,
     }
@@ -637,6 +680,8 @@ export function github(env, store, fetcher = fetch) {
       ...analysis,
       checkId,
       heads,
+      selection,
+      ...(p.parallel && p.selection?.reason && { selectionReason: p.selection.reason }),
       scopeDescription: scopeDescription(scope),
       summary,
     }
@@ -661,6 +706,7 @@ export function github(env, store, fetcher = fetch) {
           base,
           excluded,
           partial,
+          pool,
           checkId,
           jobId: job?.id,
         })
