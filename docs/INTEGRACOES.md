@@ -20,6 +20,8 @@ Se a proteção de branch exige o Check anterior, confirme que o GitHub App publ
 
 O webhook valida a assinatura HMAC sobre os bytes recebidos. O servidor consulta o PR com uma credencial temporária da instalação. Reentregas idênticas são deduplicadas. Quando a revisão paralela está ligada, o lote inclui o PR em questão e até quatro outros PRs internos abertos na mesma base entre os 100 primeiros consultados. O próprio PR aparece primeiro. O executor confere a autorização de todos os autores incluídos. PRs de forks e rascunhos ficam fora.
 
+Quando faltam vagas, a [seleção por risco](v1.3/SELECAO.md) prioriza contratos, recursos, interações anteriores e arquivos compartilhados. Em **Integrações → IA e políticas**, o titular pode ajustar o orçamento e fixar ou excluir vizinhas com justificativa. Em **Auditoria**, confira as contagens e os motivos de cada decisão, inclusive para os PRs fora da matriz.
+
 O painel aceita a saída de `git diff`. Para o GitHub, a auditoria examina até 300 arquivos do PR que gerou o evento. A mesma análise se aplica às duas entradas.
 
 | Situação observada | Tratamento padrão |

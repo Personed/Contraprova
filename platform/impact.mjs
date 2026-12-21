@@ -11,6 +11,7 @@ import { contractOf } from './evidence.mjs'
 import { integer, log, now, requireThat as check } from './common.mjs'
 
 const scope = (p) => p.w + '/' + p.id
+export const impactAt = (db, p, sha) => db.get('impact', scope(p), sha)
 
 export async function saveImpact(db, p, actor, index) {
   const key = scope(p)
@@ -57,7 +58,7 @@ export async function saveImpact(db, p, actor, index) {
 }
 
 // As regras seguem a aprovação atual do projeto. Não persistir vínculos que possam ser revogados.
-async function bindings(db, p) {
+export async function bindings(db, p) {
   return (await db.list('rule', p.id, 500))
     .filter((r) => r.status === 'approved')
     .map((r) => ({
@@ -86,7 +87,7 @@ export async function readImpact(db, p, query, { includeFiles = false } = {}) {
   const key = scope(p)
   const revisions = await db.list('impactRevision', key, 20)
   if (!sha && !revisions.length) return { revisions, paths: [], total: 0 }
-  const snapshot = await db.get('impact', key, sha || revisions[0].sha)
+  const snapshot = await impactAt(db, p, sha || revisions[0].sha)
   check(snapshot, 'Revisão não indexada neste projeto.', 404)
   const { revision, changed, removed } = snapshot
   const start = file ?? changed[0] ?? snapshot.files[0]?.path

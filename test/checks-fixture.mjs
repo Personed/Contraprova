@@ -56,7 +56,11 @@ export async function fixture(t, store) {
     if (remote.failRead && options.method === 'GET') return new Response(null, { status: 503 })
     if (path.includes('/git/ref/heads/'))
       return reply({ ref: 'refs/heads/main', object: { type: 'commit', sha: remote.base } })
-    if (path.endsWith('/files')) return reply([{ filename: 'a.js', patch: '+const a=1' }])
+    if (path.endsWith('/files')) {
+      const files = remote.files?.[path.split('/').at(-2)] ?? [{ filename: 'a.js', patch: '+const a=1' }]
+      const offset = (Number(new URL(url).searchParams.get('page') || 1) - 1) * 100
+      return reply(files.slice(offset, offset + 100))
+    }
     if (path.endsWith('/pulls'))
       return reply(remote.list ?? prs.filter((pr) => pr.state === 'open' && pr.base.ref === 'main'))
     if (path.includes('/pulls/')) return reply(prs.find((p) => p.number === Number(path.split('/').pop())))

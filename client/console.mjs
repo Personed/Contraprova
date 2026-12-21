@@ -997,6 +997,40 @@ async function impactExplorer() {
   }
   await show()
 }
+function selectionDetails(review) {
+  if (!review.selection) return ''
+  const { candidates, ranked } = review.selection
+  const labels = {
+    pinned: 'Fixado pelo titular',
+    excluded: 'Excluído pelo titular',
+    budget: 'Fora do orçamento',
+    base: 'Mesmo commit da base',
+    duplicate: 'Commit repetido',
+    risk: 'Selecionado',
+    available: 'Vaga disponível',
+  }
+  const rows = candidates.map((c) => [
+    '#' + h(c.pr),
+    h(labels[c.decision]) +
+      (c.uncertain ? ' · vínculo incerto' : '') +
+      (c.partial ? ' · lista possivelmente parcial' : ''),
+    ...['contracts', 'resources', 'history', 'files'].map((key) => h(c[key] ?? '—')),
+  ])
+  const reason = review.selectionReason
+    ? '<p>Justificativa do titular · ' + h(review.selectionReason) + '</p>'
+    : ''
+  if (!rows.length) return reason
+  const explanation = ranked
+    ? '<p>Prioridade, da esquerda para a direita. O menor número de PR desempata. O histórico conta interações mínimas com o alvo nas últimas 60 execuções do projeto.</p>'
+    : ''
+  return (
+    reason +
+    '<details><summary>Como o grupo foi escolhido</summary>' +
+    explanation +
+    table(['PR', 'Decisão', 'Contratos', 'Recursos', 'Histórico', 'Arquivos'], rows) +
+    '<small>O traço indica que não foi necessário comparar o risco. Zero indica ausência de sinal nos dados disponíveis.</small></details>'
+  )
+}
 function reviews() {
   const filters = segments(
     'Nível',
@@ -1021,6 +1055,7 @@ function reviews() {
      <div class="flex">${tag(r.files + ' arquivos')}${tag(r.tests + ' de teste')}${tag(r.high + ' fortes', r.high ? 'bad' : 'good')}${tag((r.review ?? r.total - r.high) + ' para revisar')}${tag(r.omitted + ' sem diff', (r.blockingOmitted ?? r.omitted) ? 'warn' : '')}</div>
      ${r.blockingOmitted ? note('Cobertura incompleta · ' + r.blockingOmitted + ' pendentes de análise.', 'bad') : ''}
      ${r.scopeDescription ? '<p class="check-note">' + h(r.scopeDescription) + '</p>' : ''}
+     ${selectionDetails(r)}
      ${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}
      ${alerts ? `<div class="findings">${alerts}<p hidden>Nenhum alerta deste nível na amostra.</p></div>` : '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}
      ${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
@@ -1176,6 +1211,29 @@ function mcpSettings() {
   )
 }
 
+function selectionFields() {
+  const { budget = 5, pinned = [], excluded = [], reason = '' } = p.selection || {}
+  return (
+    select(
+      'budget',
+      'Orçamento por grupo, incluindo o alvo',
+      [1, 2, 3, 4, 5].map((n) => [
+        n,
+        n + (n === 1 ? ' PR' : ' PRs') + ' · até ' + 2 ** n + ' estados por regra',
+      ]),
+      budget,
+    ) +
+    '<p>O PR alvo sempre entra. Para os demais, informe números separados por vírgulas. As listas valem para todo o projeto quando a combinação está ativa.</p>' +
+    '<div class="cols">' +
+    field('pinned', 'Fixar PRs', pinned.join(', '), 'text', 'placeholder="Ex. 12, 27"') +
+    field('excluded', 'Excluir PRs', excluded.join(', '), 'text', 'placeholder="Ex. 34"') +
+    '</div>' +
+    field('reason', 'Justificativa das listas · visível no projeto', reason, 'text', 'maxlength="160"') +
+    note(
+      'Ao fixar ou excluir, informe o motivo. Alterações geram nova análise dos PRs acompanhados e podem consumir cota.',
+    )
+  )
+}
 function settings() {
   const c = data.config
   const gh = `<div class="stack">${tag(p.github?.repo || 'Sem vínculo', p.github ? 'good' : '')}${
@@ -1214,6 +1272,7 @@ function settings() {
             area('spec', 'Contrato de entrada do adaptador', p.spec, 4, false) +
             '<fieldset><legend>Políticas de revisão</legend>' +
             tick('parallel', 'Combinar até cinco PRs internos com a mesma base', p.parallel) +
+            selectionFields() +
             select(
               'checkScope',
               'Bloqueio do Check no GitHub',
@@ -2631,6 +2690,21 @@ async function submit(f) {
         return { sha, agent: name.join(' ') }
       })
   if (a === 'settings') {
+    const numbers = (s) => {
+      if (!s.trim()) return []
+      return s.split(',').map((value) => {
+        const match = value.trim().match(/^#?([1-9]\d*)$/)
+        if (!match) throw Error('Informe os números de PR separados por vírgulas.')
+        return Number(match[1])
+      })
+    }
+    b.selection = {
+      budget: Number(b.budget),
+      pinned: numbers(b.pinned),
+      excluded: numbers(b.excluded),
+      reason: b.reason,
+    }
+    for (const key of ['budget', 'pinned', 'excluded', 'reason']) delete b[key]
     for (const k of ['autoAI', 'blockAudit', 'requireRuns', 'parallel', 'removeKey'])
       b[k] = values[k] === 'on'
     for (const k of ['inputRate', 'outputRate']) b[k] = Math.round(Number(b[k]) * 100)

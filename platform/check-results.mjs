@@ -16,7 +16,48 @@ export function judgeCheck(summary, { pr, heads, policy }) {
   return { individual, involving, others, blocked }
 }
 
-export function scopeDescription({ pr, ref, base, heads, policy, excluded = [], partial = false, audit }) {
+function describeSelection(selection, heads) {
+  if (!selection) return []
+  const { candidates, budget, states, unavailable } = selection
+  const lines = ['Orçamento · ' + heads.length + ' de ' + budget + ' PRs · ' + states + ' estados por regra']
+  if (selection.ranked && !selection.graph)
+    lines.push('Sem contratos ou recursos indexados para o alvo. Prioridade por histórico e arquivos.')
+  for (const { pr } of heads.slice(1)) {
+    const c = candidates.find((x) => x.pr === pr)
+    const signals = [
+      c.decision === 'pinned' && 'fixado pelo titular',
+      c.decision === 'available' && 'vaga disponível',
+      c.contracts && (c.contracts === 1 ? '1 contrato em comum' : c.contracts + ' contratos em comum'),
+      c.resources && (c.resources === 1 ? '1 recurso em comum' : c.resources + ' recursos em comum'),
+      c.history && (c.history === 1 ? '1 interação no histórico' : c.history + ' interações no histórico'),
+      c.files && (c.files === 1 ? '1 arquivo em comum' : c.files + ' arquivos em comum'),
+      c.uncertain && 'vínculo incerto',
+    ].filter(Boolean)
+    lines.push('#' + pr + ' · ' + (signals.join(' · ') || 'desempate pelo número do PR'))
+  }
+  const list = (ids) => ids.map((n) => '#' + n).join(', ')
+  const outside = candidates.filter((c) => c.decision === 'excluded').map((c) => c.pr)
+  if (outside.length)
+    lines.push(
+      list(outside) + (outside.length === 1 ? ' · excluído pelo titular' : ' · excluídos pelo titular'),
+    )
+  if (unavailable.length) lines.push('Fixações indisponíveis · ' + list(unavailable))
+  if (candidates.some((c) => c.partial))
+    lines.push('Lista de arquivos possivelmente parcial para comparar risco.')
+  return lines
+}
+
+export function scopeDescription({
+  pr,
+  ref,
+  base,
+  heads,
+  policy,
+  excluded = [],
+  partial = false,
+  audit,
+  selection,
+}) {
   const individual = policy.checkScope === 'individual'
   const participants = heads.map(
     (h) => '#' + h.pr + (h.pr === pr || !individual ? ' obrigatório' : ' exploratório'),
@@ -31,6 +72,7 @@ export function scopeDescription({ pr, ref, base, heads, policy, excluded = [], 
       ' · política ' +
       (individual ? 'individual' : 'de lote obrigatório'),
     'PRs selecionados · ' + participants.join(', ') + coverage + (partial ? ' · lista parcial de PRs' : ''),
+    ...describeSelection(selection, heads),
     'Diff auditado · PR #' + pr + ' @ ' + target.sha.slice(0, 12) + (audit ? ' · ' + audit.trim() : ''),
   ].join('\n')
 }
