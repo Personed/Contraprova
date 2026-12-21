@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: counter-piloto-71
+    runtime: node
+    branch: staging/counter-71
+    region: virginia
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: node homologacao/71/check.mjs && npm ci --omit=dev --no-audit --no-fund --ignore-scripts
+    startCommand: node homologacao/71/serve.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: PILOT_SEAL
+        generateValue: true
+      - key: PILOT_PASSWORD
+        generateValue: true
+      - key: PILOT_DB
+        fromDatabase:
+          name: counter-pg-71
+          property: connectionString
+      - key: OPEN_SIGNUP
+        value: "0"
+      - key: STRIPE_CHECKOUT_PAUSED
+        value: "1"
+databases:
+  - name: counter-pg-71
+    databaseName: counter_piloto_71
+    user: piloto71
+    plan: free
+    region: virginia
+    postgresMajorVersion: "17"
