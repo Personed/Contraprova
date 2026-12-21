@@ -1,4 +1,4 @@
-import { traceImpact } from '../lib/impact.mjs'
+import { compileImpactSignals } from '../lib/impact.mjs'
 import { letters } from '../lib/matrix.mjs'
 import { integer, line, object, requireThat as check } from './common.mjs'
 import { bindings, impactAt } from './impact.mjs'
@@ -51,24 +51,11 @@ function footprint(files) {
 
 // Unir as referências da base e do SHA do PR contempla remoções e adições.
 // Para um mesmo vínculo, basta um caminho estático para dispensar a ressalva.
-function includeImpact(result, snapshot, rules, cache = new Map()) {
-  if (!snapshot) return
-  for (const { path } of snapshot.files) {
-    if (!result.paths.has(path)) continue
-    if (!cache.has(path)) {
-      const signals = []
-      for (const { steps, uncertain } of traceImpact(snapshot, path, rules)) {
-        const { kind, label, ruleId } = steps.at(-1)
-        if (kind === 'rule') signals.push(['contracts', ruleId, uncertain])
-        if (['event', 'table', 'route'].includes(kind))
-          signals.push(['resources', kind + ':' + label, uncertain])
-      }
-      cache.set(path, signals)
-    }
-    for (const [kind, key, uncertain] of cache.get(path)) {
-      const map = result[kind]
-      map.set(key, uncertain && map.get(key) !== false)
-    }
+function includeImpact(result, signals) {
+  for (const { kind, label, ruleId, uncertain } of signals(result.paths)) {
+    const map = kind === 'rule' ? result.contracts : result.resources
+    const key = kind === 'rule' ? ruleId : kind + ':' + label
+    map.set(key, uncertain && map.get(key) !== false)
   }
 }
 
@@ -99,11 +86,13 @@ async function rank(store, p, base, target, files, choices, readFiles) {
     snapshot: await impactAt(db, p, base),
   }))
   const history = interactions(p, target.pr, runs)
-  const cache = new Map()
+  // Compartilhar o grafo da base apenas dentro desta seleção e deste conjunto de regras.
+  const baseSignals = snapshot && compileImpactSignals(snapshot, rules)
   const signals = async (sha, changed) => {
     const result = footprint(changed)
-    includeImpact(result, snapshot, rules, cache)
-    includeImpact(result, await store.tx((db) => impactAt(db, p, sha)), rules)
+    if (baseSignals) includeImpact(result, baseSignals)
+    const head = await store.tx((db) => impactAt(db, p, sha))
+    if (head) includeImpact(result, compileImpactSignals(head, rules))
     return result
   }
   const origin = await signals(target.sha, files)

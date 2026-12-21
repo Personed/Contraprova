@@ -5,11 +5,106 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { git } from '../lib/runner.mjs'
 import { collectImpact, extractFacts } from '../scripts/impact.mjs'
-import { materialize, traceImpact } from '../lib/impact.mjs'
+import { compileImpactSignals, materialize, traceImpact } from '../lib/impact.mjs'
 import { site } from './helpers.mjs'
 import { client, mcpSite } from './mcp-client.mjs'
 import { pgOnly } from './postgres.mjs'
 import { openPanel, until } from './panel-helpers.mjs'
+
+test('#46 · sinais por grupo equivalem à união das trilhas individuais, incluindo ciclos e incerteza', () => {
+  const snapshot = {
+    files: [
+      {
+        path: 'a.js',
+        facts: [
+          ['import', './b.js', 1],
+          ['emit', 'paid', 2],
+        ],
+      },
+      {
+        path: 'b.js',
+        facts: [
+          ['import', './a.js', 1],
+          ['request', '/order', 2],
+        ],
+      },
+      {
+        path: 'c.js',
+        facts: [
+          ['listen', 'paid', 1],
+          ['route', '/order', 2],
+          ['table', 'orders', 3],
+        ],
+      },
+      {
+        path: 'order.test.js',
+        facts: [
+          ['lazy', './a.js', 1],
+          ['import', './c.js', 2],
+        ],
+      },
+      {
+        path: 'empty.js',
+        facts: [
+          ['dynamic', 'import', 1],
+          ['symbol', 'total', 2],
+        ],
+      },
+    ],
+  }
+  const rules = [
+    { id: 'order', name: 'Pedido', test: 'order.test.js' },
+    { id: 'events', name: 'Eventos', events: ['paid'] },
+  ]
+  const signals = compileImpactSignals(snapshot, rules)
+  const key = (step) => step.kind + ':' + (step.ruleId || step.label)
+  const names = snapshot.files.map((f) => f.path)
+  for (let mask = 0; mask < 2 ** names.length; mask++) {
+    const changes = names.filter((_, i) => mask & (1 << i))
+    const expected = new Map()
+    for (const file of changes) {
+      for (const { steps, uncertain } of traceImpact(snapshot, file, rules)) {
+        const last = steps.at(-1)
+        if (!['rule', 'event', 'route', 'table'].includes(last.kind)) continue
+        const id = key(last)
+        expected.set(id, uncertain && expected.get(id) !== false)
+      }
+    }
+    for (const order of [changes, changes.toReversed()]) {
+      const result = [...signals(new Set([...order, 'missing.js']))]
+      assert.equal(result.length, expected.size)
+      assert.deepEqual(new Map(result.map((s) => [key(s), s.uncertain])), expected)
+    }
+  }
+})
+
+test('#46 · a busca conjunta preserva os oito saltos e o caminho curto incerto', () => {
+  const files = Array.from({ length: 9 }, (_, i) => ({
+    path: i + '.js',
+    facts: i ? [['import', './' + (i - 1) + '.js', 1]] : [],
+  }))
+  files.push({ path: 'extra.js', facts: [] })
+  files[7].facts.push(['lazy', './extra.js', 2], ['emit', 'near', 3])
+  files[8].facts.push(['emit', 'far', 2])
+  const signals = compileImpactSignals({ files }, [])
+  const events = (changes) => new Map([...signals(changes)].map((x) => [x.label, x.uncertain]))
+  assert.deepEqual(events(['0.js']), new Map([['near', false]]))
+  assert.deepEqual(
+    events(['0.js', 'extra.js']),
+    new Map([
+      ['near', false],
+      ['far', true],
+    ]),
+  )
+  assert.deepEqual(
+    events(['extra.js', '1.js']),
+    new Map([
+      ['near', false],
+      ['far', false],
+    ]),
+  )
+  assert.equal(events([]).size, 0)
+})
 
 function repository(t) {
   const dir = mkdtempSync(join(tmpdir(), 'counter-impact-'))

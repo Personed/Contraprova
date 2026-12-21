@@ -1376,11 +1376,8 @@ function selectionFields() {
   return (
     select(
       'budget',
-      'Orçamento por grupo, incluindo o alvo',
-      [1, 2, 3, 4, 5].map((n) => [
-        n,
-        n + (n === 1 ? ' PR' : ' PRs') + ' · até ' + 2 ** n + ' estados por regra',
-      ]),
+      'Orçamento do grupo por regra',
+      [1, 2, 3, 4, 5].map((n) => [n, n + (n === 1 ? ' PR' : ' PRs') + ' · até ' + 2 ** n + ' estados']),
       budget,
     ) +
     '<p>O PR alvo sempre entra. Para os demais, informe números separados por vírgulas. As listas valem para todo o projeto quando a combinação está ativa.</p>' +
