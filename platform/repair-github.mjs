@@ -1,5 +1,5 @@
 import { touchesVerification } from '../lib/audit.mjs'
-import { id, log, requireThat as check } from './common.mjs'
+import { hash, id, log, requireThat as check } from './common.mjs'
 import { expireRepairs, guardPublication, publicationFailed, sameBinding } from './repairs.mjs'
 
 const stale = 'O repositório, a base ou o PR mudou. Revise novamente.'
@@ -124,6 +124,8 @@ export function repairPublisher(store, connect) {
         base: policy.base,
         branch,
         commit: revision.sha,
+        tree: tree.sha,
+        contentHash: hash(change.tree[0].content),
         target: original,
       }
       await guard(plan)

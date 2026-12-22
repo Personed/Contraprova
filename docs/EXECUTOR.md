@@ -8,6 +8,8 @@ A [execução distribuída por estado](v1.3/EXECUCAO-DISTRIBUIDA.md) permite div
 
 Na [fila de merge do GitHub](v1.4/FILA.md), o executor precisa autorizar todos os autores e obter o commit temporário. Atualize os executores antes de ativar a fila. Cada regra mede a base e o SHA integrado pelo GitHub.
 
+Para [verificar a proposta de um agente](v1.6/VERIFICACAO.md), configure um segundo executor em Docker com clone próprio, adaptador protegido e chave exclusiva. O titular solicita a medição no rascunho.
+
 ## Provar a correção do mesmo caso
 
 Atualize o servidor e o executor juntos. O executor envia a impressão digital do adaptador e do modo de execução, além do pai direto de cada commit quando ele é único. Cada relatório do executor exige `adapter` com o SHA-256 em 64 caracteres hexadecimais minúsculos. Um relatório sem essa identificação ou com valor e erro simultâneos recebe HTTP 422 e pode ser reenviado enquanto a reserva estiver válida. Use a mesma imagem, o mesmo adaptador e ao menos o número de repetições da falha original. Para tornar a imagem reproduzível, fixe seu digest em `CP_DOCKER_IMAGE`.

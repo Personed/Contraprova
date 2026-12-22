@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRepo } from '../example/build.mjs'
-import { git } from '../lib/runner.mjs'
+import { candidateBlob, git } from '../lib/runner.mjs'
 import { measureJob, work } from '../worker.mjs'
 import { fixture as githubFixture } from './checks-fixture.mjs'
 import { promisify } from 'node:util'
@@ -790,6 +790,10 @@ test('Execução local · #60 · verificador exige Docker, adaptador externo e c
     () => worker.verificationProfile({ ...env, CP_MODE: 'docker', CP_ADAPTER: join(repo, 'total.js') }),
     /clone/,
   )
+  const tree = run('rev-parse', commit + '^{tree}')
+  assert.equal(candidateBlob(repo, broken, commit, tree, 'total.js').toString(), '1200')
+  assert.throws(() => candidateBlob(repo, base, commit, tree, 'total.js'), /Pai/)
+  assert.throws(() => candidateBlob(repo, broken, commit, tree, 'test.js'), /arquivo/)
   if (process.env.CP_TEST_DOCKER !== '1') return
   const profile = worker.verificationProfile(env)
   assert.equal(profile.image, env.CP_DOCKER_IMAGE)
@@ -799,7 +803,7 @@ test('Execução local · #60 · verificador exige Docker, adaptador externo e c
     base,
     heads: [{ sha: broken, pr: 1, author: 'teste' }],
     commit,
-    tree: run('rev-parse', commit + '^{tree}'),
+    tree,
     target: 0,
     minimum: 1,
     repeat: 1,
@@ -808,7 +812,36 @@ test('Execução local · #60 · verificador exige Docker, adaptador externo e c
     path: 'total.js',
     contentHash: hash(readFileSync(join(repo, 'total.js'))),
   }
-  const reports = worker.measureVerification(job, env)
+  // Percorrer a reserva autenticada e a thread real de medição no Docker.
+  const { createServer } = await import('node:http')
+  const { once } = await import('node:events')
+  const routes = []
+  const key = 'cpv_' + 'v'.repeat(43)
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    routes.push({ path: req.url, authorization: req.headers.authorization, body: JSON.parse(body) })
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify(
+        req.url.endsWith('/claim')
+          ? { ...job, id: 'fixture', lease: 'reserved', revision: 'revision' }
+          : { status: 'publishing' },
+      ),
+    )
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  await worker.work({ ...env, CP_KEY: key, CP_URL: 'http://127.0.0.1:' + server.address().port }, true)
+  assert.deepEqual(
+    routes.map((r) => r.path),
+    ['/api/verifier/claim', '/api/verifier/complete'],
+  )
+  assert.ok(routes.every((r) => r.authorization === 'Bearer ' + key))
+  assert.deepEqual(routes[0].body, { protocol: 1, ...profile })
+  const { reports, lease, revision } = routes[1].body
+  assert.equal(lease, 'reserved')
+  assert.equal(revision, 'revision')
   assert.deepEqual(
     reports.map((r) => analyze(r).status),
     ['failed', 'passed', 'passed'],

@@ -1,12 +1,14 @@
+import { verificationGroups } from './lib/coverage.mjs'
+import { tmpdir } from 'node:os'
 import { profileTypes } from './lib/profiles.mjs'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { realpathSync, readFileSync, existsSync } from 'node:fs'
+import { realpathSync, readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import timers from 'node:timers/promises'
-import { scanBatch, git } from './lib/runner.mjs'
+import { scanBatch, git, candidateBlob } from './lib/runner.mjs'
 import { openArtifacts } from './lib/artifacts.mjs'
 import { replayImage, replayTrials } from './lib/replay-postgres.mjs'
 import { revisionContent } from './lib/measurement.mjs'
@@ -16,7 +18,7 @@ const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-
 const hash = (value) => createHash('sha256').update(value).digest('hex')
 
 // Fixar a imagem local pelo ID para que uma tag móvel não misture estados.
-function execution(env, adapter) {
+function execution(env, adapter, pin = false) {
   const local = env.CP_MODE === 'local-trusted'
   const runtime = { ...selectRuntime(env) }
   const repeat = Number(env.CP_REPEAT || 2)
@@ -25,7 +27,7 @@ function execution(env, adapter) {
     .update(readFileSync(adapter))
     .update(local ? 'local-trusted' : runtime.image)
     .digest('hex')
-  if (env.CP_DISTRIBUTE !== '1' && !env.CP_ARTIFACT_DIR) return { runtime, adapterId, repeat }
+  if (!pin && env.CP_DISTRIBUTE !== '1' && !env.CP_ARTIFACT_DIR) return { runtime, adapterId, repeat }
   if (!local) {
     const image = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', '--', runtime.image], {
       encoding: 'utf8',
@@ -108,7 +110,12 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
   const local = env.CP_MODE === 'local-trusted'
   // A reserva de transferência fixa o número de repetições no orçamento do caso.
   if (job.handoff) env = { ...env, CP_REPEAT: String(job.handoff.repeat) }
-  const { runtime, adapterId, repeat, identity, executor } = execution(env, adapter)
+  const { runtime, adapterId, repeat, identity, executor } = execution(env, adapter, !!job.verification)
+  if (
+    job.verification &&
+    (local || runtime.image !== job.verification.image || adapterId !== job.verification.adapter)
+  )
+    throw Error('Ambiente diferente do verificador autorizado.')
   if (job.handoff && job.handoff.adapter !== adapterId)
     throw Error('Adaptador incompatível com a transferência.')
   if (
@@ -140,6 +147,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     // O contador pertence a esta regra e à árvore de uma única combinação do lote.
     const repetitions = new Map()
     const measure = (cwd) => {
+      if (job.verification?.until && Date.now() >= job.verification.until) throw Error('Verificação vencida.')
       const repetition = repetitions.get(cwd) ?? 0
       if (env.CP_RUNTIME) repetitions.set(cwd, repetition + 1)
       const flags = local
@@ -202,10 +210,73 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     return { ...report, ...part, adapter: adapterId, parents }
   })
 }
+export function verificationProfile(env) {
+  if (env.CP_MODE === 'local-trusted') throw Error('A verificação independente exige Docker.')
+  const adapter = realpathSync(env.CP_ADAPTER)
+  const rel = relative(realpathSync(env.CP_REPO), adapter)
+  if (!isAbsolute(rel) && !rel.startsWith('..' + sep))
+    throw Error('O adaptador de verificação precisa ficar fora do clone.')
+  const { runtime, adapterId } = execution(env, adapter, true)
+  return { image: runtime.image, adapter: adapterId }
+}
+
+export function measureVerification(job, env) {
+  const { image, adapter } = verificationProfile(env)
+  if (adapter !== job.adapter || image !== job.image)
+    throw Error('Ambiente ou adaptador independente divergente.')
+  const repo = realpathSync(env.CP_REPO)
+  if (!job.repo || env.CP_GITHUB_REPO?.toLowerCase() !== job.repo.toLowerCase())
+    throw Error('Repositório do verificador divergente.')
+  const commit = ref(job.commit),
+    parent = ref(job.heads[job.target].sha)
+  if (env.CP_FETCH === '1') {
+    if (!trustedOrigin(git(repo, 'remote', 'get-url', 'origin'), job.repo)) throw Error('Origin divergente.')
+    git(
+      repo,
+      'fetch',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--no-write-fetch-head',
+      'origin',
+      ...[job.base, ...job.heads.map((h) => h.sha), commit].map(ref),
+    )
+  }
+  if (hash(candidateBlob(repo, parent, commit, job.tree, job.path)) !== job.contentHash)
+    throw Error('Conteúdo divergente da proposta aprovada.')
+  // Uma cópia privada e imutável para as três rodadas. Nenhum artefato do executor inicial.
+  const home = mkdtempSync(resolve(tmpdir(), 'counter-verifier-'))
+  try {
+    const copy = resolve(home, 'protected')
+    writeFileSync(copy, readFileSync(realpathSync(env.CP_ADAPTER)), { mode: 0o555, flag: 'wx' })
+    const settings = {
+      ...env,
+      CP_ADAPTER: copy,
+      CP_FETCH: '0',
+      CP_REPEAT: String(job.repeat),
+      CP_ARTIFACT_DIR: '',
+      CP_DISTRIBUTE: '0',
+      CP_REUSE_TREE: '0',
+    }
+    const verification = { image, adapter, until: job.until }
+    return verificationGroups(job).flatMap(({ heads, rules }) => {
+      const reports = measureJob({ repo: job.repo, base: job.base, heads, rules, verification }, settings)
+      return reports.map((report, i) => ({
+        ...report,
+        ruleId: rules[i].id,
+        contractId: hash(revisionContent(rules[i])),
+      }))
+    })
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
 // As medições de Git e Docker são síncronas. A thread principal continua renovando a reserva.
 if (!isMainThread && workerData?.measure) {
   const timing = { probeMs: 0 }
-  const reports = measureJob(workerData.job, workerData.settings, timing)
+  const reports = workerData.verify
+    ? measureVerification(workerData.job, workerData.settings)
+    : measureJob(workerData.job, workerData.settings, timing)
   parentPort.postMessage({ reports, timing })
 }
 async function measureWithLease(job, env, renew) {
@@ -232,17 +303,18 @@ async function measureWithLease(job, env, renew) {
   const childEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('CP_')))
   const thread = new Worker(new URL(import.meta.url), {
     env: childEnv,
-    workerData: { measure: true, job, settings },
+    workerData: { measure: true, verify: !renew, job, settings },
   })
   let timer
   try {
     return await new Promise((resolve, reject) => {
-      timer = setInterval(
-        () => {
-          renew().catch(reject)
-        },
-        5 * 60 * 1000,
-      )
+      if (renew)
+        timer = setInterval(
+          () => {
+            renew().catch(reject)
+          },
+          5 * 60 * 1000,
+        )
       thread.once('error', reject)
       thread.once('message', resolve)
       thread.once('exit', () => reject(new Error('A medição terminou sem relatório.')))
@@ -326,23 +398,28 @@ export async function work(env, once = false, inspect = false) {
   if (!env.CP_KEY || !env.CP_ADAPTER || !env.CP_REPO) throw Error('Defina CP_KEY, CP_ADAPTER e CP_REPO.')
   if (env.CP_REPLAY === '1' && env.CP_MODE === 'local-trusted')
     throw Error('A reprodução de incidentes exige Docker.')
-  const image = env.CP_REPLAY === '1' ? replayImage() : null
+  const independent = env.CP_KEY.startsWith('cpv_')
+  const profile = independent ? verificationProfile(env) : null
+  const image = !independent && env.CP_REPLAY === '1' ? replayImage() : null
   const api = async (method, payload) => {
     // Depois de um ensaio demorado a conexão anterior pode ter expirado no proxy.
     const retries = method === 'claim' ? 0 : 2
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await fetch(new URL('/api/runner/' + method, base), {
-          method: 'POST',
-          redirect: 'error',
-          signal: AbortSignal.timeout(20000),
-          headers: {
-            authorization: 'Bearer ' + env.CP_KEY,
-            'content-type': 'application/json',
-            connection: 'close',
+        const response = await fetch(
+          new URL((independent ? '/api/verifier/' : '/api/runner/') + method, base),
+          {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(20000),
+            headers: {
+              authorization: 'Bearer ' + env.CP_KEY,
+              'content-type': 'application/json',
+              connection: 'close',
+            },
+            body: JSON.stringify(payload),
           },
-          body: JSON.stringify(payload),
-        })
+        )
         if (!response.ok)
           throw Object.assign(
             new Error(
@@ -371,7 +448,7 @@ export async function work(env, once = false, inspect = false) {
       return
     }
   }
-  const distributed = env.CP_DISTRIBUTE === '1'
+  const distributed = !independent && env.CP_DISTRIBUTE === '1'
   const executor = distributed ? execution(env, realpathSync(env.CP_ADAPTER)).executor : undefined
   const deliver = async (payload) => {
     try {
@@ -386,17 +463,22 @@ export async function work(env, once = false, inspect = false) {
   }
   let jobId
   for (;;) {
-    const job = await api('claim', {
-      protocol: 1,
-      coverage: 1,
-      riskExpansion: 1,
-      mergeGroup: 1,
-      handoff: 1,
-      ...(image && { replay: 1, replayImage: image, deliveries: 1 }),
-      ...(distributed && { states: 1, executor, jobId }),
-      contracts: [2],
-      profiles: ['events', ...profileTypes],
-    })
+    const job = await api(
+      'claim',
+      independent
+        ? { protocol: 1, ...profile }
+        : {
+            protocol: 1,
+            coverage: 1,
+            riskExpansion: 1,
+            mergeGroup: 1,
+            handoff: 1,
+            ...(image && { replay: 1, replayImage: image, deliveries: 1 }),
+            ...(distributed && { states: 1, executor, jobId }),
+            contracts: [2],
+            profiles: ['events', ...profileTypes],
+          },
+    )
     if (job.incompatible) {
       if (!job.idle || job.reason !== 'replay_image') throw Error('Versão do executor incompatível.')
       if (once) throw Error('A reprodução pendente exige outra imagem do PostgreSQL.')
@@ -416,6 +498,23 @@ export async function work(env, once = false, inspect = false) {
       lease,
       ...(job.replay && { revision: job.replay.revision }),
       ...(job.mask !== undefined && { mask: job.mask, revision: job.revision }),
+    }
+    if (independent) {
+      let payload
+      try {
+        const { reports } = await measureWithLease(request, env)
+        payload = Buffer.byteLength(JSON.stringify(reports)) < 1699000 ? { reports } : { error: true }
+      } catch {
+        payload = { error: true }
+        console.error('Verificação inconclusiva. Confira o ambiente e a revisão.')
+      }
+      const result = await deliver({ ...proof, revision: job.revision, ...profile, ...payload })
+      if (result) console.log(job.id, result.status)
+      if (once) {
+        if (!result || payload.error) process.exitCode = 2
+        return
+      }
+      continue
     }
     if (job.replay) {
       let trials
@@ -481,7 +580,9 @@ export async function work(env, once = false, inspect = false) {
 }
 if (isMainThread && process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   try {
-    await work(process.env, process.argv.includes('--once'), process.argv.includes('--check'))
+    if (process.argv.includes('--verification-profile'))
+      console.log(JSON.stringify(verificationProfile(process.env)))
+    else await work(process.env, process.argv.includes('--once'), process.argv.includes('--check'))
   } catch (e) {
     console.error('Falha do executor.', e.message, e.cause?.code || '')
     process.exitCode = 2

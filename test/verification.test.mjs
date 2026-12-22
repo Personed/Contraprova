@@ -329,3 +329,61 @@ test('#60 · painel mostra SHA, custo e necessidade de revisão antes de agendar
   await until(() => !q('[data-act="verifyRepair"]'))
   assert.equal((await f.view()).status, 'waiting')
 })
+
+test(
+  '#60 · push posterior retira o sucesso e mantém recibo histórico sem código ou valores',
+  pgOnly,
+  async (t) => {
+    const f = await prepare(t)
+    const { job, finish } = await f.run()
+    await finish()
+    await f.drain()
+    assert.equal((await f.view()).status, 'passed')
+    await f.push('f'.repeat(40), commit, 'refs/heads/' + f.g.branch)
+    await f.drain()
+    assert.equal(f.checks.at(-1).conclusion, 'action_required')
+    assert.equal((await f.view()).status, 'review')
+    await f.stop()
+    const { history } = (await f.state()).repair
+    assert.equal(history[0].commit, commit)
+    assert.equal(history[0].revision, job.revision)
+    assert.equal(history[0].status, 'review')
+    assert.equal(history[0].reportHashes.length, 4)
+    for (const secret of [privateValue, after, job.lease, '"value":', '"input"']) {
+      assert.ok(!JSON.stringify(history).includes(secret))
+    }
+    assert.equal((await f.editor.request('state?p=' + f.p.id)).repair, undefined)
+  },
+)
+
+test('#60 · resposta perdida depois do sucesso não deixa aprovação publicada', pgOnly, async (t) => {
+  const f = await prepare(t)
+  const { finish } = await f.run()
+  f.remote.duringSuccess = () => {
+    throw Error('Resposta perdida')
+  }
+  await finish()
+  await f.drain()
+  assert.equal((await f.view()).status, 'review')
+  assert.equal(f.checks.at(-1).conclusion, 'action_required')
+})
+
+test('#60 · mínimo não contíguo conserva a ordem de A+C e mede os cinco participantes', async () => {
+  const { verificationGroups } = await import('../lib/coverage.mjs')
+  const heads = ['A', 'B', 'C', 'D', 'E'].map((sha) => ({ sha }))
+  const rules = [{ id: 1 }, { id: 2 }]
+  const groups = verificationGroups({ heads, minimum: 5, target: 2, rules, ruleId: 2, commit: 'fix' })
+  assert.deepEqual(
+    groups.map((g) => g.heads.map((h) => h.sha)),
+    [
+      ['A', 'C'],
+      ['A', 'fix'],
+      ['A', 'B', 'fix', 'D', 'E'],
+    ],
+  )
+  assert.deepEqual(
+    groups.map((g) => g.rules.map((r) => r.id)),
+    [[2], [2], [1, 2]],
+  )
+  assert.throws(() => verificationGroups({ heads, minimum: 5, target: 1, rules, ruleId: 2, commit: 'fix' }))
+})

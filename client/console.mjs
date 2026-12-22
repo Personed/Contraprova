@@ -1858,6 +1858,87 @@ async function incidentDialog(cursor = '') {
     }
   }
 }
+function verifierPanel() {
+  if (!owner || !data.repair) return ''
+  const profile = data.repair.verifier
+  const q = data.repair.proposal
+  let body = profile
+    ? '<details><summary>Ambiente protegido</summary><p>Imagem Docker</p><pre>' +
+      h(profile.image) +
+      '</pre><p>Adaptador</p><pre>' +
+      h(profile.adapter) +
+      '</pre></details>'
+    : note(
+        'Use um segundo executor com chave exclusiva, imagem Docker fixa e testes protegidos fora do clone.',
+      )
+  if (q?.status === 'draft') {
+    const v = q.verification
+    const labels = {
+      waiting: 'Aguardando o verificador independente',
+      running: 'Medindo o caso mínimo e a matriz completa',
+      publishing: 'Conferindo o HEAD e publicando o Check',
+      passed: 'Correção verificada neste commit',
+      rejected: 'Correção reprovada · revisão humana obrigatória',
+      review: 'Revisão humana obrigatória',
+    }
+    body +=
+      '<p>Commit do rascunho</p><pre>' +
+      h(q.commit || 'Revisão indisponível') +
+      '</pre>' +
+      note(labels[v.status], v.humanReview ? 'warn' : 'good')
+    if (v.revision) body += '<p>Identificador da verificação</p><pre>' + h(v.revision) + '</pre>'
+    if (v.measured) body += '<p>' + h(v.measured) + ' estados medidos.</p>'
+    if (v.reason === 'control') body += note('O caso original não repetiu a falha.')
+    if (v.reason === 'incomplete') body += note('Medições ausentes ou incompatíveis com o plano.')
+    if (v.reason === 'stale')
+      body += note('A revisão perdeu a validade ou o GitHub não confirmou o resultado.')
+    if (v.reason === 'source')
+      body += note('Confira a prova de origem, a geração do Check e o adaptador do executor original.')
+    if (v.checkId)
+      body +=
+        '<a class="link" rel="noopener" target="_blank" href="https://github.com/' +
+        h(p.github.repo) +
+        '/pull/' +
+        h(q.number) +
+        '/checks">Conferir os Checks do rascunho ↗</a>'
+    if (profile && q.commit && v.canStart)
+      body +=
+        note(
+          'Uma análise da cota será usada para repetir a falha, verificar a correção e testar as regras vizinhas. O PR continuará em rascunho.',
+        ) + btn('verifyRepair', 'Verificar correção · 1 análise', '', q.id)
+    body += btn('refresh', 'Atualizar resultado', 'alt')
+  }
+  if (data.repair.history?.length)
+    body +=
+      '<details><summary>Últimas verificações</summary>' +
+      data.repair.history
+        .map(
+          (entry) =>
+            '<details><summary>' +
+            h(date(entry.published)) +
+            ' · ' +
+            h(entry.commit.slice(0, 12)) +
+            ' · ' +
+            h(
+              entry.invalidated
+                ? 'Validade encerrada'
+                : { passed: 'Verificada', rejected: 'Reprovada', review: 'Revisão humana' }[entry.status],
+            ) +
+            '</summary><pre>' +
+            h(JSON.stringify(entry, null, 2)) +
+            '</pre></details>',
+        )
+        .join('') +
+      '</details>'
+  return card(
+    'Verificação independente',
+    '<div class="stack">' + body + '</div>',
+    profile
+      ? btn('revokeVerifier', 'Revogar verificador', 'danger')
+      : btn('verifierKey', 'Configurar verificador', 'alt'),
+  )
+}
+
 function repairPanel() {
   const policy = data.repair
   if (!owner || !policy) return ''
@@ -2045,7 +2126,7 @@ function settings() {
   return [
     'Gerencie GitHub, modelos e políticas do projeto.',
     panels([
-      ['github', 'GitHub', card('GitHub App', gh) + repairPanel()],
+      ['github', 'GitHub', card('GitHub App', gh) + repairPanel() + verifierPanel()],
       ['mcp', 'Agentes e MCP', mcpSettings()],
       [
         'incidents',
@@ -3121,6 +3202,33 @@ function confirmAction(action, id, text) {
   modal('Confirmar alteração', form(action, '<p>' + h(text) + '</p>', 'Confirmar', id))
 }
 async function change(action, id) {
+  if (action === 'verifierKey')
+    return modal(
+      'Configurar verificador',
+      form(
+        'verifier-key',
+        note(
+          'No segundo executor, rode node --env-file=.env.worker worker.mjs --verification-profile. Cole os identificadores produzidos pelo ambiente do projeto.',
+        ) +
+          field('image', 'ID local da imagem Docker', '', 'text', 'required pattern="sha256:[a-f0-9]{64}"') +
+          field(
+            'adapter',
+            'Identidade do adaptador protegido',
+            '',
+            'text',
+            'required pattern="[a-f0-9]{64}"',
+          ),
+        'Emitir chave exclusiva',
+      ),
+    )
+  if (action === 'revokeVerifier')
+    return confirmAction(action, id, 'Revogar o verificador e invalidar o resultado atual?')
+  if (action === 'verifyRepair') {
+    const q = data.repair?.proposal
+    if (q?.id !== id) throw Error('A proposta mudou. Atualize a página.')
+    await api('repair-verify', { project: pid, id, digest: q.digest })
+    return refresh()
+  }
   if (action === 'repairEnable') return configureRepairs()
   if (action === 'repairStop') {
     await api('repair-policy', { project: pid, action: 'stop' })
@@ -3706,6 +3814,10 @@ async function submit(f) {
     }
     if (a !== 'revokeToken') b.days = Number(b.days)
   }
+  if (a === 'revokeVerifier') {
+    route = 'verifier-key'
+    b.revoke = true
+  }
   if (a === 'mcprevoke') {
     route = 'mcpkey'
     b.revoke = true
@@ -3736,6 +3848,16 @@ async function submit(f) {
     pid = ''
   }
   dlg.close()
+  if (route === 'verifier-key' && result.key)
+    modal(
+      'Chave do verificador',
+      note(
+        'Copie agora para CP_KEY no segundo executor. Nunca entregue esta chave ao agente autor ou ao executor comum.',
+      ) +
+        '<pre>' +
+        h(result.key) +
+        '</pre>',
+    )
   if (route === 'mcp-token' && result.key)
     modal(
       'Token de ' + result.agent,

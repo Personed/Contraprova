@@ -16,7 +16,7 @@ export async function manageToken(db, ctx, p, b) {
   const action = choice(b.action, ['create', 'rotate', 'revoke'])
   const agent = line(b.agent, 64)
   check(
-    /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(agent) && !/^cp[mr]?_/i.test(agent),
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(agent) && !/^cp[mrv]?_/i.test(agent),
     'Identificador de agente inválido.',
   )
   const current = await db.get('mcpAgent', scope(p), agent)

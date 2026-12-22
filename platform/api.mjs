@@ -1,3 +1,4 @@
+import { configureVerifier, startVerification, verifierRequest } from './verification.mjs'
 import { projectRequest } from './mcp.mjs'
 import { configureRepairs, reviewRepair } from './repairs.mjs'
 import { authorizeAgent, manageToken } from './mcp-tokens.mjs'
@@ -145,7 +146,8 @@ export async function createApi(env, options = {}) {
     if (post && action === 'hooks/github') return gh.hook(await body(req, 2500000), req.headers)
     if (post && action === 'hooks/stripe')
       return stripe.hook(await body(req, 1000000), req.headers['stripe-signature'])
-    const worker = action.startsWith('runner/')
+    const verifying = action.startsWith('verifier/')
+    const worker = verifying || action.startsWith('runner/')
     if (post) {
       check(/^application\/json(?:;|$)/i.test(req.headers['content-type'] || ''), 'Envie JSON.', 415)
       if (!worker) {
@@ -168,6 +170,16 @@ export async function createApi(env, options = {}) {
         throw new Problem(400, 'JSON inválido.')
       }
       check(b && typeof b === 'object' && !Array.isArray(b), 'Objeto inválido.')
+    }
+    if (verifying) {
+      check(
+        post && ['verifier/inspect', 'verifier/claim', 'verifier/complete'].includes(action),
+        'Rota inválida.',
+        404,
+      )
+      const key = req.headers.authorization?.match(/^Bearer (cpv_[a-zA-Z0-9_-]{43})$/)?.[1]
+      check(key, 'Verificador não autorizado.', 401)
+      return store.tx((db) => verifierRequest(db, key, action.split('/')[1], b))
     }
     if (worker) {
       check(
@@ -347,6 +359,10 @@ export async function createApi(env, options = {}) {
           return saveImpact(db, p, ctx.actor, b.index)
         case 'settings':
           return configure(db, ctx, p, b, env)
+        case 'verifier-key':
+          return configureVerifier(db, ctx, p, b)
+        case 'repair-verify':
+          return startVerification(db, ctx, p, b)
         case 'repair-policy':
           return configureRepairs(db, ctx, p, b, env)
         case 'mcp-token':

@@ -1,3 +1,5 @@
+import { publishVerification } from './verification-check.mjs'
+import { revokeVerifier, verification } from './verification.mjs'
 import { repairPublisher } from './repair-github.mjs'
 import { stopRepairs } from './repairs.mjs'
 import { createHmac, sign } from 'node:crypto'
@@ -18,7 +20,16 @@ import {
   project,
   context,
 } from './common.mjs'
-import { batchOf, saveBatch, refreshBatch, retireCheck, currentJob, policyOf, same } from './checks.mjs'
+import {
+  batchOf,
+  saveBatch,
+  refreshBatch,
+  retireCheck,
+  invalidateVerification,
+  currentJob,
+  policyOf,
+  same,
+} from './checks.mjs'
 import { scopeDescription } from './check-results.mjs'
 import { groupOf, queueSlot, queuePrefix, queueSnapshot, queueEnabled } from './merge-queue.mjs'
 import {
@@ -241,6 +252,7 @@ export function github(env, store, fetcher = fetch) {
   }
   async function disconnect(db, p, actor) {
     await stopRepairs(db, p, actor)
+    await revokeVerifier(db, p)
     if (p.github) await db.remove('binding', '', String(p.github.repoId))
     for await (const { value: batch } of db.scan('checkBatch', p.id)) {
       await db.remove('checkBatch', p.id, String(batch.pr))
@@ -363,6 +375,19 @@ export function github(env, store, fetcher = fetch) {
       const queueRef =
         type === 'delete' && e.ref_type === 'branch' ? 'refs/heads/' + e.ref : push ? e.ref : ''
       const temporary = queueRef?.startsWith(queuePrefix(p.base))
+      if (
+        queueRef?.startsWith('refs/heads/counter/fix-') ||
+        e.pull_request?.head?.ref?.startsWith('counter/fix-')
+      ) {
+        const v = await verification(db, p)
+        if (
+          v &&
+          ((queueRef === 'refs/heads/' + v.branch && (type === 'delete' || e.after !== v.commit)) ||
+            (e.number === v.number &&
+              ['synchronize', 'closed', 'edited', 'ready_for_review'].includes(e.action)))
+        )
+          await invalidateVerification(db, p)
+      }
       if (type === 'delete' && !temporary) return { ignored: true }
       const pr = e.pull_request
       if (
@@ -816,6 +841,17 @@ export function github(env, store, fetcher = fetch) {
     }
     const patch = (id, body) => api(root + '/check-runs/' + integer(id, 1), access, 'PATCH', body)
     if (task.type === 'retire') return patch(task.checkId, suspended)
+    if (task.type === 'verification')
+      return publishVerification({
+        store,
+        task,
+        p,
+        get,
+        patch,
+        owned,
+        appId: env.GITHUB_APP_ID,
+        post: (body) => api(root + '/check-runs', access, 'POST', body),
+      })
     if (task.type === 'comment')
       return postComment(task, p, inst, store, get, async (path, method, body) => {
         const response = await request(root + path, access, method, body)
@@ -1107,6 +1143,8 @@ export function github(env, store, fetcher = fetch) {
         }
         await db.remove('task', '', task.id)
         const p = await db.get('project', task.w, task.p)
+        if (task.type === 'verification' && p && 'verify:' + (await verification(db, p))?.id === task.id)
+          await invalidateVerification(db, p)
         if (
           task.type === 'pr' &&
           task.group &&
