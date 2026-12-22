@@ -351,7 +351,10 @@ test('#56 · os dois recibos devem corresponder aos commits medidos para encerra
       job.heads[0].sha = value
       await db.put('job', f.p.id, id, job)
     })
-  for (const [run, head] of [[pass, fixed], [fail, broken]]) {
+  for (const [run, head] of [
+    [pass, fixed],
+    [fail, broken],
+  ]) {
     await replace(run.job, sha('f'))
     await f.resolve(issue, pass)
     await replace(run.job, head)
@@ -376,7 +379,9 @@ test('#56 · o caso reduzido conserva a divergência exata e a reversão no Post
   const db = new PGlite()
   t.after(() => db.close())
   const run = async (plan) =>
-    (await db.exec(compileReplay(plan, new Date().toISOString()))).flatMap((r) => r.rows).find((r) => r.report).report
+    (await db.exec(compileReplay(plan, new Date().toISOString())))
+      .flatMap((r) => r.rows)
+      .find((r) => r.report).report
   assert.deepEqual(await run(input), original)
   assert.deepEqual(await run(smaller.plan), reduced)
   input.probe.expected = [987654, 987654]
@@ -396,12 +401,46 @@ test('#56 · só cria a regra se as duas repetições confirmarem também a redu
   const trial = { ...original, reduced }
   for (const invalid of [undefined, null, { ...reduced, secret: 123 }, { ...reduced, restored: [false] }])
     assert.throws(() => judgeReplay(plan, [trial, { ...original, reduced: invalid }]))
-  const draft = await f.propose(await f.replay(plan, [trial, trial]))
-  assert.deepEqual(draft.input.steps, [
-    [['add', 't1', 'c2'], ['set', 't1', 'c2']],
-    [['drop', 't1', 'c2']],
-  ])
+  const ref = await f.replay(plan, [trial, trial])
+  const draft = await f.propose(ref)
+  assert.deepEqual(draft.input, {
+    format: 'counter/incident-case/1',
+    revision: ref.revision,
+    probe: { table: 't1', column: 'c2' },
+    steps: [
+      [
+        ['add', 't1', 'c2'],
+        ['set', 't1', 'c2'],
+      ],
+      [['drop', 't1', 'c2']],
+    ],
+  })
   assert.equal(draft.incident.originalSteps, 6)
   assert.equal(draft.incident.confirmedSteps, 3)
-  assert.doesNotMatch(JSON.stringify(draft.input), /c3|915743|780589|987654|111555|clock/)
+})
+
+test('#56 · uma reserva antiga que termina depois não recupera o direito de encerrar a regressão', async (t) => {
+  const f = await fixture(t)
+  const rule = await f.approve(await f.propose(await f.replay()))
+  await f.measure(rule, broken, 1)
+  const [issue] = (await f.state()).analysis
+  const passing = await f.measure(rule, fixed, 0)
+  const first = await f.reserve(rule, fixed)
+  await f.resolve(issue, passing)
+  await f.measure(rule, fixed, 1)
+  const result = await f.owner.request('run?p=' + f.p.id + '&id=' + passing.id)
+  const late = await f.finish(first, [{ ...result.report, adapter: 'e'.repeat(64), parents: [broken] }])
+  await f.resolve(issue, late)
+  assert.equal((await f.state()).openTotal, 1)
+})
+
+test('#56 · um par de ida e volta irrelevante pode sair da mesma migração sem impedir o down', async () => {
+  const { reduceMigration } = await import('../lib/replay.mjs')
+  const { noisyMigration } = await import('./migration-fixtures.mjs')
+  const plan = noisyMigration()
+  const [noise, target] = plan.migrations
+  plan.migrations = [{ up: noise.up.concat(target.up), down: target.down.concat(noise.down) }]
+  const result = reduceMigration(plan)
+  assert.deepEqual(result.plan.migrations, [{ up: [target.up[0], target.up[2]], down: target.down }])
+  assert.deepEqual(result.report, reduced)
 })
