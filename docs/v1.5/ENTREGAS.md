@@ -61,8 +61,6 @@ Em cada uma das duas repetições, o PostgreSQL executa a sequência completa e,
 - A fonte cifrada segue o [descarte da reprodução com estado](REPRODUCAO.md#isolamento-descarte-e-reversão). O projeto admite até 20 fontes ativas entre os dois formatos. A fonte expira após 24 horas ou junto com o incidente, o que ocorrer primeiro. O resumo sanitizado permanece.
 - Para reverter, suspenda os novos pedidos, descarte as fontes de entregas e aguarde o fim dos containers. Volte o servidor e os executores à versão anterior. Remover `CP_REPLAY` desativa ambos os formatos no executor. Não há migração do banco persistente.
 
-Para tornar a divergência uma [regressão protegida](PROTECAO.md), selecione **Proteger incidente** na reprodução com falha. A confirmação da correção exige uma regra revisada e uma nova medição sobre os dois commits.
-
 ## Verificar no repositório
 
 Use Node.js 24 com as dependências instaladas. A primeira linha executa os testes do modelo, do PostgreSQL embarcado, da fila e do painel. Para incluir as duas sessões reais, defina `CP_TEST_POSTGRES` apontando para um PostgreSQL descartável com pgvector. O teste Docker requer a imagem local e verifica o ZIP gerado a partir de `HEAD`.

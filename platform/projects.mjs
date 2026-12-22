@@ -1,10 +1,10 @@
 import { enabled, offers, paused } from './stripe-catalog.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
+import { incidentActive, incidentOccurrence } from './incident-rules.mjs'
 import { selectionPolicy } from './selection.mjs'
 import { coveragePolicy, coverageResult, planCoverage } from '../lib/coverage.mjs'
 import { nextSequence, scopeFor, addOccurrence, resolveCase, contractOf, matchesRule } from './evidence.mjs'
-import { incidentCaseStatus } from './replay.mjs'
 import {
   id,
   token,
@@ -52,9 +52,7 @@ export async function projectPage(db, p, kind, cursor) {
   if (kind === 'job') {
     page.items = page.items.map(({ lease, receipt, request, partition, stateReceipts, ...job }) => job)
   } else {
-    await incidentCaseStatus(db, p, page.items.filter((issue) => issue.incidentCase))
     for (const issue of page.items) {
-      if (issue.incidentCase) continue
       // Casos anteriores à introdução de pending mantêm a execução como fonte de verdade.
       if (!issue.pending && !issue.minimal?.length && !issue.reviewRequired) {
         const run = await db.get('run', p.id, issue.lastRun)
@@ -270,6 +268,8 @@ export async function changeRule(db, ctx, p, b) {
     )
   }
   if (value === 'approved') {
+    if (r.incident)
+      check(await incidentActive(db, p, r.incident), 'A fonte obrigatória ficou indisponível.', 409)
     if (r.supersedes) {
       const old = await db.get('rule', p.id, r.supersedes)
       if (old && old.status === 'approved') {
@@ -356,6 +356,7 @@ export async function record(db, p, actor, b, job = null) {
     }
   }
   const rule = b.ruleId ? await db.get('rule', p.id, line(b.ruleId, 24)) : null
+  if (rule?.incident) check(job, 'A reprodução exige uma medição do executor.', 409)
   if (b.ruleId || report.contract)
     check(
       rule && (source === 'worker' || rule.status === 'approved') && matchesRule(report, rule),
@@ -373,7 +374,6 @@ export async function record(db, p, actor, b, job = null) {
     ...(coverage && { coverage }),
     agents,
     source,
-    ...(job?.incidentProof && { incidentCase: job.incidentProof.issueId }),
     scope: scopeFor(p, rule, report, job, b.adapter, b.parents),
     started: job ? job.started : seq,
     summary: {
@@ -403,7 +403,10 @@ export async function record(db, p, actor, b, job = null) {
       repair: split(row.repairCents),
     })
   }
-  if (s.comparison === 'regression' && !job?.incidentProof) await addOccurrence(db, p.id, row, s, seq)
+  if (s.comparison === 'regression') {
+    const protection = rule?.incident && (await incidentOccurrence(db, p, rule, row))
+    if (!rule?.incident || protection) await addOccurrence(db, p.id, row, s, seq, { protection })
+  }
   await log(db, p.w, actor, 'Mediu ' + s.status, report.rule)
   return db.put('run', p.id, row.id, row)
 }

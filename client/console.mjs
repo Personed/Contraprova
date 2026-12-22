@@ -668,143 +668,10 @@ function pager({ next, total, trail }, target) {
     '</div></div>'
   )
 }
-function incidentFinding(issue) {
-  const m = issue.incidentCase
-  const rule = data.rules.find((r) => r.id === issue.ruleId)
-  const pair = issue.pair
-  const names = {
-    duplicate_write: 'Escrita duplicada',
-    stale_webhook: 'Webhook fora de ordem',
-    missing_column: 'Coluna ausente',
-    mismatch: 'Valor divergente',
-    irreversible: 'Perda na reversão',
-  }
-  const elapsed = m.timeToReproduceMs
-  const time =
-    elapsed < 1000
-      ? number(elapsed) + ' ms'
-      : elapsed < 60000
-        ? number(Math.round(elapsed / 1000)) + ' s'
-        : number(Math.floor(elapsed / 60000)) + ' min'
-  const open = issue.status === 'open'
-  const actions = [status(issue.status)]
-  if (rule)
-    actions.push(
-      link('reviewIncident', rule.status === 'draft' && owner ? 'Revisar regra' : 'Ver regra', rule.id),
-    )
-  const lines = [
-    'Tempo até a reprodução · ' + time + ' · ' + h(issue.minimal.join(', ')),
-    'Versão ' + h(m.revision.slice(0, 12)) + ' · Fonte até ' + date(m.expiresAt),
-    'Defeito ' + h(m.broken.slice(0, 12)) + (pair ? ' → ' + h(pair.fix.slice(0, 12)) : ''),
-    issue.previousResolution ? 'Reabertura após prova de ' + date(issue.previousResolution.at) : '',
-    pair ? status(pair.status) + ' ' + h(pair.note || 'Aguardando a medição dos dois commits.') : '',
-  ]
-  if (pair?.runId) actions.push(link('run', 'Ver medição', pair.runId))
-  if (open && !issue.sourceActive)
-    lines.push('Fonte indisponível. Autorize e reproduza uma nova versão enquanto o incidente estiver ativo.')
-  else if (open && rule?.status === 'approved' && owner && !['waiting', 'running'].includes(pair?.status)) {
-    if (pair?.status === 'passed') actions.push(link('resolveIncident', 'Confirmar correção', issue.id))
-    actions.push(link('verifyIncident', 'Comparar revisões', issue.id))
-  } else if (open && rule?.status === 'archived')
-    lines.push('Regra arquivada. Faça uma nova reprodução para revisar a proteção.')
-  const details =
-    '<details><summary>Fontes e retenção</summary><p>Incidente ' +
-    h(m.incidentId) +
-    ' · até ' +
-    date(m.incidentExpiresAt) +
-    '</p><p>Fonte ' +
-    h(m.sourceId) +
-    ' · Reprodução ' +
-    h(m.sourceJob) +
-    '</p><p>Regra ' +
-    h(m.ruleRevision) +
-    '</p><p>Revisão defeituosa ' +
-    h(m.broken) +
-    '</p>' +
-    (pair ? '<p>Correção ' + h(pair.fix) + '</p>' : '') +
-    '<p>O caso mínimo e as evidências permanecem após a expiração da fonte.</p></details>'
-  return row(
-    h(names[m.reason]) + ' · ' + h(incidentNames[m.provider]) + ' · ' + h(m.incidentId.slice(0, 10)),
-    lines.filter(Boolean).join('<br>') + details,
-    actions.join(''),
-  )
-}
-function incidentProofDialog(action, id) {
-  const sha = 'required pattern="[a-f0-9]{40}([a-f0-9]{24})?" autocomplete="off"'
-  if (action === 'promoteIncident') {
-    const source = data.jobs.find((j) => j.id === id).replay
-    return modal(
-      'Proteger incidente',
-      form(
-        'incident-case',
-        hidden('action', 'promote') +
-          hidden('jobId', id) +
-          hidden('revision', source.revision) +
-          note(
-            'Fonte ' +
-              source.revision.slice(0, 12) +
-              ' · expira em ' +
-              date(source.expiresAt) +
-              '. A aprovação da regra exige revisão do titular.',
-          ) +
-          field(
-            'broken',
-            'SHA completo da revisão defeituosa',
-            source.deploy || '',
-            'text',
-            sha + (source.deploy ? ' readonly' : ''),
-          ) +
-          note('Uma nova reprodução do mesmo caso reabre a regressão e exige nova prova.') +
-          tick(
-            'confirmed',
-            'Autorizo manter o caso mínimo e suas evidências no projeto após a expiração da fonte.',
-          ),
-        'Preparar regra',
-      ),
-    )
-  }
-  const issue = data.analysis.find((i) => i.id === id)
-  const fields =
-    hidden('issueId', id) +
-    hidden('sequence', issue.sequence) +
-    '<p>Revisão defeituosa</p><pre>' +
-    h(issue.incidentCase.broken) +
-    '</pre>'
-  if (action === 'verifyIncident')
-    return modal(
-      'Comparar revisões',
-      form(
-        'incident-case',
-        fields +
-          hidden('action', 'verify') +
-          hidden('requestId', crypto.randomUUID()) +
-          field('fix', 'SHA completo da correção', '', 'text', sha) +
-          note(
-            'Use um descendente da revisão defeituosa. O executor Docker mede a regra em cada commit ao menos duas vezes. O pedido consome uma análise.',
-          ),
-        'Agendar comparação',
-      ),
-    )
-  return modal(
-    'Confirmar correção',
-    form(
-      'incident-case',
-      fields +
-        hidden('action', 'resolve') +
-        hidden('jobId', issue.pair.jobId) +
-        '<p>Correção medida</p><pre>' +
-        h(issue.pair.fix) +
-        '</pre>' +
-        note('Antes de encerrar, o servidor confere novamente as fontes, a regra e as duas medições.'),
-      'Encerrar com prova',
-    ),
-  )
-}
 function findingsList() {
   const page = data.findingsPage
   const items = data.analysis
     .map((i) => {
-      if (i.incidentCase) return incidentFinding(i)
       const open = i.status === 'open'
       const actions =
         !write || !open
@@ -813,8 +680,18 @@ function findingsList() {
             ? '<span>Revisar histórico legado</span>'
             : (i.protectedBy
                 ? link('resolve', 'Validar correção', i.id)
-                : link('protect', 'Proteger caso', i.id)) + (owner ? link('dismiss', 'Descartar', i.id) : '')
-      const detail = [date(i.last), i.minimal?.join(', '), pendingText(i.pending), i.resolution?.reason]
+                : link('protect', 'Proteger caso', i.id)) +
+              (owner && !i.incident ? link('dismiss', 'Descartar', i.id) : '') +
+              (owner && i.incident ? link('incidentFix', 'Medir correção', i.id) : '')
+      const detail = [
+        date(i.last),
+        i.minimal?.join(', '),
+        pendingText(i.pending),
+        i.resolution?.reason,
+        i.incident && incidentSummary(i.incident),
+        i.reopenedFrom && 'Reaberta após o caso ' + i.reopenedFrom.slice(0, 10),
+        i.resolution?.incident && 'Correção ' + i.resolution.incident.fixed.slice(0, 12),
+      ]
         .filter(Boolean)
         .join(' · ')
       return row(
@@ -929,15 +806,62 @@ function deliveryEvidence(result) {
   }
   return detail
 }
+function incidentSummary(item) {
+  return [
+    incidentNames[item.provider],
+    'Versão ' + item.revision.slice(0, 12),
+    (item.deploy === item.broken ? 'Deploy ' : 'Falha em ') + item.broken.slice(0, 12),
+    'Tempo até a reprodução · ' + number(item.elapsedMs) + ' ms',
+    retention(item.expiresAt),
+  ].join(' · ')
+}
+function retention(expiresAt) {
+  return (Date.parse(expiresAt) > Date.now() ? 'Expira em ' : 'Fonte expirada em ') + date(expiresAt)
+}
+function incidentProposal(job) {
+  const { replay, replayResult } = job
+  const reason = replayResult.firstDivergence?.reason
+  const cause = reason === 'duplicate_write' ? 'Escrita duplicada' : reason ? 'Webhook antigo aplicado' : job.note
+  const summary = [
+    cause,
+    'Versão ' + replay.revision.slice(0, 12),
+    retention(replay.expiresAt),
+  ].join(' · ')
+  return modal(
+    'Proteger incidente',
+    form(
+      'incident-rule',
+      note(summary) +
+        field(
+          'broken',
+          'SHA completo do commit com defeito',
+          replay.deploy || '',
+          'text',
+          replay.deploy ? 'required readonly' : 'required pattern="[a-f0-9]{40}|[a-f0-9]{64}"',
+        ) +
+        hidden('jobId', job.id) +
+        hidden('revision', replay.revision) +
+        note(
+          'O rascunho guarda o caso sem valores privados. Revise o adaptador e a entrada antes de aprovar. A fonte precisa estar disponível até a comprovação da correção.',
+        ),
+      'Criar rascunho',
+    ),
+  )
+}
 function replayRow(job) {
   const source = job.replay
   const result = job.replayResult
+  const linked = data.rules.find((r) => r.incident?.jobId === job.id)
+  const confirmed = job.status === 'failed' && result?.repetitions === 2
+  const protect = owner && confirmed && !linked && Date.parse(source.expiresAt) > Date.now()
   const summary = [
     date(job.at),
     'Incidente ' + source.incident.slice(0, 10),
     'Versão ' + source.revision.slice(0, 12),
     source.deploy && 'Deploy ' + source.deploy.slice(0, 12),
     result && result.repetitions + ' repetições',
+    confirmed && 'Tempo até a reprodução · ' + number(Math.max(0, Date.parse(job.finished) - Date.parse(source.clock))) + ' ms',
+    retention(source.expiresAt),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -970,9 +894,8 @@ function replayRow(job) {
     'Reprodução ' + h(job.id.slice(0, 8)),
     h(summary) + '<br>' + h(job.note || 'Aguardando o executor com CP_REPLAY=1.') + detail,
     status(job.status) +
-      (owner && job.status === 'failed' && result?.repetitions === 2 && Date.parse(source.expiresAt) > Date.now()
-        ? link('promoteIncident', 'Proteger incidente', job.id)
-        : '') +
+      (linked ? link('incidentDetail', 'Ver regra', linked.id) : '') +
+      (protect ? link('incidentRule', 'Proteger incidente', job.id) : '') +
       (owner && ['waiting', 'running'].includes(job.status) ? link('cancel', 'Cancelar', job.id) : ''),
   )
 }
@@ -981,16 +904,10 @@ function queueList() {
     .map((j) => {
       if (j.replay) return replayRow(j)
       return row(
-        (j.incidentProof ? 'Prova de incidente ' : 'Ensaio ') +
-          h(j.id.slice(0, 8)) +
-          ' · ' +
-          j.rules.length +
-          ' regra(s)',
+        'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
         date(j.at) +
           ' · ' +
-          j.heads
-            .map((x) => (x.pr ? '#' + x.pr : (x.members ? 'Fila · ' : '') + h(x.sha.slice(0, 7))))
-            .join(' + ') +
+          j.heads.map((x) => (x.pr ? '#' + x.pr : (x.members ? 'Fila · ' : '') + h(x.sha.slice(0, 7)))).join(' + ') +
           (j.coverage
             ? '<br>' +
               h(coverageModes[j.coverage.mode]) +
@@ -1106,16 +1023,17 @@ function rules() {
 }
 function ruleDetail(r) {
   const actions =
+    (owner && r.incident && r.status === 'approved' ? btn('incidentMeasure', 'Medir defeito', '', r.id) : '') +
     (owner && r.status === 'draft' ? btn('approve', 'Aprovar', '', r.id, 'passed') : '') +
     (write ? btn('rule', 'Nova versão', 'alt', r.id) : '') +
     (owner && r.status !== 'archived' ? link('archive', 'Arquivar', r.id) : '')
   return `<section class="card stack">
     <div class="between"><h2>${h(r.name)}</h2>${status(r.status)}</div>
     <p>${h(r.description || 'Sem descrição')}</p>
+    ${r.incident ? note(incidentSummary(r.incident)) : ''}
     <div class="between"><small>${h(r.author)} · ${date(r.created)} ${h(r.source)}</small>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div>
     <div><h3>Entrada JSON</h3><pre>${h(JSON.stringify(r.input, null, 2))}</pre></div>
     <div><small>Valor esperado</small><h3>${displayValue(r.expected)} ${h(r.unit)}</h3></div>
-    ${r.incidentCase ? '<a class="link" href="#execucoes">Voltar à regressão do incidente</a>' : ''}
     ${r.discovery ? originDetails(r.discovery) : ''}
     ${contractDetails(r)}
     ${r.suggestion ? note(r.suggestion) : ''}
@@ -2189,8 +2107,7 @@ function reviewContext(r, s) {
   const decisions = r.decisions?.map((d) => row('Decisão · revisão ' + h(d.revision), h(d.text))).join('')
   const findings = r.finding
   const actions = []
-  if (r.incidentCase) actions.push('<a class="link" href="#execucoes">Voltar às regressões</a>')
-  else if (owner && p.runner && r.source === 'worker' && rule?.status === 'approved' && r.report.commits)
+  if (owner && p.runner && r.source === 'worker' && rule?.status === 'approved' && r.report.commits)
     actions.push(btn('repeatRun', 'Repetir ensaio', 'alt tiny'))
   if (write && findings?.status === 'open' && !findings.reviewRequired)
     actions.push(
@@ -2209,7 +2126,6 @@ function reviewContext(r, s) {
   const participants = r.report.branches.map((b, i) => String.fromCharCode(65 + i) + ' · ' + h(b)).join(' / ')
   return `<section class="stack review-context">
     <div class="between"><h3>Revisão da entrega</h3><div class="flex">${actions.join('')}</div></div>
-    ${r.incidentCase ? note('Prova de incidente. A base precisa reproduzir o defeito original e a correção precisa passar. Confirme o resultado em Regressões.') : ''}
     ${row(rule ? h(rule.name) + ' · ' + status(rule.status) : 'Sem regra vinculada', h(rule?.description))}
     ${coverageDetails(r.coverage)}
     ${eventReview(r.report, s)}
@@ -2805,6 +2721,9 @@ const rejections = {
   proof_inconclusive: 'A matriz divergiu, está incompleta ou tem repetições insuficientes.',
   coverage_missing: 'A base, os participantes ou o adaptador não correspondem ao caso.',
   mapping_required: 'O titular precisa conferir a correspondência entre commits.',
+  incident_revision: 'Use um único commit de correção, filho direto da revisão defeituosa.',
+  incident_source: 'A fonte obrigatória expirou, foi descartada ou perdeu a validade.',
+  incident_unconfirmed: 'A medição da revisão defeituosa perdeu a validade. Repita a execução.',
 }
 function proofItems(page) {
   const available = page.items.filter((x) => !x.reason && (!x.equivalent || owner)).length
@@ -3063,14 +2982,13 @@ async function change(action, id) {
   if (action === 'impact') return impactExplorer()
   if (action === 'incidentImpact') return impactExplorer(id)
   if (action === 'incidents') return incidentDialog(id)
-  if (['promoteIncident', 'verifyIncident', 'resolveIncident'].includes(action))
-    return incidentProofDialog(action, id)
-  if (action === 'reviewIncident') {
+  if (action === 'incidentSetup') return incidentSetup(id)
+  if (action === 'incidentDetail') {
     selectedRule = id
     location.hash = 'regras'
     return
   }
-  if (action === 'incidentSetup') return incidentSetup(id)
+  if (action === 'incidentRule' && owner) return incidentProposal(data.jobs.find((j) => j.id === id))
   if (action === 'replaySetup') return replaySetup(id)
   if (action === 'deliverySetup') return replaySetup(id, true)
   if (action === 'replayStart' || action === 'replayDiscard') return replayConfirm(id, action === 'replayDiscard')
@@ -3218,6 +3136,24 @@ async function change(action, id) {
     f.elements.coverageMode.value = 'exhaustive'
     f.elements.coverageMode.dispatchEvent(new Event('input', { bubbles: true }))
     f.elements.heads.focus()
+    return
+  }
+  if (owner && (action === 'incidentMeasure' || action === 'incidentFix')) {
+    const issue = action === 'incidentFix' && data.analysis.find((i) => i.id === id)
+    const rule = data.rules.find((r) => r.id === (issue ? issue.protectedBy : id))
+    if (rule?.status !== 'approved') throw Error('A regra precisa estar aprovada.')
+    await change('schedule')
+    const f = dlg.querySelector('form')
+    const instructions = issue
+      ? 'Use um único commit, filho direto de ' + issue.incident.broken.slice(0, 12) + '. Mantenha a base e o adaptador.'
+      : 'Informe como base o pai direto do commit com defeito.'
+    f.insertAdjacentHTML('afterbegin', note(instructions + ' Configure no mínimo duas repetições no executor.'))
+    f.elements.base.value = issue ? issue.scope.base : ''
+    f.elements.heads.value = issue ? '' : rule.incident.broken
+    f.elements.ruleId.value = rule.id
+    f.elements.coverageMode.value = 'exhaustive'
+    f.elements.coverageMode.dispatchEvent(new Event('input', { bubbles: true }))
+    f.elements[issue ? 'heads' : 'base'].focus()
     return
   }
   if (action === 'schedule') {
@@ -3420,27 +3356,17 @@ async function submit(f) {
   }
   if (a === 'filterProofs') return browseProofs(a)
   if (a === 'impact') return f.sendIndex()
-  if (a === 'incident-case') {
+  if (a === 'incidentPreview') return f.preview(values)
+  if (a === 'incident-rule') {
     const project = pid,
       workspace = ws
-    if (values.action === 'promote') {
-      if (!f.elements.confirmed.checked) throw Error('Confirme a retenção do caso.')
-      values.confirmed = true
-    } else values.sequence = Number(values.sequence)
-    await api(a, { ...values, project })
-    if (!f.isConnected || !dlg.open || pid !== project || workspace !== ws) return
+    const draft = await api(a, { ...values, project })
+    if (!f.isConnected || !dlg.open || project !== pid || workspace !== ws) return
+    selectedRule = draft.id
     dlg.close()
-    history.replaceState(null, '', '#execucoes')
-    await refresh()
-    return flash(
-      values.action === 'verify'
-        ? 'Comparação agendada. Acompanhe em Executor.'
-        : values.action === 'resolve'
-          ? 'Correção comprovada.'
-          : 'Caso protegido. Confira a revisão da regra.',
-    )
+    history.pushState(null, '', '#regras')
+    return refresh()
   }
-  if (a === 'incidentPreview') return f.preview(values)
   if (a === 'replay-source' || a === 'replay') {
     const project = pid,
       workspace = ws

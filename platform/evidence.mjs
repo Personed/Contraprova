@@ -1,6 +1,7 @@
 import { hash, id, line, log, now, requireThat as check, may } from './common.mjs'
 import { canonical, revisionContent, STRUCTURED } from '../lib/measurement.mjs'
 import { analyze, code } from '../lib/matrix.mjs'
+import { incidentStatus } from './incident-rules.mjs'
 
 // Ordem lógica dentro da mesma transação que agenda, importa ou conclui o trabalho.
 // Não comparar relógios de réplicas nem desempatar execuções por UUID.
@@ -87,7 +88,7 @@ export function requiredSource(current, incoming) {
   return current === 'worker' || incoming === 'worker' ? 'worker' : 'upload'
 }
 
-export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
+export async function addOccurrence(db, pid, row, analysis, seq, { legacy, protection } = {}) {
   const scope = row.scope
   const key = (legacy ? 'legacy:' : '') + identity(row, analysis.failed)
   const exact = identity(row, analysis.failed, true)
@@ -114,6 +115,7 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
     ruleId: row.ruleId,
     status: 'open',
     scope,
+    ...protection,
     ...(legacy && { protectedBy: legacy.protectedBy, reviewRequired: true, legacyId: legacy.legacyId }),
   }
   const occurrence = {
@@ -145,6 +147,7 @@ export async function addOccurrence(db, pid, row, analysis, seq, legacy) {
   if (!previous || (row.source === 'worker' && !previous.scope.participants.some((x) => x.pr)))
     issue.scope = { ...scope, adapter: scope.adapter || previous?.scope.adapter || null }
   if (!legacy && scope.base) await db.put('caseByCommit', pid, exact, { key: issue.key, id: issue.id })
+  if (protection) await db.put('incidentFinding', pid, row.ruleId, { id: issue.id })
   await db.put('open', pid, issue.key, issue)
   await db.put('finding', pid, issue.id, issue)
   return issue
@@ -228,10 +231,9 @@ export function eligibility(issue, proof, rule, mapping) {
 async function caseAndRule(db, p, issueId) {
   const issue = await db.get('finding', p.id, line(issueId, 24))
   check(issue?.status === 'open', 'Regressão não está aberta. Atualize a lista.', 409)
-  check(!issue.incidentCase, 'Use a prova nas duas revisões do incidente.', 409)
   const rule = await db.get('rule', p.id, issue.protectedBy || issue.ruleId || '')
   const successors = new Map()
-  if (rule?.status === 'archived' && issue.scope?.contract === contractOf(rule)) {
+  if (!issue.incident && rule?.status === 'archived' && issue.scope?.contract === contractOf(rule)) {
     const rules = new Map((await db.list('rule', p.id, 500)).map((r) => [r.id, r]))
     for (const next of rules.values()) {
       if (next.status !== 'approved' || contractOf(next) !== issue.scope.contract) continue
@@ -247,7 +249,8 @@ async function caseAndRule(db, p, issueId) {
       }
     }
   }
-  return { issue, rule, successors }
+  const incidentReason = issue.incident && (await incidentStatus(db, p, issue, rule))
+  return { issue, rule, successors, incidentReason }
 }
 
 async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
@@ -261,6 +264,7 @@ async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
       !job?.receipt ||
       job.invalidated ||
       !job.runs?.includes(proof.id) ||
+      (issue.incident && job.status !== 'passed') ||
       !['passed', 'failed'].includes(job.status)
     )
       return 'source_insufficient'
@@ -315,7 +319,7 @@ export async function candidates(db, p, query) {
   }
 }
 
-export async function closeCase(db, ctx, p, issue, resolution) {
+async function closeCase(db, ctx, p, issue, resolution) {
   const active = await db.get('open', p.id, issue.key)
   check(active?.id === issue.id && active.lastRun === issue.lastRun, 'O caso mudou. Atualize a lista.', 409)
   issue.closed = now()
@@ -352,6 +356,19 @@ export async function closeCase(db, ctx, p, issue, resolution) {
 // aceita por resolve normal e não altera o contrato nem a origem da prova.
 async function assess(db, p, context, proof, mapping) {
   const { issue, rule, successors } = context
+  if (context.incidentReason) return { reason: context.incidentReason }
+  if (issue.incident && proof?.ruleId === rule.id) {
+    const parts = proof.scope?.participants
+    const broken = issue.incident.broken
+    if (
+      parts?.length !== 1 ||
+      parts[0].pr ||
+      parts[0].parent !== broken ||
+      parts[0].sha === broken ||
+      parts[0].sha !== proof.report.commits?.[1]
+    )
+      return { reason: 'incident_revision' }
+  }
   const successor = successors.get(proof?.ruleId)
   const target = successor ? { ...issue, protectedBy: successor.id } : issue
   const reason = await verify(db, p, target, proof, successor || rule, mapping)
@@ -377,6 +394,8 @@ export async function resolveCase(db, ctx, p, b) {
   }
   const context = await caseAndRule(db, p, b.issueId)
   const { issue, rule } = context
+  if (issue.incident)
+    check(b.action === 'resolve' && b.lastRun === issue.lastRun, 'O incidente exige uma prova atual.', 409)
   if (decision || b.lastRun !== undefined)
     check(issue.lastRun === b.lastRun, 'O caso foi atualizado. Selecione novamente a prova.', 409)
   if (b.action === 'dismiss') {
@@ -433,6 +452,10 @@ export async function resolveCase(db, ctx, p, b) {
       runId: proof.id,
       source: proof.source,
       ruleId: proof.ruleId,
+      ...(issue.incident && {
+        incident: { ...issue.incident, fixed: proof.report.commits[1] },
+        closedSequence: await nextSequence(db, p.id),
+      }),
       ...(successor && { previousRuleId: rule.id, reason: justification }),
     })
   }
@@ -492,9 +515,11 @@ export async function migrateCases(db) {
       const job = row.job ? await db.get('job', pid, row.job) : null
       row.scope = scopeFor({ id: pid }, rule, row.report, job)
       await addOccurrence(db, pid, row, result, await nextSequence(db, pid), {
-        id: row.id === first.id ? legacy.id : null,
-        protectedBy: legacy.protectedBy,
-        legacyId: legacy.id,
+        legacy: {
+          id: row.id === first.id ? legacy.id : null,
+          protectedBy: legacy.protectedBy,
+          legacyId: legacy.id,
+        },
       })
     }
   }
