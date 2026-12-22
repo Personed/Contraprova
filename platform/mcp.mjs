@@ -53,9 +53,13 @@ export async function projectRequest(store, key, msg, examples) {
       if (!identity) return null
       if (!msg) return true
       const { id, method, params = {} } = msg
-      const permitted = tools.filter((tool) => !tool.write || identity.role === 'coordinator')
+      const receiver = identity.role === 'handoff'
+      const permitted = tools.filter((tool) =>
+        receiver ? tool.receiver : !tool.receiver && (!tool.write || identity.role === 'coordinator'),
+      )
       const tool = method === 'tools/call' && tools.find((t) => t.definition.name === params?.name)
       const base = ['initialize', 'ping', 'prompts/list', 'prompts/get', 'tools/list']
+      if (receiver) base.push('resources/list', 'resources/read', 'resources/templates/list')
       operation = tool ? tool.definition.name : base.includes(method) ? method : 'unknown'
       const valid =
         allowedFields(msg, ['jsonrpc', 'method', 'id', 'params']) &&
@@ -63,16 +67,37 @@ export async function projectRequest(store, key, msg, examples) {
           ? allowedFields(params, ['protocolVersion', 'capabilities', 'clientInfo', '_meta'])
           : method === 'tools/call' || method === 'prompts/get'
             ? allowedFields(params, ['name', 'arguments', '_meta'])
-            : allowedFields(params, ['_meta', 'cursor']))
+            : receiver && method === 'resources/read'
+              ? allowedFields(params, ['uri', '_meta']) && typeof params.uri === 'string'
+              : allowedFields(params, ['_meta', 'cursor']))
       if (!valid || (method === 'tools/call' && !permitted.includes(tool))) {
         await accessEvent(db, identity, operation, 'denied')
         return invalid(id)
+      }
+      if (receiver && base.includes(method) && method.startsWith('resources/')) {
+        const brain = await db.brain(identity)
+        let result
+        if (method === 'resources/list') result = { resources: await brain.listCases() }
+        else if (method === 'resources/templates/list') result = { resourceTemplates: [] }
+        else {
+          const data = await brain.readCase(params.uri)
+          if (!data) {
+            await accessEvent(db, identity, method, 'denied')
+            return { jsonrpc: '2.0', id, error: { code: -32002, message: 'Recurso indisponível.' } }
+          }
+          result = {
+            contents: [{ uri: params.uri, mimeType: 'application/json', text: JSON.stringify(data) }],
+          }
+        }
+        await accessEvent(db, identity, method, 'ok')
+        return rpc(id, result)
       }
       if (!tool) {
         const response =
           method === 'tools/list'
             ? rpc(id, { tools: permitted.map((t) => t.definition) })
             : dispatch(msg, examples)
+        if (receiver && method === 'initialize') response.result.capabilities.resources = {}
         await accessEvent(db, identity, operation, response.error ? 'denied' : 'ok')
         return response
       }

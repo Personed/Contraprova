@@ -75,6 +75,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Plano da v1.0 Comercial](docs/unificacao/TASKS.md) | [Integridade P0](docs/unificacao/P0.md) antes de qualquer funcionalidade, [Brain em Node 24 e PostgreSQL, MCP por projeto](docs/unificacao/SDD.md) e [aceite com Stripe BRL](docs/unificacao/VALIDACAO.md) |
 | [Brain embutido](docs/unificacao/M2.md) | Decisões, busca, reservas e checkpoints no PostgreSQL. Acesso externo pelo MCP do projeto |
 | [MCP por projeto](docs/unificacao/M3.md) | Conecte um agente de leitura ou coordenação, consulte provas e retome uma tarefa com o último checkpoint |
+| [Transferência pelo MCP](docs/v1.6/TRANSFERENCIA.md) | Delegue um caso mínimo a outro agente com acesso restrito, orçamento e prazo |
 | [Publicação na Vertra Cloud](docs/VERTRACLOUD.md) | Variáveis, banco, rede, primeiro acesso, atualização e recuperação |
 | [Assinaturas em BRL](docs/unificacao/STRIPE.md) | Conferir preços e portal, reproduzir a renovação em teste e suspender novas compras |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |

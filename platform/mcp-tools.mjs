@@ -34,6 +34,7 @@ const proof = object(
 const ttlSeconds = integer(1, 3600)
 const lease = { key, taskId: id, version: revision, generation: revision }
 const requiredLease = Object.keys(lease)
+const uri = { type: 'string', pattern: '^counter://handoff/v1/[a-f0-9]{24}$' }
 
 function tool(name, description, method, properties, required, write = true) {
   return {
@@ -139,4 +140,31 @@ export const tools = [
     lease,
     requiredLease,
   ),
+  tool(
+    'transfer_case_v1',
+    'Transfere a reserva e o caso mínimo da prova da decisão a um agente de recebimento. Limite as medições contando estados e repetições. Use os campos de claim_task.',
+    'transferCase',
+    { ...lease, to: string(64), ttlSeconds, maxMeasurements: integer(1, 160) },
+    [...requiredLease, 'to', 'ttlSeconds', 'maxMeasurements'],
+  ),
+  {
+    ...tool(
+      'reproduce_case_v1',
+      'Solicita uma reprodução ao executor do projeto. Consome uma análise da cota uma única vez. Use o URI de resources/list. Consulte o resultado em resources/read.',
+      'reproduceCase',
+      { uri },
+      ['uri'],
+    ),
+    receiver: true,
+  },
+  {
+    ...tool(
+      'release_case_v1',
+      'Salva o resultado e devolve a tarefa à fila. O recurso expira ao liberar a reserva.',
+      'releaseCase',
+      { uri },
+      ['uri'],
+    ),
+    receiver: true,
+  },
 ]

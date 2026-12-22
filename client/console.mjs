@@ -1431,7 +1431,7 @@ function mcpSettings() {
     '</pre><p>Para clientes com substituição de variáveis de ambiente. Guarde o token em ' +
     h(envName) +
     ' fora do repositório. Revogue o acesso nesta página ao desconectar o agente.</p></details>'
-  const access = (t) => (t.access === 'coordinate' ? 'Coordenação' : 'Leitura')
+  const access = (t) => ({ read: 'Leitura', coordinate: 'Coordenação', handoff: 'Receber caso' })[t.access]
   const tokens = data.mcpTokens
     ?.map((t) =>
       row(
@@ -3101,11 +3101,12 @@ async function change(action, id) {
           [
             ['read', 'Leitura'],
             ['coordinate', 'Coordenação'],
+            ['handoff', 'Receber caso'],
           ],
           'read',
         ) +
         note(
-          'Leitura consulta o contexto. Coordenação também registra decisões, reserva tarefas e salva checkpoints.',
+          'Leitura consulta o contexto. Coordenação gerencia tarefas e transfere casos. Receber caso permite consultar e reproduzir somente o caso atribuído, com uma análise da cota por transferência.',
         )
     return modal(
       current ? 'Trocar token' : 'Conectar agente',

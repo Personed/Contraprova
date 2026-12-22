@@ -22,7 +22,7 @@ export async function manageToken(db, ctx, p, b) {
   if (action === 'create') {
     check(!current, 'Agente já cadastrado. Troque ou revogue o token.', 409)
     check((await db.count('mcpAgent', scope(p))) < 100, 'Limite de 100 agentes por projeto.', 409)
-    choice(b.access, ['read', 'coordinate'])
+    choice(b.access, ['read', 'coordinate', 'handoff'])
   } else {
     check(current && current.id === b.id, 'Credencial desatualizada. Atualize o painel.', 409)
     check(b.access === undefined, 'Para mudar o acesso, revogue e emita outro token.')
@@ -70,7 +70,7 @@ export async function authorizeAgent(db, key) {
     record.id !== binding.id ||
     record.digest !== digest ||
     record.agent !== binding.agent ||
-    !['read', 'coordinate'].includes(record.access) ||
+    !['read', 'coordinate', 'handoff'].includes(record.access) ||
     !(Date.parse(record.expiresAt) > (await db.clock()).getTime())
   )
     return null
@@ -78,6 +78,6 @@ export async function authorizeAgent(db, key) {
     workspaceId: project.w,
     projectId: project.id,
     agent: record.agent,
-    role: record.access === 'coordinate' ? 'coordinator' : 'reader',
+    role: { coordinate: 'coordinator', read: 'reader', handoff: 'handoff' }[record.access],
   }
 }

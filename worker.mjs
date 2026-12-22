@@ -106,7 +106,11 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha)
       throw Error('Commit ausente no clone local.')
   const local = env.CP_MODE === 'local-trusted'
+  // A reserva de transferência fixa o número de repetições no orçamento do caso.
+  if (job.handoff) env = { ...env, CP_REPEAT: String(job.handoff.repeat) }
   const { runtime, adapterId, repeat, identity, executor } = execution(env, adapter)
+  if (job.handoff && job.handoff.adapter !== adapterId)
+    throw Error('Adaptador incompatível com a transferência.')
   if (
     job.mask !== undefined &&
     (!executor ||
@@ -387,6 +391,7 @@ export async function work(env, once = false, inspect = false) {
       coverage: 1,
       riskExpansion: 1,
       mergeGroup: 1,
+      handoff: 1,
       ...(image && { replay: 1, replayImage: image, deliveries: 1 }),
       ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],

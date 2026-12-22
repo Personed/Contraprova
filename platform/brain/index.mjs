@@ -1,6 +1,7 @@
 import { choice, line, log, object, requireThat as check } from '../common.mjs'
 import { getProjectContext } from './context.mjs'
 import { readImpact } from '../impact.mjs'
+import { handoffs } from './handoff.mjs'
 import { tasks } from './tasks.mjs'
 import { linkProof } from './proofs.mjs'
 import { memory } from './memory.mjs'
@@ -10,7 +11,7 @@ import { reservations } from './locks.mjs'
 // Identidade resolvida pelo servidor dentro de store.tx. Nunca vem da carga do comando.
 export async function brainFor(db, query, identity) {
   const { workspaceId, projectId, agent, role } = identity
-  choice(role, ['reader', 'coordinator', 'reviewer'])
+  choice(role, ['reader', 'coordinator', 'reviewer', 'handoff'])
   for (const field of [workspaceId, projectId, agent])
     check(line(field, 100) === field, 'Identidade inválida.')
   const project = await db.get('project', workspaceId, projectId)
@@ -48,6 +49,7 @@ export async function brainFor(db, query, identity) {
       const target = [
         projectId,
         result.taskId || result.id,
+        ...(name === 'transferCase' ? [result.holder] : []),
         result.generation,
         result.version ?? result.revision,
       ]
@@ -62,9 +64,11 @@ export async function brainFor(db, query, identity) {
     )
     return result
   }
-  const ctx = { db, projectId, rows, one, agent, role, command }
+  const ctx = { db, project, projectId, rows, one, agent, role, command }
+  if (role === 'handoff') return handoffs(ctx)
   const brain = {
     ...memory(ctx),
+    transferCase: handoffs(ctx).transferCase,
     linkProof: (input) => linkProof(ctx, input),
     ...reservations(ctx),
     ...tasks(ctx),

@@ -130,6 +130,7 @@ export async function createApi(env, options = {}) {
           const key = bearer.match(/^Bearer (cpm_[A-Za-z0-9_-]{43})$/)?.[1]
           const identity = key && (await authorizeAgent(db, key))
           check(identity, 'Token expirado ou inválido.', 401)
+          check(identity.role !== 'handoff', 'Credencial restrita ao caso transferido.', 403)
           p = await db.get('project', identity.workspaceId, identity.projectId)
         } else {
           const ctx = await context(db, auth, w)
