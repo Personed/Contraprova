@@ -18,6 +18,8 @@ O Check **Counter** de uma fila mede a base e o commit integrado criado pelo Git
 
 O serviço confere a assinatura, o repositório e a instalação vinculados, atualiza a leitura das permissões a cada tarefa e usa um token limitado ao repositório. A repetição exige que o aplicativo, o identificador externo, o ID do Check e o SHA correspondam ao lote atual. O autor da solicitação precisa ser uma pessoa com o mesmo ID e login devolvidos pela [consulta de permissão](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user) e acesso de escrita, manutenção ou administração. A repetição autorizada cria uma geração e consome uma análise. Uma reserva ainda em andamento permanece intacta.
 
+Enquanto consulta a permissão, o Counter agrupa cliques do mesmo usuário no mesmo Check. Um pedido sem permissão deixa os demais revisores livres para solicitar a repetição. Se dois revisores autorizados pedirem a mesma repetição, o servidor confere a geração dentro da transação e inicia uma única análise.
+
 ## Conferir a composição
 
 O evento contém a referência temporária `refs/heads/gh-readonly-queue/<base>/…` e os dois SHAs. O servidor lê as referências e consulta as [entradas da fila](https://docs.github.com/en/graphql/reference/pulls#mergequeueentry) por GraphQL. Ele exige uma única correspondência entre `headCommit.oid` e o SHA temporário. Considera as posições contíguas até essa entrada e guarda, na ordem, o identificador de cada entrada, número do PR, autor e revisão. Cada PR precisa estar aberto, pronto para revisão e pertencer ao repositório e à base vinculados. O último é o alvo do comentário da fila.
@@ -26,7 +28,9 @@ O protocolo do executor anuncia `mergeGroup: 1` ao reservar o trabalho. Um execu
 
 Antes de publicar e após enviar um sucesso, o serviço relê a fila e as referências. Confere também a geração, regras, política e resultado registrado. Uma saída ou mudança invalida a reserva e agenda a retirada do Check antigo com `action_required`. Uma resposta tardia só pode atualizar o ID daquela geração. Uma nova entrada, mesmo com o mesmo SHA, exige outra medição. O identificador de entrega é guardado por 30 dias. Um novo aviso da mesma ponta provoca uma conferência que só gasta cota se a composição mudou.
 
-O comentário contém o estado, o prefixo do SHA e o link do Check. A mensagem tem um marcador por instalação, repositório, projeto, PR e tipo de análise. Se o envio perder a resposta, o serviço procura o marcador em comentários do próprio app. As anotações com arquivo e linha seguem na criação do Check, sem copiar o patch. O resumo inicial lista até oito achados. O painel guarda até 40.
+Um push da referência temporária pode chegar atrasado ou depois de uma entrega perdida. Se o SHA anterior do push divergir do registrado, o serviço confere a referência e as entradas da fila, inclusive quando o GitHub recria a referência com o mesmo SHA. Se outro aviso chegar durante a leitura, o serviço descarta a resposta antiga e consulta novamente. Uma composição idêntica mantém o Check e a cota. Quando a referência aponta para outro commit, o Check perde a validade e o novo grupo aguarda o respectivo `checks_requested`.
+
+O comentário contém o estado, o prefixo do SHA e o link do Check. A mensagem tem um marcador por instalação, repositório, projeto, PR e tipo de análise. Se o envio perder a resposta ou o GitHub devolver 404 ao editar um comentário, o serviço procura o marcador em comentários do próprio app. Só recria a mensagem depois de concluir a busca sem encontrar uma cópia do app. Em uma falha temporária de edição, tenta atualizar o mesmo ID. As anotações com arquivo e linha seguem na criação do Check, sem copiar o patch. O resumo inicial lista até oito achados. O painel guarda até 40.
 
 ## Limites e recuperação
 
@@ -46,6 +50,8 @@ node --test --test-concurrency=1 test/merge-queue.test.mjs test/checks.test.mjs
 ```
 
 Para cobrir duas réplicas, configure `CP_TEST_POSTGRES` com um banco descartável com pgvector, como no CI. O ensaio usa entregas assinadas sintéticas. Na primeira composição, duas entregas produzem um Check e um consumo. Após a troca de ponta, o relatório da reserva anterior é recusado. Ao remover e recolocar a mesma ponta, confirme um novo identificador e o Check anterior desatualizado. O ensaio também executa `worker.mjs --once` nos modos serial e distribuído, com um adaptador que só aceita os dois SHAs esperados.
+
+Os testes também simulam a perda do primeiro de dois pushes, a reentrada durante uma consulta GraphQL e pedidos simultâneos de repetição. Para os comentários, simulam a exclusão da mensagem, uma cópia do marcador por outro app, a perda da resposta ao recriar e uma falha HTTP 503 na edição.
 
 ## Reverter
 
