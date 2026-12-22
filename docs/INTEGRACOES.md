@@ -81,6 +81,8 @@ Configure no cliente MCP a URL `https://seu-dominio/mcp` em Streamable HTTP com 
 | Token `cpm_` de leitura | `get_project_context` com regras aprovadas, casos, execuções e memória do projeto |
 | Token `cpm_` de coordenação | Consulta de contexto, registro de decisões e vínculos, tarefas, reservas e checkpoints |
 
+Para [conferir uma entrega na CLI ou no VS Code](v1.4/INSPECAO.md), prefira um token de leitura com validade curta. A rota `GET /api/inspect` aceita tokens de agente do projeto e respeita a expiração e a revogação a cada consulta.
+
 As duas consultas de projeto expõem `ruleRevision` e, nas [medições v2](v1.2/CONTRATOS.md), o campo `contract`. A calculadora `analisar_matriz` continua restrita aos inteiros do formato original.
 
 No painel, abra **Integrações → MCP · Agentes**. O titular pode emitir, trocar e revogar tokens. Cada token de agente exige PostgreSQL com pgvector e tem uma validade própria. Copie o segredo ao emitir. A chave clássica continua limitada à leitura anterior e a credencial do executor é independente do MCP. Consulte o [contrato HTTP e os exemplos de retomada](unificacao/M3.md). As entradas e descrições retornadas podem ser compartilhadas com o assistente conforme as configurações do cliente. Use somente dados apropriados.

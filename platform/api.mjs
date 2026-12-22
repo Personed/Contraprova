@@ -1,4 +1,5 @@
-import { manageToken } from './mcp-tokens.mjs'
+import { authorizeAgent, manageToken } from './mcp-tokens.mjs'
+import { inspectRun, resolveRun } from './inspection.mjs'
 import { readImpact, saveImpact } from './impact.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
@@ -83,6 +84,35 @@ export async function createApi(env, options = {}) {
     const auth = readCookie(cookie) ?? previous ?? ''
     const w = req.headers['x-workspace']
     if (w) line(w, 24, 24)
+    if (action === 'inspect') {
+      check(!post, 'Use GET para inspecionar uma execução.', 405)
+      const params = url.searchParams
+      check(
+        [...params.keys()].every((k) => ['ref', 'p'].includes(k) && params.getAll(k).length === 1),
+        'Parâmetros inválidos.',
+      )
+      const bearer = req.headers.authorization
+      rate('inspect-read:' + hash(bearer ?? auth), 120)
+      return store.tx(async (db) => {
+        let p
+        if (bearer !== undefined) {
+          // Não recorrer à sessão em caso de token inválido ou expirado.
+          check(
+            !params.has('p') && !['x-workspace', 'x-project', 'x-agent'].some((k) => k in req.headers),
+            'Escopo inválido.',
+          )
+          const key = bearer.match(/^Bearer (cpm_[A-Za-z0-9_-]{43})$/)?.[1]
+          const identity = key && (await authorizeAgent(db, key))
+          check(identity, 'Token expirado ou inválido.', 401)
+          p = await db.get('project', identity.workspaceId, identity.projectId)
+        } else {
+          const ctx = await context(db, auth, w)
+          may(ctx, 'viewer')
+          p = await project(db, ctx, line(params.get('p'), 24, 24))
+        }
+        return inspectRun(db, p, await resolveRun(db, p, params.get('ref')))
+      })
+    }
     if (post && action === 'hooks/github') return gh.hook(await body(req, 2500000), req.headers)
     if (post && action === 'hooks/stripe')
       return stripe.hook(await body(req, 1000000), req.headers['stripe-signature'])
@@ -205,9 +235,9 @@ export async function createApi(env, options = {}) {
           const row = await db.get('run', p.id, line(url.searchParams.get('id'), 24))
           check(row, 'Execução inexistente.', 404)
           if (db.runDecisions) row.decisions = await db.runDecisions(p, row)
-          const occurrence = await db.get('occurrence', p.id, row.id)
-          if (occurrence) {
-            const issue = await db.get('finding', p.id, occurrence.issueId)
+          row.inspection = await inspectRun(db, p, row)
+          if (row.inspection.revision.case) {
+            const issue = await db.get('finding', p.id, row.inspection.revision.case)
             if (issue?.lastRun === row.id) row.finding = issue
           }
           if (row.job) {

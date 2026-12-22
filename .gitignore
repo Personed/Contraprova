@@ -18,3 +18,4 @@ coverage/
 *.p12
 *.zip
 /adapters/.build/
+/dist/counter-vscode/

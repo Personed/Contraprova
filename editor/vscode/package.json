@@ -1,0 +1,34 @@
+{
+  "name": "counter-review",
+  "displayName": "Counter • Revisão de entregas",
+  "description": "Compare uma revisão do Counter com a matriz e confira as retiradas no editor.",
+  "publisher": "personed",
+  "version": "0.1.0",
+  "engines": { "vscode": "^1.95.0" },
+  "main": "./extension.cjs",
+  "extensionKind": ["ui"],
+  "categories": ["Testing"],
+  "capabilities": { "untrustedWorkspaces": { "supported": false } },
+  "contributes": {
+    "commands": [
+      { "command": "counter.inspect", "category": "Counter", "title": "Inspecionar entrega" },
+      { "command": "counter.offline", "category": "Counter", "title": "Conferir relatório offline" },
+      { "command": "counter.reproduce", "category": "Counter", "title": "Preparar reprodução", "icon": "$(copy)" },
+      { "command": "counter.openReview", "category": "Counter", "title": "Abrir revisão no painel", "icon": "$(link-external)" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "counter.reproduce", "when": "resourceScheme == counter-inspection", "group": "navigation@1" },
+        { "command": "counter.openReview", "when": "resourceScheme == counter-inspection", "group": "navigation@2" }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "counter.openReview",
+        "key": "ctrl+alt+r",
+        "mac": "cmd+alt+r",
+        "when": "editorTextFocus && resourceScheme == counter-inspection"
+      }
+    ]
+  }
+}

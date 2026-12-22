@@ -56,6 +56,8 @@ Use `--order auto` na CLI para conferir a previsão da matriz com merges sucessi
 
 Em **Planos de reversão**, compare o que acontece ao retirar C e D. Com a entrega **A → B → D → C → E**, retirar D primeiro reabre a falha até a retirada de C. Retirar C primeiro mantém 1.200 tokens. Use `--order ABDCE --rollback DC --rollback CD` para repetir os dois planos.
 
+Para consultar a execução que o Check destacou, abra **Inspecionar na CLI e no VS Code** na revisão. O [guia de inspeção](docs/v1.4/INSPECAO.md) mostra como comparar os planos e preparar uma reprodução pelos commits medidos. Para conferir um relatório baixado sem acessar a rede, use `node cli.mjs inspect --offline relatorio.json --json`.
+
 A tecla `/` abre a busca de telas e regras fora dos campos de texto. No celular, o menu reúne a navegação e a troca de espaço.
 
 ## Quando abrir uma regressão
