@@ -1717,17 +1717,53 @@ function reviewContext(r, s) {
     ${masked.size ? note([...masked].join(' · ') + '. O efeito foi observado nas combinações medidas.', 'warn') : ''}
   </section>`
 }
+function rollbackResults(plans) {
+  if (!plans.length) return ''
+  const path = (order) => [...order].join(' → ')
+  const rows = plans.map((plan) => {
+    const failure = plan.steps.find((step) => step.reopened)
+    const gap = plan.steps.find((step) => step.reason)
+    const best = plan.recommendation
+    const reasons = {
+      irreversible: 'Retirada irreversível',
+      conflict: 'Conflito',
+      blocked: 'Retirada bloqueada',
+      not_merged: 'Sem merge individual',
+      revert: 'Erro de reversão',
+    }
+    const notes = [
+      plan.delivery.status !== 'passed' && 'Entrega sem aprovação',
+      failure && 'Falha ao retirar ' + failure.letter,
+      gap && (reasons[gap.reason] || 'Medição inconclusiva') + ' · ' + gap.letter,
+      plan.status !== 'passed' &&
+        (best
+          ? 'Alternativa · ' + best.order + ' e retirar ' + path(best.rollback)
+          : 'Sem plano aprovado para o mesmo objetivo. Teste uma correção direta.'),
+    ].filter(Boolean)
+    return [
+      h(path(plan.order)),
+      h(path(plan.rollback)),
+      status(plan.status),
+      h(notes.join(' · ') || 'Todas as etapas passaram'),
+    ]
+  })
+  return `<div class="stack rollback-results">
+    <h3>Planos de reversão</h3>
+    <p>O resultado inclui a entrega e cada retirada. As alternativas preservam o conjunto solicitado.</p>
+    ${table(['Entrega', 'Retirar', 'Plano', 'Observação'], rows)}
+  </div>`
+}
 function mergeResults(run) {
   if (!run.report.sequences) return ''
-  const {executed} = orderAnalysis(run.report)
-  const rows = executed.map(sequence => {
-    const blocking = sequence.steps.find(step => step.status !== 'passed')
-    const mask = sequence.steps.find(step => step.maskedBy)
+  const { executed, plans } = orderAnalysis(run.report)
+  const rows = executed.map((sequence) => {
+    const blocking = sequence.steps.find((step) => step.status !== 'passed')
+    const mask = sequence.steps.find((step) => step.maskedBy)
     const notes = [
       blocking && code(blocking.mask) + (blocking.reason === 'conflict' ? ' · conflito' : ''),
       mask && mask.maskedBy + ' mascarou a divergência',
-      sequence.steps.some(step => step.dependency) && 'Diferenças entre ordens',
-      sequence.steps.some(step => step.different) && 'Diferença em relação à matriz',
+      sequence.steps.some((step) => step.dependency) && 'Diferenças entre ordens',
+      sequence.steps.some((step) => step.different) && 'Diferença em relação à matriz',
     ].filter(Boolean)
     return [
       h([...sequence.order].join(' → ')),
@@ -1740,6 +1776,7 @@ function mergeResults(run) {
     <h3>Sequências executadas no Git</h3>
     <p>Resultados declarados no relatório, por risco e tempo local. Cada etapa testa uma cópia do commit integrado. A aprovação da matriz permanece independente.</p>
     ${table(['Ordem', 'Resultado', 'Tempo', 'Observação'], rows)}
+    ${rollbackResults(plans)}
     <a class="link" href="#laboratorio/${pid}/${h(run.id)}">Conferir etapas e commits no laboratório</a>
   </section>`
 }

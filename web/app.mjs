@@ -221,7 +221,7 @@ export function mountLab(root,demo,report=null){
     }
     if(o.firstBad)route(o.firstBad.sequence,'Divergiu')
     if(o.firstGood)route(o.firstGood,'Passou')
-    const {simulated,executed}=orderAnalysis(r)
+    const {simulated,executed,plans}=orderAnalysis(r)
     const menu=$('order-list')
     menu.replaceChildren()
     $('preview-route').replaceChildren()
@@ -237,7 +237,7 @@ export function mountLab(root,demo,report=null){
       if(current)route([...current.order].join(' → '),orderStatus[current.status],$('preview-route'))
       select(selected)
     }
-    buildMerges(executed)
+    buildMerges(executed,plans)
   }
   const orderStatus = {
     passed: 'Passou',
@@ -245,7 +245,7 @@ export function mountLab(root,demo,report=null){
     incomplete: 'Inconclusiva',
     unknown: 'Sem medição',
   }
-  function buildMerges(executed) {
+  function buildMerges(executed, plans) {
     const parent = $('merge-list')
     const proof = $('merge-proof')
     parent.replaceChildren()
@@ -261,12 +261,26 @@ export function mountLab(root,demo,report=null){
         ? 'O relatório registra merges sobre commits fixos e uma medição independente por etapa, incluindo a base. Ordem por resultado, número de divergências e lacunas, depois tempo local. Selecione uma etapa para conferir a evidência.'
         : 'Este relatório contém apenas a matriz. Use --order auto na CLI para medir uma sequência em cópias descartáveis.',
     )
+    $('rollback-section').hidden = !plans.length
+    for (const id of [
+      'rollback-list',
+      'rollback-proof',
+      'rollback-policy',
+      'rollback-summary',
+      'rollback-count',
+    ])
+      $(id).replaceChildren()
+    $('rollback-goal').onchange = null
+    if (!plans.length) $('rollback-goal').replaceChildren()
     if (!executed.length) return
     const entries = new Map()
     const labels = {
       conflict: 'Conflito',
       blocked: 'Não executada',
       merge: 'Erro de merge',
+      revert: 'Erro de reversão',
+      irreversible: 'Irreversível',
+      not_merged: 'Sem merge individual',
       unstable: 'Instável',
       probe: 'Erro de medição',
       timeout: 'Tempo esgotado',
@@ -278,13 +292,10 @@ export function mountLab(root,demo,report=null){
           ? orderStatus[step.status]
           : fmt(step.reading ?? step.value)
     const name = (seq, i) => (i ? [...seq.order.slice(0, i)].join(' → ') : 'Base')
-    function show(id, focus) {
-      const { seq, i } = entries.get(id)
-      const step = seq.steps[i]
-      for (const [key, entry] of entries) entry.link.setAttribute('aria-current', key === id ? 'step' : 'false')
+    function describeStep(proof, heading, step) {
       proof.replaceChildren()
       const title = list(proof, 'div', null, 'row')
-      list(title, 'strong', 'Etapa ' + i + ' · ' + name(seq, i))
+      list(title, 'strong', heading)
       list(title, 'span', orderStatus[step.status], 'merge-state ' + step.status)
       const observed = step.reading ?? step.value
       const desc = step.reason
@@ -300,6 +311,21 @@ export function mountLab(root,demo,report=null){
         )
       if (step.different)
         list(proof, 'p', 'O resultado medido difere do valor usado na simulação.', 'merge-alert')
+      if (step.reopened)
+        list(
+          proof,
+          'p',
+          'A regra falhou ao retirar ' +
+            step.letter +
+            '. O plano continua reprovado mesmo se a próxima etapa passar.',
+          'merge-alert',
+        )
+    }
+    function show(id, focus) {
+      const { seq, i } = entries.get(id)
+      const step = seq.steps[i]
+      for (const [key, entry] of entries) entry.link.setAttribute('aria-current', key === id ? 'step' : 'false')
+      describeStep(proof, 'Etapa ' + i + ' · ' + name(seq, i), step)
       if (step.dependency) {
         const other = entries.get(step.dependency.evidence)
         const message = {
@@ -319,10 +345,14 @@ export function mountLab(root,demo,report=null){
           show(step.dependency.evidence, true)
         }
       }
+      gitDetails(proof, step, focus)
+    }
+    function gitDetails(proof, step, focus) {
       const meta = list(proof, 'dl', null, 'merge-meta')
       for (const [label, value] of [
-        [i ? 'Origem' : 'Base', step.source],
-        ['Commit', step.commit],
+        [step.mask ? 'Origem' : 'Base', step.source],
+        ['Merge alvo', step.target],
+        [step.letter ? 'Reversão' : 'Commit', step.commit],
         ['Árvore', step.tree],
         ['Evidência', step.evidence],
       ]) {
@@ -385,6 +415,120 @@ export function mountLab(root,demo,report=null){
         list(article, 'p', 'Há medições diferentes da simulação.', 'merge-alert')
     }
     show(first || executed[0].steps.at(-1).evidence, false)
+    if (plans.length) buildRollbacks(plans, display, describeStep, gitDetails, show)
+  }
+  function buildRollbacks(plans, display, describeStep, gitDetails, showMerge) {
+    const parent = $('rollback-list')
+    const proof = $('rollback-proof')
+    const menu = $('rollback-goal')
+    const previous = menu.value ? Number(menu.value) : undefined
+    const full = r.rows.length - 1
+    const path = (order) => [...order].join(' → ')
+    const goals = [...new Set(plans.map((plan) => plan.goal))].sort((a, b) => size(b) - size(a) || a - b)
+    menu.replaceChildren()
+    for (const goal of goals) {
+      const label = 'Retirar ' + code(full ^ goal) + ' · ' + (goal ? 'manter ' + code(goal) : 'voltar à base')
+      list(menu, 'option', label).value = String(goal)
+    }
+    menu.value = String(goals.includes(previous) ? previous : goals[0])
+    const fixed = plans[0].irreversible
+    put(
+      'rollback-policy',
+      fixed
+        ? 'Irreversíveis por declaração · ' + [...fixed].join(', ')
+        : 'Nenhuma mudança declarada irreversível.',
+    )
+    function renderGoal() {
+      parent.replaceChildren()
+      const choices = plans.filter((plan) => plan.goal === Number(menu.value))
+      const best = choices[0].recommendation
+      const passed = choices.filter((plan) => plan.status === 'passed').length
+      put('rollback-count', passed + ' de ' + choices.length + ' com aprovação')
+      put(
+        'rollback-summary',
+        best
+          ? 'Plano aprovado · entregar ' + path(best.order) + ' e retirar ' + path(best.rollback) + '.'
+          : 'Sem plano aprovado para esta retirada. Ensaie uma correção direta antes de tentar novamente.',
+      )
+      $('rollback-summary').className = best ? '' : 'merge-alert'
+      const buttons = new Map()
+      function selectWithdrawal(plan, index, focus) {
+        const step = plan.steps[index]
+        for (const [key, button] of buttons)
+          button.setAttribute('aria-current', key === step.evidence ? 'step' : 'false')
+        const heading = 'Entrega ' + plan.order + ' · retirada ' + path(plan.rollback.slice(0, index + 1))
+        describeStep(proof, heading, step)
+        const prior = index ? plan.steps[index - 1] : plan.delivery.steps.at(-1)
+        list(
+          proof,
+          'p',
+          'Etapa anterior · ' +
+            display(prior) +
+            ' · ' +
+            (step.commit ? 'Conjunto medido' : 'Conjunto previsto') +
+            ' · ' +
+            code(step.mask),
+        )
+        gitDetails(proof, step, focus)
+      }
+      let first
+      for (const plan of choices) {
+        const article = list(parent, 'article', null, 'merge-run')
+        const title = list(article, 'div', null, 'row')
+        list(title, 'strong', path(plan.order) + ' · retirar ' + path(plan.rollback))
+        list(
+          title,
+          'span',
+          orderStatus[plan.status] + ' · ' + fmt(plan.elapsedMs) + ' ms',
+          'merge-state ' + plan.status,
+        )
+        const tracks = list(article, 'div', null, 'rollback-tracks')
+        const delivery = list(tracks, 'div', null, 'merge-track')
+        const withdrawal = list(tracks, 'div', null, 'merge-track')
+        function button(parent, step, label, kind) {
+          const el = list(parent, 'button', null, 'plan-step ' + kind + ' ' + step.status)
+          list(el, 'b', label)
+          list(el, 'span', display(step))
+          el.dataset.evidence = step.evidence
+          const action = step.letter
+            ? 'Retirar ' + step.letter
+            : label === 'Base'
+              ? label
+              : 'Integrar ' + label.slice(1)
+          el.setAttribute(
+            'aria-label',
+            action + ' · ' + orderStatus[step.status] + ' · ' + display(step) + '. Ver evidência',
+          )
+          return el
+        }
+        for (const [index, step] of plan.delivery.steps.entries()) {
+          const label = index ? '+' + plan.order[index - 1] : 'Base'
+          button(delivery, step, label, 'delivery-step').onclick = () => showMerge(step.evidence, true)
+        }
+        for (const [index, step] of plan.steps.entries()) {
+          const el = button(withdrawal, step, '−' + step.letter, 'rollback-step')
+          el.onclick = () => selectWithdrawal(plan, index, true)
+          buttons.set(step.evidence, el)
+          if (step.status !== 'passed') first ??= { plan, index }
+          if (step.reopened)
+            list(article, 'p', 'Falha ao retirar ' + step.letter + ' · ' + code(step.mask), 'merge-alert')
+        }
+        if (plan.delivery.status !== 'passed')
+          list(
+            article,
+            'p',
+            'Entrega · ' +
+              orderStatus[plan.delivery.status] +
+              '. Retirada · ' +
+              orderStatus[plan.withdrawal] +
+              '.',
+            'merge-alert',
+          )
+      }
+      selectWithdrawal(first?.plan ?? choices[0], first?.index ?? 0, false)
+    }
+    menu.onchange = renderGoal
+    renderGoal()
   }
   $('alt').onclick=()=>{batch=!batch;render()}
   $('all').onclick=()=>select(selected===r.rows.length-1?0:r.rows.length-1)
