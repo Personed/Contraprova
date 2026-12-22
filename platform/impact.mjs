@@ -66,15 +66,17 @@ export async function saveImpact(db, p, actor, index) {
 
 // As regras seguem a aprovação atual do projeto. Não persistir vínculos que possam ser revogados.
 export async function bindings(db, p) {
-  return (await db.list('rule', p.id, 500))
-    .filter((r) => r.status === 'approved')
-    .map((r) => ({
-      id: r.id,
-      name: r.name,
-      ruleRevision: contractOf(r),
-      test: r.discovery?.test ?? r.input?.test,
-      events: r.contract?.type === 'events' ? r.expected.steps.map((s) => s.name) : [],
-    }))
+  return (await db.list('rule', p.id, 500)).filter((r) => r.status === 'approved').map(ruleBinding)
+}
+
+export function ruleBinding(r) {
+  return {
+    id: r.id,
+    name: r.name,
+    ruleRevision: contractOf(r),
+    test: r.discovery?.test ?? r.input?.test,
+    events: r.contract?.type === 'events' ? r.expected.steps.map((s) => s.name) : [],
+  }
 }
 
 export async function readImpact(db, p, query, { includeFiles = false } = {}) {

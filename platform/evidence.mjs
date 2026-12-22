@@ -276,6 +276,100 @@ async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
   return null
 }
 
+// A consulta histórica recusa a leitura inteira quando o recibo ou a reserva
+// divergem. A classificação vem da matriz, não do resumo armazenado.
+export async function checkedReading(db, p, run, rule, status) {
+  if (
+    !run?.report ||
+    run.scope?.project !== p.id ||
+    run.ruleId !== rule.id ||
+    run.scope.contract !== contractOf(rule) ||
+    run.scope.spec !== hash(p.spec || '') ||
+    run.scope.repo !== (p.github?.repoId ?? null) ||
+    !matchesRule(run.report, rule)
+  )
+    return false
+  try {
+    const result = analyze(run.report)
+    if (result.status !== status || result.unknown.length) return false
+  } catch {
+    return false
+  }
+  if (run.source !== 'worker') return run.source === 'upload' && !rule.incident
+  const job = await db.get('job', p.id, run.job)
+  if (
+    !job?.receipt ||
+    job.invalidated ||
+    job.status !== status ||
+    job.w !== p.w ||
+    job.p !== p.id ||
+    job.id !== run.job ||
+    !job.runs?.includes(run.id) ||
+    job.started !== run.started ||
+    !job.rules?.includes(rule.id) ||
+    job.spec !== run.scope.spec ||
+    job.repoId !== run.scope.repo ||
+    job.base !== run.scope.base ||
+    job.base !== run.report.commits?.[0] ||
+    job.heads?.length !== run.scope.participants.length ||
+    !job.heads.every(
+      (head, i) => head.sha === run.scope.participants[i].sha && head.sha === run.report.commits[i + 1],
+    )
+  )
+    return false
+  if (rule.incident) {
+    const latest = await db.get('incidentAttempt', p.id, incidentAttemptKey(rule.id, job))
+    if (latest && latest.id !== job.id) return false
+  }
+  return true
+}
+
+// Não reabrir nem atualizar um caso ao consultar a correção. Reaplicar os
+// critérios de encerramento na mesma transação da leitura.
+export async function historicalEvidence(db, p, issue, rule) {
+  if (
+    !['open', 'resolved'].includes(issue.status) ||
+    issue.reviewRequired ||
+    issue.scope?.project !== p.id ||
+    issue.scope.spec !== hash(p.spec || '') ||
+    issue.scope.repo !== (p.github?.repoId ?? null) ||
+    issue.scope.contract !== contractOf(rule) ||
+    (issue.protectedBy || issue.ruleId) !== rule.id ||
+    Boolean(issue.incident) !== Boolean(rule.incident)
+  )
+    return null
+  const failure = await db.get('run', p.id, issue.lastRun)
+  const occurrence = await db.get('occurrence', p.id, issue.lastRun)
+  if (
+    !failure ||
+    failure.id !== issue.lastRun ||
+    failure.source !== issue.requiredSource ||
+    occurrence?.issueId !== issue.id ||
+    occurrence.sequence !== issue.sequence ||
+    !(await checkedReading(db, p, failure, rule, 'failed'))
+  )
+    return null
+  if (issue.incident && (await incidentStatus(db, p, issue, rule))) return null
+  if (issue.status === 'open') {
+    const current = await db.get('open', p.id, issue.key)
+    return current?.id === issue.id && current.lastRun === issue.lastRun ? { failure } : null
+  }
+  const proof = await db.get('run', p.id, issue.resolvedBy)
+  const resolution = await db.get('resolution', p.id, issue.id)
+  if (
+    !proof ||
+    proof.id !== issue.resolution?.runId ||
+    proof.id !== resolution?.runId ||
+    issue.resolution.sequence !== issue.sequence ||
+    issue.resolution.ruleId !== rule.id ||
+    !(await checkedReading(db, p, proof, rule, 'passed'))
+  )
+    return null
+  const context = { issue: { ...issue, status: 'open' }, rule, successors: new Map() }
+  if ((await assess(db, p, context, proof)).reason) return null
+  return { failure, proof }
+}
+
 export async function candidates(db, p, query) {
   const context = await caseAndRule(db, p, query.get('issueId'))
   const { issue } = context

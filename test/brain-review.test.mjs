@@ -116,10 +116,28 @@ test('#57 · importação é hipótese e não sobrevive a mudança de escopo, re
   await index(f, [], ref('c'), sha, [spec], [files[0]])
   assert.deepEqual((await get(f, { sha: ref('c') })).items, [])
   await get(f, { file: spec, sha: ref('c') }, 404)
-  await f.api.store.tx((db) => db.put('project', f.p.w, f.p.id, { ...f.p, spec: 'Outra política' }))
+  await f.action('settings', { spec: 'Outra política' })
   assert.equal((await get(f)).items[0].evidence, undefined)
   await f.action('decide', { ruleId: r.id, status: 'archived' })
   assert.deepEqual((await get(f)).items, [])
+})
+
+test('#57 · teste alterado não herda o veredito e um vínculo incerto continua como hipótese', async (t) => {
+  const { f } = await setup(t)
+  const changed = source(spec, files[1].facts, ref('d'))
+  await index(f, [changed], ref('c'), sha, [], [files[0], changed])
+  const [item] = (await get(f, { sha: ref('c') })).items
+  assert.equal(item.kind, 'hypothesis')
+  assert.equal(item.evidence, undefined)
+  const lazy = source('slow.test.js', [['lazy', './' + file, 1]], ref('a'))
+  await index(f, [lazy], ref('d'), sha, [], [...files, lazy])
+  const r = await approve(f, 'Assíncrono', lazy.path)
+  const measure = await worker(f)
+  await measure(r, false, ref('a'), ref('d'))
+  const uncertain = (await get(f, { sha: ref('d') })).items.find((x) => x.ruleId === r.id)
+  assert.equal(uncertain.source.uncertain, true)
+  assert.equal(uncertain.kind, 'hypothesis')
+  assert.ok(uncertain.evidence.failure.runId)
 })
 
 test('#57 · revisões e organizações distintas não compartilham sugestões nem identificadores', async (t) => {
@@ -217,28 +235,47 @@ test(
     assert.deepEqual((await current()).memory.items, [])
   },
 )
-// Cada arquivo tem três regras vinculadas a testes igualmente próximos. O rótulo
-// indica qual regra reproduziu a regressão. Variar a posição evita favorecer a ordem alfabética.
+test('#57 · decisão sem regressão só aparece com a prova vigente e revisão compatível', pgOnly, async (t) => {
+  const f = await mcpSite(t)
+  await index(f)
+  const measure = await worker(f)
+  const r = await approve(f)
+  const pass = await measure(r, true)
+  const write = client(f.root, (await f.create('coordenador')).key)
+  const proof = { ruleId: r.id, ruleRevision: contractOf(r), runId: pass.id, runRevision: pass.started }
+  await write.tool('register_decision', { key: '1', text: 'Critério da equipe', proof })
+  const first = (await get(f)).items[0]
+  assert.equal(first.evidence.proof.runId, pass.id)
+  assert.equal(first.evidence.decisions[0].kind, 'hypothesis')
+  assert.equal(first.evidence.decisions[0].text, 'Critério da equipe')
+  await f.api.store.tx((db) => db.remove('run', f.p.id, pass.id))
+  assert.equal((await get(f)).items[0].evidence, undefined)
+})
+
+// Arquivo, três candidatas à mesma distância, rótulo da revisão e falha anterior.
+// Frete mudou de problema. Moeda não tem histórico. O rótulo não entra no índice.
 const corpus = [
-  ['saldo', 'Ajuste', 'Debito', 'Estorno', 'Debito'],
-  ['assinatura', 'Cancelamento', 'Plano', 'Renovação', 'Renovação'],
-  ['estoque', 'Baixa', 'Compra', 'Reserva', 'Baixa'],
-  ['rota', 'Destino', 'Origem', 'Parada', 'Parada'],
-  ['pedido', 'Envio', 'Entrega', 'Rastreio', 'Envio'],
-  ['acesso', 'Convite', 'Papel', 'Revogação', 'Papel'],
+  ['saldo', 'Ajuste', 'Débito', 'Estorno', 'Débito', 'Débito'],
+  ['assinatura', 'Cancelamento', 'Plano', 'Renovação', 'Renovação', 'Renovação'],
+  ['estoque', 'Baixa', 'Compra', 'Reserva', 'Baixa', 'Baixa'],
+  ['rota', 'Destino', 'Origem', 'Parada', 'Parada', 'Parada'],
+  ['pedido', 'Envio', 'Entrega', 'Rastreio', 'Envio', 'Envio'],
+  ['acesso', 'Convite', 'Papel', 'Revogação', 'Papel', 'Papel'],
+  ['frete', 'Bairro', 'Distância', 'Taxa', 'Bairro', 'Taxa'],
+  ['moeda', 'Câmbio', 'Cotação', 'Tarifa', 'Cotação', null],
 ]
 test('#57 · corpus rotulado compara acerto no primeiro lugar e posição recíproca com e sem histórico', async (t) => {
   const f = await site(t)
   const execute = await worker(f)
   const graph = []
-  for (const [part, a, b, c, label] of corpus) {
+  for (const [part, a, b, c, , prior] of corpus) {
     const path = part + '.js'
     graph.push(source(path))
     for (const [i, name] of [a, b, c].entries()) {
       const testFile = part + i + '.test.js'
       graph.push(source(testFile, [['import', './' + path, 1]]))
       const r = await approve(f, name, testFile)
-      if (name === label) await execute(r)
+      if (name === prior) await execute(r)
     }
   }
   await index(f, graph)
@@ -258,6 +295,6 @@ test('#57 · corpus rotulado compara acerto no primeiro lugar e posição recíp
     const mrr = ranks.reduce((sum, n) => sum + 1 / n, 0) / ranks.length
     t.diagnostic(JSON.stringify({ history, ranks, hits, total: ranks.length, mrr: +mrr.toFixed(3) }))
     assert.equal(hits, history ? 6 : 2)
-    assert.equal(+mrr.toFixed(3), history ? 1 : 0.611)
+    assert.equal(+mrr.toFixed(3), history ? 0.875 : 0.583)
   }
 })

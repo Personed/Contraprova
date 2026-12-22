@@ -4,6 +4,7 @@ import { readImpact } from '../impact.mjs'
 import { tasks } from './tasks.mjs'
 import { linkProof } from './proofs.mjs'
 import { memory } from './memory.mjs'
+import { reviewMemory } from './review.mjs'
 import { reservations } from './locks.mjs'
 
 // Identidade resolvida pelo servidor dentro de store.tx. Nunca vem da carga do comando.
@@ -70,8 +71,13 @@ export async function brainFor(db, query, identity) {
   }
   return {
     ...brain,
-    getProjectContext: (input) =>
-      getProjectContext(
+    getProjectContext: async (input) => {
+      if (input.memory !== undefined) {
+        check(Object.keys(input).length === 1, 'Consulte a memória de revisão separadamente.')
+        const result = await reviewMemory(db, project, input.memory)
+        return { memory: result, page: { truncated: { memory: result.truncated } } }
+      }
+      return getProjectContext(
         {
           project,
           rows,
@@ -80,6 +86,7 @@ export async function brainFor(db, query, identity) {
           getImpact: (query) => readImpact(db, project, query),
         },
         input,
-      ),
+      )
+    },
   }
 }
