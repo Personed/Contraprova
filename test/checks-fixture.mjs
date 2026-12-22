@@ -41,6 +41,8 @@ export async function fixture(t, store) {
   const fetcher = async (url, options) => {
     const path = new URL(url).pathname
     calls.push([options.method, path])
+    const custom = await remote.respond?.(path, options)
+    if (custom) return custom
     if (path.endsWith('/installation'))
       return reply({
         id: 2,
@@ -101,9 +103,10 @@ export async function fixture(t, store) {
   const { id: ruleId } = await action('rule', rule)
   await action('decide', { ruleId, status: 'approved' })
   const { key } = await action('key')
-  const send = (type, body) =>
+  const send = (type, body, delivery) =>
     owner.request('hooks/github', body, 200, {
       'x-github-event': type,
+      ...(delivery && { 'x-github-delivery': delivery }),
       'x-hub-signature-256':
         'sha256=' + createHmac('sha256', secret).update(JSON.stringify(body)).digest('hex'),
     })
@@ -127,7 +130,7 @@ export async function fixture(t, store) {
       rule: rule.name,
       unit: rule.unit,
       expected: 1200,
-      branches: job.heads.map((h) => 'PR ' + h.pr),
+      branches: job.heads.map((h) => (h.members ? 'Fila de merge' : 'PR ' + h.pr)),
       commits: [job.base, ...job.heads.map((h) => h.sha)],
       rows: Array.from({ length: 2 ** job.heads.length }, (_, mask) => ({
         mask,
@@ -154,6 +157,7 @@ export async function fixture(t, store) {
     checks,
     prs,
     fetcher,
+    send,
     move,
     push,
     pull,

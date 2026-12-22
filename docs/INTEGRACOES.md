@@ -10,6 +10,8 @@ O núcleo funciona sem credenciais externas. As variáveis ficam no ambiente pri
 4. Instale o app apenas nos repositórios escolhidos. Em **Integrações**, copie o código exclusivo do projeto para `.counter/connect.txt` na branch padrão do repositório escolhido. Faça commit por seu fluxo normal. Informe `proprietário/repositório` e confirme. O arquivo pode ser removido após a verificação.
 5. Cadastre uma regra, aprove-a e vincule o [executor](EXECUTOR.md). Abra um PR interno, em estado pronto para revisão, mirando a base configurada. Verifique **Auditoria**, **Executor** e o Check **Counter** no GitHub. Exigir o Check para merge é uma configuração à parte nas regras do repositório.
 
+Para avaliar um grupo de merge, atualizar comentários no PR ou permitir novas execuções pelo GitHub, consulte as [permissões e os eventos por recurso](v1.4/FILA.md). O diagnóstico em **Integrações** indica quais recursos a instalação autoriza.
+
 ### Atualizar o vínculo
 
 Repositórios já conectados mantêm o vínculo. Se uma conexão estiver em andamento, o serviço só consulta o arquivo anterior quando o GitHub retorna 404 para `.counter/connect.txt`. Um código incorreto no caminho novo interrompe a verificação.

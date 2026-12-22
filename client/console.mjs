@@ -731,7 +731,7 @@ function queueList() {
         'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
         date(j.at) +
           ' · ' +
-          j.heads.map((x) => (x.pr ? '#' + x.pr : h(x.sha.slice(0, 7)))).join(' + ') +
+          j.heads.map((x) => (x.pr ? '#' + x.pr : (x.members ? 'Fila · ' : '') + h(x.sha.slice(0, 7)))).join(' + ') +
           (j.coverage
             ? '<br>' +
               h(coverageModes[j.coverage.mode]) +
@@ -747,7 +747,7 @@ function queueList() {
           (j.note ? '<br><span class="check-note">' + h(j.note) + '</span>' : ''),
         (j.invalidated
           ? tag('Desatualizado', 'warn')
-          : j.checks?.policy?.checkScope === 'individual' && j.status === 'passed'
+          : !j.checks?.group && j.checks?.policy?.checkScope === 'individual' && j.status === 'passed'
             ? tag('PR individual aprovado', 'good')
             : status(j.status)) +
           (j.runs?.length ? link('run', 'Ver ensaio', j.highlight || j.runs[0]) : '') +
@@ -1075,7 +1075,7 @@ function reviews() {
      ${r.blockingOmitted ? note('Cobertura incompleta · ' + r.blockingOmitted + ' pendentes de análise.', 'bad') : ''}
      ${r.scopeDescription ? '<p class="check-note">' + h(r.scopeDescription) + '</p>' : ''}
      ${selectionDetails(r)}
-     ${r.heads ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}
+     ${r.heads && !r.group ? '<small>Branches na análise · ' + r.heads.map((x) => '#' + x.pr + ' ' + h(x.agent)).join(' · ') + '</small>' : ''}
      ${alerts ? `<div class="findings">${alerts}<p hidden>Nenhum alerta deste nível na amostra.</p></div>` : '<p>Nenhum sinal detectado no conteúdo examinado.</p>'}
      ${r.total > 40 ? '<p>Mostrando 40 de ' + r.total + ' alertas.</p>' : ''}</div>`,
         `<small>${date(r.at)}</small>`,
@@ -1972,7 +1972,7 @@ function showRun(r) {
    ])}${reference}${s.pending.length ? note(pendingText(s.pending), 'warn') : ''}
    ${profileReview(report, sample)}
    ${reviewContext(r, s)}
-   ${r.check ? '<details open><summary>Check do PR #' + h(r.pr) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
+   ${r.check ? '<details open><summary>' + (r.check.group ? 'Check da fila · ' + h(r.check.group.slice(0,12)) : 'Check do PR #' + h(r.pr)) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
    <section class="matrix-results stack"><div class="between"><h3>${s.skipped?.length ? 'Estados da matriz' : 'Combinações medidas'}</h3>${segments('Combinações', options, options[0][0])}</div>
    ${table(
      ['Combinação', 'Valor medido', s.metrics ? 'Diferença vs. base' : 'Diferença', 'Resultado'],
@@ -2518,7 +2518,10 @@ async function change(action, id) {
         ' · ' +
         result.base +
         ' · ' +
-        result.sha.slice(0, 12)
+        result.sha.slice(0, 12) +
+        ' · Fila de merge ' + (result.mergeQueue ? 'habilitada' : 'sem permissão ou assinatura') +
+        ' · Comentários ' + (result.comments ? 'habilitados' : 'sem escrita') +
+        ' · Repetição ' + (result.repeat ? 'habilitada' : 'sem assinatura de Check run')
     } catch (error) {
       target.textContent = error.message
     }

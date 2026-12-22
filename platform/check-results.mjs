@@ -1,6 +1,6 @@
 // O alvo é identificado pelo número de PR, não pelo nome da branch ou do agente.
-export function judgeCheck(summary, { pr, heads, policy }) {
-  const index = heads.findIndex((h) => h.pr === pr)
+export function judgeCheck(summary, { pr, heads, policy, group }) {
+  const index = group ? 0 : heads.findIndex((h) => h.pr === pr)
   if (index < 0 || 2 ** heads.length !== summary.count) throw Error('Alvo ou cobertura incompatível.')
   const mask = 1 << index
   const individual = summary.status.endsWith('-base')
@@ -14,7 +14,7 @@ export function judgeCheck(summary, { pr, heads, policy }) {
   const others = summary.minimal.filter((m) => !(m & mask))
   const blocked =
     Boolean(summary.skipped?.length) ||
-    (policy.checkScope === 'individual' ? individual !== 'passed' : summary.status !== 'passed')
+    (!group && policy.checkScope === 'individual' ? individual !== 'passed' : summary.status !== 'passed')
   return { individual, involving, others, blocked }
 }
 
@@ -64,7 +64,15 @@ export function scopeDescription({
   audit,
   selection,
   coverage: plan,
+  group,
 }) {
+  if (group)
+    return [
+      'Fila de merge · ' + group.sha.slice(0, 12) + ' · base ' + ref + ' @ ' + base.slice(0, 12),
+      'Grupo obrigatório · ' +
+        heads[0].members.map((m) => '#' + m.pr + ' @ ' + m.sha.slice(0, 12)).join(' + '),
+      'Comparação da base com o commit integrado da fila.' + (audit ? ' ' + audit.trim() : ''),
+    ].join('\n')
   const individual = policy.checkScope === 'individual'
   const participants = heads.map(
     (h) => '#' + h.pr + (h.pr === pr || !individual ? ' obrigatório' : ' exploratório'),
@@ -109,6 +117,19 @@ const outcomes = {
   passed: 'passou',
 }
 export function resultDescription(name, summary, checks, decision) {
+  if (checks.group)
+    return (
+      name +
+      ' · fila ' +
+      checks.group.sha.slice(0, 12) +
+      ' · ' +
+      outcomes[summary.status] +
+      ' · ' +
+      summary.passed +
+      '/' +
+      summary.count +
+      ' estados aprovados'
+    )
   const group = (mask) =>
     checks.heads
       .filter((_, i) => mask & (1 << i))

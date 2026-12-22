@@ -210,10 +210,15 @@ export async function createApi(env, options = {}) {
             const issue = await db.get('finding', p.id, occurrence.issueId)
             if (issue?.lastRun === row.id) row.finding = issue
           }
-          if (row.job && row.pr) {
+          if (row.job) {
             const job = await db.get('job', p.id, row.job)
             if (job?.checks && job.runs?.includes(row.id))
-              row.check = { status: job.status, invalidated: job.invalidated, note: job.note }
+              row.check = {
+                status: job.status,
+                invalidated: job.invalidated,
+                note: job.note,
+                ...(job.checks.group && { group: job.checks.group.sha }),
+              }
           }
           return row
         }

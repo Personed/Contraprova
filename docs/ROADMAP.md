@@ -57,7 +57,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | --- | --- |
 | [#49](https://github.com/Personed/Counter/issues/49) Distinguir ordens simuladas de sequências de merge executadas · [Ensaio e evidências](v1.4/SEQUENCIAS.md) | [#47](https://github.com/Personed/Counter/issues/47), [#41](https://github.com/Personed/Counter/issues/41) |
 | [#50](https://github.com/Personed/Counter/issues/50) Ensaiar reversões parciais e comparar planos de entrega · [Retiradas e limites](v1.4/REVERSOES.md) | [#49](https://github.com/Personed/Counter/issues/49) |
-| [#51](https://github.com/Personed/Counter/issues/51) Integrar a fila de merge do GitHub e ações de revisão | [#49](https://github.com/Personed/Counter/issues/49), [#46](https://github.com/Personed/Counter/issues/46) |
+| [#51](https://github.com/Personed/Counter/issues/51) Integrar a fila de merge do GitHub e ações de revisão · [Fila e revisão](v1.4/FILA.md) | [#49](https://github.com/Personed/Counter/issues/49), [#46](https://github.com/Personed/Counter/issues/46) |
 | [#52](https://github.com/Personed/Counter/issues/52) Levar a comparação de entregas ao editor e à CLI | [#51](https://github.com/Personed/Counter/issues/51), [#50](https://github.com/Personed/Counter/issues/50) |
 
 ## [v1.5 · Incidentes e reprodução com estado](https://github.com/Personed/Counter/milestone/11)
