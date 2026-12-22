@@ -17,7 +17,7 @@ const itemSchema = [
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
 ]
 // O marcador preserva a ordem de entrada mesmo após uma renovação.
-export function queueQuery(pg) {
+export function queueQuery(pg, allowReplay = true) {
   const field = (name) => (pg ? "(j.body::json->>'" + name + "')" : "json_extract(j.body,'$." + name + "')")
   // Buscar pelo índice primário antes de decodificar o JSON. Sem LIMIT interno,
   // o otimizador pode materializar todos os trabalhos para filtrar uma única reserva.
@@ -28,6 +28,7 @@ export function queueQuery(pg) {
   return `SELECT q.stamp,j.body FROM cp_items q
     ${join}
     WHERE q.kind='queue' AND q.scope=$1
+      ${allowReplay ? '' : 'AND ' + field('replay') + ' IS NULL'}
       AND ${field('status')} IN ('waiting','running')
       AND COALESCE(CAST(${field('until')} AS bigint),0) <= $2
     ORDER BY q.stamp,q.id LIMIT 1`
@@ -35,9 +36,9 @@ export function queueQuery(pg) {
 function repo(query, pg) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
-    async nextQueued(scope, at) {
+    async nextQueued(scope, at, allowReplay = true) {
       const start = performance.now()
-      const [row] = await rows(queueQuery(pg), [scope, at])
+      const [row] = await rows(queueQuery(pg, allowReplay), [scope, at])
       if (!row) return null
       return {
         job: JSON.parse(row.body),
@@ -180,6 +181,9 @@ function repo(query, pg) {
     },
     async clean(k, before) {
       await query('DELETE FROM cp_items WHERE kind=$1 AND stamp < $2', [k, before])
+    },
+    async expiredReplaySources(at) {
+      return rows("DELETE FROM cp_items WHERE kind='replaySource' AND stamp <= $1 RETURNING scope,id", [at])
     },
   }
 }

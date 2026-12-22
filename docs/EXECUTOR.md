@@ -46,6 +46,7 @@ git -C demo-git rev-parse main stream router ledger-fix batch model
 | `CP_DOCKER_IMAGE` | Imagem local, padrão `node:24-alpine`. Para uso contínuo, fixe uma imagem revisada por digest |
 | `CP_GITHUB_REPO` | Para trabalhos de PR, nome exato do repositório autorizado no formato `proprietário/repositório` |
 | `CP_DISTRIBUTE` | Use `1` em todos os executores do projeto para reservar um estado de cada vez |
+| `CP_REPLAY` | Use `1` para habilitar a [reprodução de incidentes com estado](v1.5/REPRODUCAO.md). Exige Docker local e a imagem `pgvector/pgvector:pg17`. O padrão é desativado. |
 | `CP_ARTIFACT_DIR` | Diretório privado fora do clone. Sem esse caminho o cache fica desligado |
 | `CP_ARTIFACT_TTL_SECONDS`, `CP_ARTIFACT_MAX_BYTES` | Validade e teto dos pacotes Git por projeto e servidor. Padrões de uma hora e 128 MiB |
 | `CP_AUTHORS` | Para PRs, logins confiáveis separados por vírgula. Qualquer autor do lote fora da lista interrompe o trabalho |

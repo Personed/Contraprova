@@ -505,3 +505,79 @@ test('Execução local · #48 · o pacote do executor reaproveita objetos Git se
   }
   assert.equal((await f.state()).usage, 2)
 })
+
+if (process.env.CP_TEST_DOCKER === '1')
+  test('Execução local · #54 · ZIP do worker reproduz o incidente e remove o PostgreSQL até no timeout', async (t) => {
+    const { execFileSync } = await import('node:child_process')
+    const { distributions } = await import('../scripts/dist.mjs')
+    const home = mkdtempSync(join(tmpdir(), 'counter-replay-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const { worker } = distributions(home)
+    execFileSync('unzip', ['-q', worker.file, '-d', home])
+    const f = await site(t)
+    const channel = await f.action('incident-source', { source: 'datadog', action: 'create' })
+    const event = await fetch(f.root + channel.path, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + channel.key, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: '10054', transition: 'Triggered', timestamp: String(Date.now()) }),
+    })
+    assert.equal(event.status, 200)
+    const [incident] = (await f.owner.request('incidents?p=' + f.p.id)).items
+    const { key } = await f.action('key')
+    const env = {
+      ...process.env,
+      CP_MODE: 'docker',
+      CP_REPLAY: '1',
+      CP_KEY: key,
+      CP_URL: f.root,
+      CP_REPO: home,
+      CP_ADAPTER: join(home, 'example/adapter.mjs'),
+    }
+    const docker = (args) => execFileSync('docker', args, { encoding: 'utf8' }).trim()
+    const { runEphemeral, replayImage } = await import(pathToFileURL(join(home, 'lib/replay-postgres.mjs')))
+    const image = replayImage()
+    const containers = () => docker(['ps', '-aq', '--filter', 'name=counter-replay-'])
+    const initial = containers()
+    assert.throws(
+      () => runEphemeral('SELECT pg_sleep(30);', image, { timeoutMs: 4000 }),
+      (e) => e.code === 'timeout',
+    )
+    assert.equal(containers(), initial)
+    for (const column of ['c3', 'c2']) {
+      const plan = {
+        format: 'counter/replay/1',
+        kind: 'synthetic',
+        tables: [{ table: 't1', columns: ['c1'], rows: [[1]] }],
+        migrations: [
+          {
+            up: [{ op: 'add', table: 't1', column, value: 'clock' }],
+            down: [{ op: 'drop', table: 't1', column }],
+          },
+        ],
+        probe: { table: 't1', column: 'c2', expected: ['clock'] },
+      }
+      const source = await f.action('replay-source', {
+        action: 'authorize',
+        confirmed: true,
+        incident: incident.id,
+        plan,
+      })
+      const job = await f.action('replay', {
+        sourceId: source.id,
+        revision: source.revision,
+        requestId: 'zip-replay-' + column,
+      })
+      const run = promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
+        cwd: home,
+        env,
+        timeout: 80000,
+      })
+      if (column === 'c3') await assert.rejects(run, (e) => e.code === 1)
+      else await run
+      const result = (await f.state()).jobs.find((j) => j.id === job.id)
+      assert.equal(result.status, column === 'c3' ? 'failed' : 'passed')
+      assert.equal(result.replayResult.probe, column === 'c3' ? 'missing_column' : 'match')
+      assert.equal(result.replayResult.repetitions, 2)
+      assert.equal(containers(), initial)
+    }
+  })

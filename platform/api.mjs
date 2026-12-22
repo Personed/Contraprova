@@ -3,6 +3,7 @@ import { inspectRun, resolveRun } from './inspection.mjs'
 import { readImpact, saveImpact } from './impact.mjs'
 import { expireIncidents, incidentPage, manageSource, receiveIncidents } from './incidents.mjs'
 import { incidentBytes } from '../lib/incidents.mjs'
+import { manageReplay, scheduleReplay } from './replay.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
@@ -191,7 +192,7 @@ export async function createApi(env, options = {}) {
         })
         return { protocol: 1, base: p.base, repo: p.github?.repo ?? null, project: p.id, sha: remote?.sha }
       }
-      return store.tx((db) => runner(db, key, action.split('/')[1], b))
+      return store.tx((db) => runner(db, key, action.split('/')[1], b, env))
     }
     if (!post && action === 'session') {
       return store.tx(async (db) => {
@@ -315,6 +316,10 @@ export async function createApi(env, options = {}) {
       may(ctx)
       const p = await project(db, ctx, pid)
       switch (action) {
+        case 'replay-source':
+          return manageReplay(db, ctx, p, b, env)
+        case 'replay':
+          return scheduleReplay(db, ctx, p, b)
         case 'incident-source':
           return manageSource(db, ctx, p, b, env)
         case 'impact':

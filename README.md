@@ -86,6 +86,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Reversões parciais](docs/v1.4/REVERSOES.md) | Comparar retiradas para o mesmo objetivo, declarar restrições e examinar os commits de reversão |
 | [Fila de merge do GitHub](docs/v1.4/FILA.md) | Medir o commit integrado, acompanhar o Check e autorizar uma nova análise |
 | [Incidentes de produção](docs/v1.5/INCIDENTES.md) | Filtrar sinais de OpenTelemetry, Sentry, Grafana e Datadog e investigar o deploy e as regras do projeto |
+| [Reprodução com estado](docs/v1.5/REPRODUCAO.md) | Repetir uma hipótese de esquema e conferir a volta das migrações em PostgreSQL descartável |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação
