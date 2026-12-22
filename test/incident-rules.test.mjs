@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { git } from '../lib/runner.mjs'
 import { measureJob } from '../worker.mjs'
 import { analyzeDeliveries } from '../lib/deliveries.mjs'
+import { catalog, format } from '../lib/impact.mjs'
 import { race, late } from './delivery-fixtures.mjs'
 import { site } from './helpers.mjs'
 import { pgOnly, isolatedPostgres } from './postgres.mjs'
@@ -16,15 +17,22 @@ const base = sha('a'),
   broken = sha('b'),
   fixed = sha('c')
 const image = 'sha256:' + 'd'.repeat(64)
-async function fixture(t, env = {}) {
+async function fixture(t, env = {}, deploy) {
   const f = await site(t, { env })
   const { key } = await f.action('key')
+  if (deploy) {
+    const files = [{ path: 'ledger.js', blob: 'a'.repeat(40), facts: [['emit', 'paid', 1]] }]
+    await f.action('impact', {
+      index: { format, base: null, sha: deploy, files, removed: [], catalog: catalog(files) },
+    })
+  }
   const channel = await f.action('incident-source', { source: 'datadog', action: 'create' })
   const response = await fetch(f.root + channel.path, {
     method: 'POST',
     headers: { authorization: 'Bearer ' + channel.key, 'content-type': 'application/json' },
     body: JSON.stringify({
       id: '56',
+      git_sha: deploy,
       transition: 'Triggered',
       timestamp: String(Date.now() - 3000),
       message: 'PRIVADO_56',
@@ -132,6 +140,31 @@ test('#56 · uma falha confirmada gera um único rascunho com a redução e exig
   assert.equal(webhook.incident.cause, 'stale_webhook')
 })
 
+test('#56 · o deploy observado prevalece e só uma falha medida duas vezes protege o caso', async (t) => {
+  const f = await fixture(t, {}, broken)
+  const ref = await f.replay()
+  await f.propose(ref, 409, { broken: fixed })
+  const draft = await f.propose(ref, 200, { broken: undefined })
+  assert.equal(draft.incident.deploy, broken)
+  const rule = await f.approve(draft)
+  await f.measure(rule, fixed, 1, { parents: [base] })
+  await f.measure(rule, broken, 1, { repeat: 1 })
+  await f.measure(rule, broken, 1, { parents: [fixed] })
+  await f.measure(rule, broken, null)
+  assert.equal((await f.state()).openTotal, 0)
+  const bad = await f.measure(rule, broken, 1)
+  const [issue] = (await f.state()).analysis
+  const pass = await f.measure(rule, fixed, 0)
+  await f.resolve(issue, pass, 409, { lastRun: undefined })
+  await f.api.store.tx(async (db) => {
+    const job = await db.get('job', f.p.id, bad.job)
+    await db.put('job', f.p.id, bad.job, { ...job, invalidated: new Date().toISOString() })
+  })
+  assert.equal((await f.proofs(issue)).items.find((x) => x.id === pass.id).reason, 'incident_unconfirmed')
+  await f.resolve(issue, pass)
+  assert.equal((await f.state()).openTotal, 1)
+})
+
 test('#56 · aprovação, prova e descarte conferem a fonte a cada transação', async (t) => {
   const f = await fixture(t)
   const first = await f.replay()
@@ -234,10 +267,12 @@ test('#56 · Git reproduz duas escritas, comprova a correção e reabre após o 
   assert.equal(issue.protectedBy, rule.id)
   const proof = await record(good, correction)
   assert.equal(proof.summary.status, 'passed')
+  const pending = await f.reserve(rule, again, correction)
   const resolved = await f.resolve(issue, proof, 200)
   assert.equal(resolved.status, 'resolved')
   assert.equal(resolved.resolution.incident.broken, bad)
   assert.equal(resolved.resolution.incident.fixed, correction)
+  await f.finish(pending, measureJob(pending, env))
   assert.equal((await f.state()).openTotal, 0)
   await record(correction, again)
   const state = await f.state()
@@ -265,6 +300,8 @@ test('#56 · a regra de migração guarda somente aliases e recusa evidência in
   const failed = { probe: 'missing_column', changed: [1, 1], restored: [true] }
   const f = await fixture(t)
   await f.propose(await f.replay(plan, [failed, { ...failed, probe: 'match' }]), 409)
+  const wrong = { ...failed, changed: [0, 0] }
+  await f.propose(await f.replay(plan, [wrong, wrong]), 409)
   const draft = await f.propose(await f.replay(plan, [failed, failed]))
   assert.equal(draft.incident.cause, 'missing_column')
   assert.match(JSON.stringify(draft.input), /c3/)

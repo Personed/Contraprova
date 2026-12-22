@@ -4,6 +4,7 @@ import { readImpact, saveImpact } from './impact.mjs'
 import { expireIncidents, incidentPage, manageSource, receiveIncidents } from './incidents.mjs'
 import { incidentBytes } from '../lib/incidents.mjs'
 import { manageReplay, scheduleReplay } from './replay.mjs'
+import { proposeIncident } from './incident-rules.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
@@ -316,6 +317,8 @@ export async function createApi(env, options = {}) {
       may(ctx)
       const p = await project(db, ctx, pid)
       switch (action) {
+        case 'incident-rule':
+          return proposeIncident(db, ctx, p, b, env, createRule)
         case 'replay-source':
           return manageReplay(db, ctx, p, b, env)
         case 'replay':

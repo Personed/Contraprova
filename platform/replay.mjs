@@ -136,18 +136,24 @@ export async function scheduleReplay(db, ctx, p, b) {
 
 // Nenhuma cópia do plano no trabalho, no histórico ou nos recibos. Revalidar a
 // fonte em cada reserva, renovação e entrega, inclusive após a troca de executor.
-export async function readReplay(db, p, job, env) {
+export async function replaySource(db, p, job) {
   if (job.w !== p.w || job.p !== p.id) return null
   const source = await db.get('replaySource', scope(p), job.replay.id)
   if (!(await active(db, p, source, await time(db))) || source.revision !== job.replay.revision) return null
+  return source
+}
+
+export async function readReplay(db, p, job, env) {
+  const source = await replaySource(db, p, job)
+  if (!source) return null
   const plan = JSON.parse(decrypt(env.ENCRYPTION_KEY, aad(p, source), source.encrypted))
   check(replayRevision(source, plan) === job.replay.revision, 'Versão da fonte inválida.', 409)
   return { ...metadata(source), plan }
 }
 
-// Uma aprovação precisa ser coerente também com a fonte autorizada. A projeção
+// Uma aprovação ou proposta precisa ser coerente com a fonte autorizada. A projeção
 // independente só interpreta as quatro operações fechadas, sem executar SQL na API.
-function confirms(plan, changed) {
+export function confirmsMigration(plan, { changed, probe, restored }) {
   const rows = new Map(
     plan.tables.map(({ table, columns, rows }) => [
       table,
@@ -178,10 +184,14 @@ function confirms(plan, changed) {
     if (!apply(migration.up)) return false
   }
   const { table, column, expected } = plan.probe
-  if (!rows.get(table).every((row, i) => row[column] === expected[i])) return false
-  for (const migration of plan.migrations.toReversed()) {
+  const items = rows.get(table)
+  const observed = !Object.hasOwn(items[0], column)
+    ? 'missing_column'
+    : items.every((row, i) => row[column] === expected[i]) ? 'match' : 'mismatch'
+  if (observed !== probe) return false
+  for (const [i, migration] of plan.migrations.toReversed().entries()) {
     const original = history.pop()
-    if (!apply(migration.down) || previous.some((value, i) => value !== original[i])) return false
+    if (!apply(migration.down) || previous.every((value, j) => value === original[j]) !== restored[i]) return false
   }
   return true
 }
@@ -264,7 +274,7 @@ export function judgeReplay(plan, trials) {
     }
   const { probe, restored } = reports[0]
   const reversible = restored.every(Boolean)
-  if (probe === 'match' && reversible) check(confirms(plan, reports[0].changed), invalid, 422)
+  if (probe === 'match' && reversible) check(confirmsMigration(plan, reports[0]), invalid, 422)
   const note = {
     match: 'Consulta confirmada.',
     mismatch: 'Valores divergentes.',
