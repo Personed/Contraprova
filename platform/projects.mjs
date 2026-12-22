@@ -1,4 +1,5 @@
 import { enabled, offers, paused } from './stripe-catalog.mjs'
+import { repairView, stopRepairs } from './repairs.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
 import { changePolicy, policyOf, same } from './checks.mjs'
 import { incidentActive, incidentOccurrence } from './incident-rules.mjs'
@@ -99,6 +100,8 @@ export async function state(db, ctx, pid, env) {
   return {
     ...out,
     current: cleanProject(p),
+    repair:
+      role === 'owner' && db.brain && p.github ? await repairView(db, p, env.ENCRYPTION_KEY) : undefined,
     mcpTokens: role === 'owner' && db.brain ? await projectTokens(db, p) : undefined,
     proof: role === 'owner' && !p.github ? p.proof : undefined,
     rules: await db.list('rule', p.id, 500),
@@ -153,6 +156,7 @@ export async function configure(db, ctx, p, b, env) {
   const previous = policyOf(p)
   if (b.name) p.name = line(b.name, 65)
   if (b.base) {
+    if (p.base !== b.base) await stopRepairs(db, p, ctx.actor)
     p.base = line(b.base, 70)
     check(/^[\w][\w.-]*(?:\/[\w.-]+)*$/.test(p.base) && !p.base.includes('..'), 'Branch base inválida.')
   }

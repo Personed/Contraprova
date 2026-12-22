@@ -1,3 +1,4 @@
+import { currentJob } from '../checks.mjs'
 import { id, integer, line, log, requireThat as check } from '../common.mjs'
 import { contractOf, historicalEvidence } from '../evidence.mjs'
 import { isCommit } from '../../lib/inspection.mjs'
@@ -67,6 +68,7 @@ async function minimum({ db, project: p }, proof) {
     heads,
     repeat,
     states: 2 ** heads.length,
+    sourceJob: job.id,
     adapter: failure.scope.adapter,
     expiresAt: issue.incident?.expiresAt,
   }
@@ -294,6 +296,16 @@ export function handoffs(ctx) {
     return { status: 'released' }
   }
 
+  async function proposalSource(uri) {
+    const record = await current(uri)
+    if (!record?.item.jobId) return
+    const job = await db.get('job', p.id, record.item.jobId)
+    if (job?.handoff?.verdict !== 'reproduced' || job.handoff.uri !== uri || job.handoff.agent !== agent)
+      return
+    const original = await db.get('job', p.id, record.plan.sourceJob)
+    if (await currentJob(db, p, original)) return record
+  }
+
   async function validJob(job) {
     const record = await current(job.handoff.uri)
     return (
@@ -311,6 +323,6 @@ export function handoffs(ctx) {
   }
 
   return ctx.role === 'handoff'
-    ? { listCases, readCase, reproduceCase, releaseCase, validJob }
+    ? { listCases, readCase, reproduceCase, releaseCase, validJob, proposalSource }
     : { transferCase }
 }

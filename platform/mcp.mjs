@@ -2,6 +2,7 @@ import { dispatch } from '../lib/agent.mjs'
 import { id, Problem, requireThat as check } from './common.mjs'
 import { authorizeAgent } from './mcp-tokens.mjs'
 import { readerView } from './reader.mjs'
+import { repairAccess, submitRepair } from './repairs.mjs'
 import { tools } from './mcp-tools.mjs'
 
 function rpc(id, result) {
@@ -39,7 +40,7 @@ async function accessEvent(db, identity, operation, outcome) {
 }
 
 // Toda a autorização e o comando passam pelo mesmo cliente. A resposta só sai após COMMIT.
-export async function projectRequest(store, key, msg, examples) {
+export async function projectRequest(store, key, msg, examples, encryptionKey) {
   let identity,
     operation = 'unknown'
   try {
@@ -54,8 +55,11 @@ export async function projectRequest(store, key, msg, examples) {
       if (!msg) return true
       const { id, method, params = {} } = msg
       const receiver = identity.role === 'handoff'
+      const repair = receiver && (await repairAccess(db, identity))
       const permitted = tools.filter((tool) =>
-        receiver ? tool.receiver : !tool.receiver && (!tool.write || identity.role === 'coordinator'),
+        receiver
+          ? tool.receiver && (!tool.repair || repair)
+          : !tool.receiver && (!tool.write || identity.role === 'coordinator'),
       )
       const tool = method === 'tools/call' && tools.find((t) => t.definition.name === params?.name)
       const base = ['initialize', 'ping', 'prompts/list', 'prompts/get', 'tools/list']
@@ -118,6 +122,7 @@ export async function projectRequest(store, key, msg, examples) {
         return value
       })
       const brain = await db.brain(identity)
+      if (tool.repair) brain.proposeFix = (input) => submitRepair(db, brain, repair, input, encryptionKey)
       const result = await tool.execute(brain, args)
       // As mutações têm confirmação e auditoria idempotentes no domínio do Brain.
       if (!tool.write) await accessEvent(db, identity, operation, 'ok')

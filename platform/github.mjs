@@ -1,3 +1,5 @@
+import { repairPublisher } from './repair-github.mjs'
+import { stopRepairs } from './repairs.mjs'
 import { createHmac, sign } from 'node:crypto'
 import {
   token,
@@ -96,14 +98,12 @@ export function github(env, store, fetcher = fetch) {
     return res.status === 204 ? {} : res.json()
   }
   const api = (...args) => request(...args).then(decode)
-  const installation = async (install, repoId) =>
+  const installation = async (install, repoId, permissions = { contents: 'read', pull_requests: 'read' }) =>
     (
-      await api(
-        '/app/installations/' + integer(install, 1) + '/access_tokens',
-        appJwt(env),
-        'POST',
-        repoId ? { repository_ids: [repoId] } : {},
-      )
+      await api('/app/installations/' + integer(install, 1) + '/access_tokens', appJwt(env), 'POST', {
+        ...(repoId && { repository_ids: [repoId] }),
+        permissions,
+      })
     ).token
   function checkInstallation(inst) {
     check(!inst.suspended_at, 'Reative a instalação suspensa do GitHub App.', 409)
@@ -135,6 +135,39 @@ export function github(env, store, fetcher = fetch) {
     )
     return ref(branch.object.sha)
   }
+  const { publishRepair, cleanupRepair } = repairPublisher(store, async ({ repo, repoId, install, base }) => {
+    ready()
+    const root = '/repos/' + nameOf(repo)
+    const inst = await api(root + '/installation', appJwt(env))
+    check(
+      inst.id === install && (!inst.app_id || String(inst.app_id) === String(env.GITHUB_APP_ID)),
+      'A instalação mudou.',
+      409,
+    )
+    checkInstallation(inst)
+    check(
+      inst.permissions.contents === 'write' && inst.permissions.pull_requests === 'write',
+      'Autorize escrita em Contents e Pull requests para propostas.',
+      409,
+    )
+    const access = await installation(install, repoId, { contents: 'write', pull_requests: 'write' })
+    const info = await api(root, access)
+    check(
+      info.id === repoId && nameOf(info.full_name) === repo && info.default_branch,
+      'O vínculo do repositório mudou.',
+      409,
+    )
+    return {
+      defaultBranch: info.default_branch,
+      base: () => checkBase(repo, base, access),
+      async call(path, method, body, missing) {
+        const response = await request(root + path, access, method, body)
+        if (missing && response.status === 404) return
+        return decode(response)
+      },
+    }
+  })
+
   async function diagnose(p) {
     ready()
     check(p.github, 'Vincule o repositório antes de validar o GitHub App.', 409)
@@ -207,6 +240,7 @@ export function github(env, store, fetcher = fetch) {
     })
   }
   async function disconnect(db, p, actor) {
+    await stopRepairs(db, p, actor)
     if (p.github) await db.remove('binding', '', String(p.github.repoId))
     for await (const { value: batch } of db.scan('checkBatch', p.id)) {
       await db.remove('checkBatch', p.id, String(batch.pr))
@@ -762,7 +796,19 @@ export function github(env, store, fetcher = fetch) {
         409,
       )
     else checkInstallation(inst)
-    const access = await installation(gh.install, gh.repoId)
+    const access = await installation(
+      gh.install,
+      gh.repoId,
+      task.type === 'retire'
+        ? { checks: 'write' }
+        : {
+            contents: 'read',
+            checks: 'write',
+            pull_requests:
+              task.type === 'comment' && inst.permissions?.pull_requests === 'write' ? 'write' : 'read',
+            ...(task.type === 'comment' && inst.permissions?.issues === 'write' && { issues: 'write' }),
+          },
+    )
     const get = async (path, { allowMissing = false } = {}) => {
       const response = await request(root + path, access)
       if (allowMissing && response.status === 404) return undefined
@@ -1039,7 +1085,8 @@ export function github(env, store, fetcher = fetch) {
     })
     if (!task) return false
     try {
-      await processTask(task)
+      if (task.type === 'repairCleanup') await cleanupRepair(task)
+      else await processTask(task)
       await store.tx(async (db) => {
         if (!(await owned(db, task))) return
         if (task.type === 'publish' && Number.isInteger(task.publishMs)) {
@@ -1096,5 +1143,5 @@ export function github(env, store, fetcher = fetch) {
     }
     return true
   }
-  return { hook, connect, diagnose, tick, disconnect }
+  return { hook, connect, diagnose, tick, disconnect, publishRepair }
 }

@@ -12,6 +12,8 @@ O núcleo funciona sem credenciais externas. As variáveis ficam no ambiente pri
 
 Para avaliar um grupo de merge, atualizar comentários no PR ou permitir novas execuções pelo GitHub, consulte as [permissões e os eventos por recurso](v1.4/FILA.md). O diagnóstico em **Integrações** indica quais recursos a instalação autoriza.
 
+Para habilitar [propostas de correção](v1.6/PROPOSTAS.md), confira as permissões adicionais de escrita e as restrições de CI. A função começa desativada e exige autorização do titular para cada rascunho.
+
 ### Atualizar o vínculo
 
 Repositórios já conectados mantêm o vínculo. Se uma conexão estiver em andamento, o serviço só consulta o arquivo anterior quando o GitHub retorna 404 para `.counter/connect.txt`. Um código incorreto no caminho novo interrompe a verificação.

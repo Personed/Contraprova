@@ -126,6 +126,7 @@ export async function fixture(t, store) {
   const complete = (job, code = 200, values = {}) => {
     const report = {
       format: 'counter/1',
+      ...(job.handoff && { repeat: job.handoff.repeat }),
       adapter: 'd'.repeat(64),
       rule: rule.name,
       unit: rule.unit,

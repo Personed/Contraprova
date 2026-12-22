@@ -6,7 +6,6 @@ import { timingSafeEqual } from 'node:crypto'
 import { validateConfig } from './platform/config.mjs'
 import { createApi } from './platform/api.mjs'
 import { Problem } from './platform/common.mjs'
-import { projectRequest } from './platform/mcp.mjs'
 import { dispatch, versions } from './lib/agent.mjs'
 const load = (path) => readFileSync(new URL(path, import.meta.url))
 const manifest = new URL('./counter-build.json', import.meta.url)
@@ -145,7 +144,7 @@ export function makeServer({
     if (expectsReply && !['string', 'number'].includes(typeof msg.id)) return send(400)
     if (projectKey) {
       try {
-        const reply = await projectRequest(api.store, projectKey, expectsReply ? msg : null, examples)
+        const reply = await api.projectRequest(projectKey, expectsReply ? msg : null, examples)
         if (!reply) return unauthorized()
         return expectsReply ? send(200, reply) : send(202)
       } catch {

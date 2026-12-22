@@ -83,7 +83,7 @@ A reprodução é explícita e consome **uma análise da cota do projeto** quand
 | `expiresAt` | Prazo máximo, sujeito à validade da prova, do token e da reserva |
 | `status` e `nextSteps` | Estado e próximas operações conhecidas pelo cliente |
 
-Consulte `readCase()` novamente enquanto o estado for `waiting` ou `running`, com intervalo entre as consultas. Quando o trabalho terminar, use `release_case_v1` com `{ uri }`. A ferramenta grava o resultado no checkpoint, devolve a tarefa à fila e invalida o URI. Também é possível devolver o caso antes de solicitar a execução. Um coordenador pode retomar a tarefa com `claim_task`.
+Consulte `readCase()` novamente enquanto o estado for `waiting` ou `running`, com intervalo entre as consultas. Se o titular autorizou [propostas de correção](PROPOSTAS.md), mantenha a reserva até a decisão e a publicação do rascunho. Ao encerrar o trabalho, use `release_case_v1` com `{ uri }`. A ferramenta grava o resultado no checkpoint, devolve a tarefa à fila e invalida o URI. Também é possível devolver o caso antes de solicitar a execução. Um coordenador pode retomar a tarefa com `claim_task`.
 
 - `reproduced` indica que o mesmo conjunto mínimo falhou e todos os subconjuntos próprios passaram.
 - `not_reproduced` indica que o conjunto passou ou que um subconjunto menor falhou.

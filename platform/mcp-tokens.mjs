@@ -1,3 +1,4 @@
+import { stopRepairs } from './repairs.mjs'
 import { choice, hash, id, integer, line, log, may, requireThat as check, token } from './common.mjs'
 
 const scope = (p) => p.w + '/' + p.id
@@ -26,6 +27,7 @@ export async function manageToken(db, ctx, p, b) {
   } else {
     check(current && current.id === b.id, 'Credencial desatualizada. Atualize o painel.', 409)
     check(b.access === undefined, 'Para mudar o acesso, revogue e emita outro token.')
+    if (current.access === 'handoff') await stopRepairs(db, p, ctx.actor, current.id)
     await db.remove('mcpBearer', '', current.digest)
   }
   if (action === 'revoke') {

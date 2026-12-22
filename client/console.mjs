@@ -1858,6 +1858,122 @@ async function incidentDialog(cursor = '') {
     }
   }
 }
+function repairPanel() {
+  const policy = data.repair
+  if (!owner || !policy) return ''
+  const title = 'Propostas de correção'
+  if (!policy.enabled)
+    return card(
+      title,
+      note(
+        'Desativadas. Cada proposta exige um caso reproduzido e sua aprovação para abrir um rascunho. Não há merge automático.',
+      ),
+      btn('repairEnable', 'Configurar propostas', 'alt'),
+    )
+  const q = policy.proposal
+  const summary = row(
+    h(policy.agent) + ' · ' + h(policy.paths.join(', ')),
+    'Até ' +
+      date(policy.expiresAt) +
+      ' · ' +
+      policy.attempts +
+      '/' +
+      policy.maxAttempts +
+      ' tentativas · ' +
+      money(policy.spentCents) +
+      ' de ' +
+      money(policy.maxCostCents) +
+      ' declarados',
+    btn('refresh', 'Atualizar', 'alt'),
+  )
+  let review = note('Aguardando proposta do agente autorizado.')
+  if (q) {
+    const labels = {
+      pending: 'Aguardando sua revisão',
+      rejected: 'Proposta recusada',
+      publishing: 'Publicando rascunho…',
+      draft: 'Rascunho aberto',
+      failed: 'Falha na publicação. Confira o vínculo, os SHAs e as permissões do GitHub.',
+    }
+    review = row(
+      h(labels[q.status]) + ' · ' + h(q.path),
+      'PR #' + h(q.pr) + ' · ' + h(q.head) + ' · ' + money(q.costCents),
+      q.number
+        ? '<a class="link" rel="noopener" target="_blank" href="https://github.com/' +
+            h(p.github.repo) +
+            '/pull/' +
+            h(q.number) +
+            '">Abrir rascunho #' +
+            h(q.number) +
+            ' ↗</a>'
+        : '',
+    )
+    if (q.status === 'pending') {
+      review += q.before
+        ? '<h3>Trecho original</h3><pre>' +
+          h(q.before) +
+          '</pre><h3>Substituição proposta</h3><pre>' +
+          h(q.after) +
+          '</pre><small>Identificador da alteração</small><pre>' +
+          h(q.digest) +
+          '</pre>' +
+          note(
+            'Confira o trecho no commit indicado. Aprove apenas se a regra e o verificador permanecerem intactos. O rascunho terá como destino a branch do PR participante. A reserva vence em ' +
+              date(q.until) +
+              '.',
+            'warn',
+          )
+        : note('Trecho indisponível ou reserva vencida. Recuse a proposta para liberar a fila.', 'warn')
+      review +=
+        '<div class="flex">' +
+        (q.before ? btn('repairApprove', 'Aprovar e abrir rascunho', '', q.id) : '') +
+        btn('repairReject', 'Recusar', 'alt', q.id) +
+        '</div>'
+    }
+  }
+  return card(
+    title,
+    '<div class="stack">' +
+      summary +
+      review +
+      note(
+        'Ao interromper ou vencer o prazo, o Counter recolhe a branch e o rascunho se continuarem intactos.',
+      ) +
+      '</div>',
+    btn('repairStop', 'Interromper propostas', 'danger'),
+  )
+}
+
+function configureRepairs() {
+  const agents = data.mcpTokens
+    .filter((token) => token.access === 'handoff' && Date.parse(token.expiresAt) > Date.now())
+    .map((token) => [token.agent, token.agent])
+  if (!agents.length)
+    return modal('Propostas de correção', note('Em Agentes e MCP, emita um token de recebimento de caso.'))
+  return modal(
+    'Autorizar propostas em ' + p.github.repo,
+    form(
+      'repairEnable',
+      select('agent', 'Agente destinatário', agents) +
+        area('paths', 'Arquivos de aplicação em src/ ou app/ · um por linha, até oito', '', 3) +
+        field('maxAttempts', 'Tentativas, incluindo recusas', 1, 'number', 'required min="1" max="5"') +
+        field(
+          'maxCostCents',
+          'Custo total declarado pelo agente em centavos de real',
+          0,
+          'number',
+          'required min="0" max="100000"',
+        ) +
+        field('minutes', 'Prazo em minutos', 15, 'number', 'required min="1" max="60"') +
+        note(
+          'O GitHub App precisará de escrita em Contents e Pull requests. O push pode acionar CI no repositório. Limite os workflows e mantenha o verificador fora dos arquivos permitidos.',
+          'warn',
+        ) +
+        '<label class="tick"><input type="checkbox" name="consent" required>Autorizo apenas rascunhos em branches temporárias, após minha revisão de cada alteração.</label>',
+      'Ativar propostas',
+    ),
+  )
+}
 function settings() {
   const c = data.config
   const gh = `<div class="stack">${tag(p.github?.repo || 'Sem vínculo', p.github ? 'good' : '')}${
@@ -1929,7 +2045,7 @@ function settings() {
   return [
     'Gerencie GitHub, modelos e políticas do projeto.',
     panels([
-      ['github', 'GitHub', card('GitHub App', gh)],
+      ['github', 'GitHub', card('GitHub App', gh) + repairPanel()],
       ['mcp', 'Agentes e MCP', mcpSettings()],
       [
         'incidents',
@@ -3005,6 +3121,27 @@ function confirmAction(action, id, text) {
   modal('Confirmar alteração', form(action, '<p>' + h(text) + '</p>', 'Confirmar', id))
 }
 async function change(action, id) {
+  if (action === 'repairEnable') return configureRepairs()
+  if (action === 'repairStop') {
+    await api('repair-policy', { project: pid, action: 'stop' })
+    return refresh()
+  }
+  if (action === 'repairApprove' || action === 'repairReject') {
+    const q = data.repair?.proposal
+    if (q?.id !== id) throw Error('A proposta mudou. Atualize a página.')
+    const project = pid
+    try {
+      await api('repair-review', {
+        project,
+        id,
+        digest: q.digest,
+        action: action === 'repairApprove' ? 'approve' : 'reject',
+      })
+    } finally {
+      if (project === pid) await refresh()
+    }
+    return
+  }
   if (action === 'githubCheck') {
     const target = el('github-diagnostic')
     target.textContent = 'Conferindo o vínculo com o GitHub…'
@@ -3469,6 +3606,24 @@ async function submit(f) {
   }
   let route = a
   let b = { ...values, project: pid }
+  if (a === 'repairEnable') {
+    if (values.consent !== 'on') throw Error('Confirme a autorização.')
+    route = 'repair-policy'
+    b = {
+      project: pid,
+      action: 'enable',
+      repo: p.github.repo,
+      agent: values.agent,
+      approval: 'owner',
+      paths: values.paths
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      maxAttempts: Number(values.maxAttempts),
+      maxCostCents: Number(values.maxCostCents),
+      ttlSeconds: 60 * Number(values.minutes),
+    }
+  }
   if (['approve', 'archive'].includes(a)) {
     route = 'decide'
     b.ruleId = id
