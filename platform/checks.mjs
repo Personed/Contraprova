@@ -36,6 +36,23 @@ export async function retireCheck(db, p, checkId) {
   })
 }
 
+// A verificação tem Check e reserva próprios. Nunca atingir o Check normal do PR.
+export async function invalidateVerification(db, p, sourceJob) {
+  const scope = p.w + '/' + p.id
+  const row = await db.get('verification', scope, 'current')
+  if (!row || (sourceJob && row.sourceJob !== sourceJob) || row.invalidated) return
+  row.invalidated = now()
+  row.status = 'review'
+  row.reason = 'stale'
+  delete row.lease
+  await db.put('verification', scope, 'current', row)
+  const proof = await db.get('verificationProof', scope, row.id)
+  if (proof) await db.put('verificationProof', scope, row.id, { ...proof, invalidated: row.invalidated })
+  await db.remove('task', '', 'verify:' + row.id)
+  if (row.checkId && p.github?.repoId === row.repoId && p.github.install === row.install)
+    await retireCheck(db, p, row.checkId)
+}
+
 export async function releaseJob(db, job) {
   if (job.partition) {
     await db.remove('fragments', job.p, job.id)
@@ -57,6 +74,7 @@ export async function refreshBatch(db, p, pr, reason, remove = false, replacemen
     if (old.pending) await db.remove('task', '', old.pending)
     if (old.checkId) await retireCheck(db, p, old.checkId)
     if (old.jobId) {
+      await invalidateVerification(db, p, old.jobId)
       const job = await db.get('job', p.id, old.jobId)
       if (job) {
         job.invalidated = now()

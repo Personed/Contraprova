@@ -116,7 +116,7 @@ export async function projectRequest(store, key, msg, examples, encryptionKey) {
       JSON.stringify(args, (_, value) => {
         if (typeof value === 'string')
           check(
-            value.isWellFormed() && !value.includes('\0') && !/cp[mr]?_[A-Za-z0-9_-]{43}/.test(value),
+            value.isWellFormed() && !value.includes('\0') && !/cp[mrv]?_[A-Za-z0-9_-]{43}/.test(value),
             'Texto inválido ou contém credencial.',
           )
         return value

@@ -1,3 +1,4 @@
+import { verificationView, revokeVerifier } from './verification.mjs'
 import { enabled, offers, paused } from './stripe-catalog.mjs'
 import { repairView, stopRepairs } from './repairs.mjs'
 import { projectTokens } from './mcp-tokens.mjs'
@@ -94,14 +95,16 @@ export async function state(db, ctx, pid, env) {
     projects: projects.map(cleanProject),
   }
   if (!p) return out
+  if (role === 'owner' && db.brain && p.github) {
+    out.repair = await repairView(db, p, env.ENCRYPTION_KEY)
+    await verificationView(db, p, out.repair)
+  }
   const runs = await db.list('run', p.id, 60)
   const { items: analysis, ...findingsPage } = await projectPage(db, p, 'finding')
   const { items: jobs, ...jobsPage } = await projectPage(db, p, 'job')
   return {
     ...out,
     current: cleanProject(p),
-    repair:
-      role === 'owner' && db.brain && p.github ? await repairView(db, p, env.ENCRYPTION_KEY) : undefined,
     mcpTokens: role === 'owner' && db.brain ? await projectTokens(db, p) : undefined,
     proof: role === 'owner' && !p.github ? p.proof : undefined,
     rules: await db.list('rule', p.id, 500),
@@ -156,7 +159,10 @@ export async function configure(db, ctx, p, b, env) {
   const previous = policyOf(p)
   if (b.name) p.name = line(b.name, 65)
   if (b.base) {
-    if (p.base !== b.base) await stopRepairs(db, p, ctx.actor)
+    if (p.base !== b.base) {
+      await stopRepairs(db, p, ctx.actor)
+      await revokeVerifier(db, p)
+    }
     p.base = line(b.base, 70)
     check(/^[\w][\w.-]*(?:\/[\w.-]+)*$/.test(p.base) && !p.base.includes('..'), 'Branch base inválida.')
   }

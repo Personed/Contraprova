@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRepo } from '../example/build.mjs'
-import { git } from '../lib/runner.mjs'
+import { candidateBlob, git } from '../lib/runner.mjs'
 import { measureJob, work } from '../worker.mjs'
 import { fixture as githubFixture } from './checks-fixture.mjs'
 import { promisify } from 'node:util'
@@ -751,4 +751,120 @@ test('Execução local · #58 · o executor fixa o adaptador e as repetições d
   assert.equal(result.adapter, original.adapter)
   job.handoff.adapter = 'f'.repeat(64)
   assert.throws(() => measureJob(job, settings), /adaptador.*transferência/i)
+})
+
+test('Execução local · #60 · verificador exige Docker, adaptador externo e commit filho com diff único', async (t) => {
+  const worker = await import('../worker.mjs')
+  assert.equal(typeof worker.verificationProfile, 'function')
+  assert.equal(typeof worker.measureVerification, 'function')
+  const { settings } = await gitFixture(t)
+  const { mkdirSync, readFileSync } = await import('node:fs')
+  const { hash } = await import('../platform/common.mjs')
+  assert.throws(() => worker.verificationProfile({ ...settings, CP_MODE: 'local-trusted' }), /Docker/)
+  const home = mkdtempSync(join(tmpdir(), 'counter-verify-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const repo = join(home, 'repo')
+  mkdirSync(repo)
+  const run = (...args) => git(repo, ...args)
+  run('init', '-q', '-b', 'main')
+  const save = (path, text) => {
+    writeFileSync(join(repo, path), text)
+    run('add', '--', path)
+    run('commit', '-qm', 'fixture')
+    return run('rev-parse', 'HEAD')
+  }
+  const base = save('total.js', '1200')
+  const broken = save('total.js', '2500')
+  const commit = save('total.js', '1200')
+  const original = join(home, 'adapter.mjs')
+  writeFileSync(original, "import {readFileSync} from 'node:fs';console.log(readFileSync('total.js','utf8'))")
+  const env = {
+    ...settings,
+    CP_REPO: repo,
+    CP_ADAPTER: original,
+    CP_GITHUB_REPO: 'org/fixture',
+    CP_AUTHORS: 'teste',
+    CP_FETCH: '0',
+  }
+  assert.throws(
+    () => worker.verificationProfile({ ...env, CP_MODE: 'docker', CP_ADAPTER: join(repo, 'total.js') }),
+    /clone/,
+  )
+  const tree = run('rev-parse', commit + '^{tree}')
+  assert.equal(candidateBlob(repo, broken, commit, tree, 'total.js').toString(), '1200')
+  assert.throws(() => candidateBlob(repo, base, commit, tree, 'total.js'), /Pai/)
+  assert.throws(() => candidateBlob(repo, broken, commit, tree, 'test.js'), /arquivo/)
+  if (process.env.CP_TEST_DOCKER !== '1') return
+  const profile = worker.verificationProfile(env)
+  assert.equal(profile.image, env.CP_DOCKER_IMAGE)
+  const job = {
+    ...profile,
+    repo: 'org/fixture',
+    base,
+    heads: [{ sha: broken, pr: 1, author: 'teste' }],
+    commit,
+    tree,
+    target: 0,
+    minimum: 1,
+    repeat: 1,
+    ruleId: 'test',
+    rules: [{ ...rule, id: 'test' }],
+    path: 'total.js',
+    contentHash: hash(readFileSync(join(repo, 'total.js'))),
+  }
+  // Percorrer a reserva autenticada e a thread real de medição no Docker.
+  const { createServer } = await import('node:http')
+  const { once } = await import('node:events')
+  const routes = []
+  const key = 'cpv_' + 'v'.repeat(43)
+  const server = createServer(async (req, res) => {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    routes.push({ path: req.url, authorization: req.headers.authorization, body: JSON.parse(body) })
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify(
+        req.url.endsWith('/claim')
+          ? { ...job, id: 'fixture', lease: 'reserved', revision: 'revision' }
+          : { status: 'publishing' },
+      ),
+    )
+  }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  await worker.work({ ...env, CP_KEY: key, CP_URL: 'http://127.0.0.1:' + server.address().port }, true)
+  assert.deepEqual(
+    routes.map((r) => r.path),
+    ['/api/verifier/claim', '/api/verifier/complete'],
+  )
+  assert.ok(routes.every((r) => r.authorization === 'Bearer ' + key))
+  assert.deepEqual(routes[0].body, { protocol: 1, ...profile })
+  const { reports, lease, revision } = routes[1].body
+  assert.equal(lease, 'reserved')
+  assert.equal(revision, 'revision')
+  assert.deepEqual(
+    reports.map((r) => analyze(r).status),
+    ['failed', 'passed', 'passed'],
+  )
+  assert.deepEqual(
+    reports.map((r) => r.commits),
+    [
+      [base, broken],
+      [base, commit],
+      [base, commit],
+    ],
+  )
+  assert.ok(reports.every((r) => r.adapter === profile.adapter && r.contractId === contractOf(rule)))
+  assert.throws(() => worker.measureVerification({ ...job, contentHash: 'a'.repeat(64) }, env))
+  run('reset', '--hard', broken)
+  writeFileSync(join(repo, 'total.js'), '1200')
+  run('add', 'total.js')
+  const tampered = save('test.js', 'disabled')
+  assert.throws(
+    () =>
+      worker.measureVerification({ ...job, commit: tampered, tree: run('rev-parse', 'HEAD^{tree}') }, env),
+    /arquivo|diff|alteração/i,
+  )
+  writeFileSync(original, 'console.log(1200)')
+  assert.throws(() => worker.measureVerification(job, env), /adaptador|ambiente/i)
 })

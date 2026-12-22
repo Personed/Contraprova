@@ -1,3 +1,4 @@
+import { invalidateVerification } from './checks.mjs'
 import { touchesVerification } from '../lib/audit.mjs'
 import { testFile } from '../lib/audit-context.mjs'
 import { encrypt, decrypt, hash, id, integer, line, log, may, requireThat as check } from './common.mjs'
@@ -58,6 +59,7 @@ async function active(db, p, policy) {
 export async function stopRepairs(db, p, actor, recipientId) {
   const policy = await load(db, p)
   if (policy?.enabled && policy.w === p.w && (!recipientId || recipientId === policy.recipient)) {
+    await invalidateVerification(db, p)
     policy.enabled = false
     const q = policy.proposal
     if (q) {
@@ -147,6 +149,13 @@ export async function configureRepairs(db, ctx, p, b, env) {
   return { enabled: true, id: policy.id }
 }
 
+// Após a publicação é a política do projeto que governa a verificação.
+// A reserva de transferência pode ter sido devolvida pelo autor.
+export async function activeDraft(db, p) {
+  const policy = await load(db, p)
+  if (policy?.proposal?.status === 'draft' && (await active(db, p, policy))) return policy
+}
+
 export async function repairAccess(db, identity) {
   const p = await db.tokenProject({ w: identity.workspaceId, p: identity.projectId })
   if (!p) return
@@ -177,8 +186,8 @@ export async function repairView(db, p, key) {
   } = policy
   const view = { enabled, agent, paths, attempts, maxAttempts, maxCostCents, spentCents, expiresAt }
   if (q) {
-    const { id, digest, status, head, path, pr, costCents, number, branch, until } = q
-    view.proposal = { id, digest, status, head, path, pr, costCents, number, branch, until }
+    const { id, digest, status, head, path, pr, costCents, number, branch, commit, until } = q
+    view.proposal = { id, digest, status, head, path, pr, costCents, number, branch, commit, until }
     if (status === 'pending' && Date.parse(until) > (await db.clock()).getTime()) {
       try {
         Object.assign(view.proposal, unpack(key, policy, q))
@@ -202,6 +211,10 @@ async function origin(brain, uri, head) {
   const { item } = result
   return {
     pr: participant.pr,
+    sourceJob: result.plan.sourceJob,
+    caseId: item.proof.caseId,
+    runId: item.proof.runId,
+    ruleId: item.proof.ruleId,
     baseSha: item.commits[0],
     ruleRevision: item.proof.ruleRevision,
     until: item.expiresAt,
@@ -307,7 +320,8 @@ export async function guardPublication(db, policy, record) {
     task.remote = record
     await db.put('task', '', task.id, task, Date.parse(policy.expiresAt))
     if (record.number) {
-      Object.assign(q, { number: record.number, branch: record.branch, status: 'draft' })
+      const { number, branch, commit, tree, target, contentHash } = record
+      Object.assign(q, { number, branch, commit, tree, target, contentHash, status: 'draft' })
       await save(db, current)
       await log(db, p.w, 'GitHub', 'Abriu rascunho', q.id + '/' + record.number)
     }
