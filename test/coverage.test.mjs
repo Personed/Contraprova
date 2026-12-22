@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createRepo } from '../example/build.mjs'
 import { analyze } from '../lib/matrix.mjs'
+import { planCoverage, validatePlan, expandCoverage, coverageResult } from '../lib/coverage.mjs'
 import { scanBatch, git } from '../lib/runner.mjs'
 import { measureJob } from '../worker.mjs'
 import { fixture } from './checks-fixture.mjs'
@@ -530,7 +531,6 @@ test('#47 · o executor aceita a matriz exaustiva de um grupo pequeno mesmo com 
 })
 
 test('#47 · comparar todos os tamanhos e tetos ao oráculo, inclusive sementes extremas', async () => {
-  const { planCoverage, validatePlan, expandCoverage, coverageResult } = await import('../lib/coverage.mjs')
   for (let n = 1; n <= 5; n++) {
     const all = masks(n)
     const job = request(undefined, n)
@@ -568,4 +568,157 @@ test('#47 · comparar todos os tamanhos e tetos ao oráculo, inclusive sementes 
       }
     }
   }
+})
+
+test('#47 · o último estado após a falha de A+B deve medir o trio de maior risco', (t) => {
+  const plan = planCoverage(5, policy('pairs', 18), 1, [{ files: 1 }, { files: 1 }, {}, {}])
+  const observed = []
+  const [report] = scanBatch({
+    repo: repository(t),
+    base: 'main',
+    branches,
+    plan: structuredClone(plan),
+    observeTree: (_, __, mask) => observed.push(mask),
+    rules: [
+      {
+        rule: 'Interação',
+        unit: 'u',
+        expected: 0,
+        measure: () => ([3, 7].includes(observed.at(-1)) ? '1' : '0'),
+      },
+    ],
+  })
+  assert.deepEqual(observed, [...plan.initial, 7])
+  assert.deepEqual(analyze(report).failed, [3, 7])
+  assert.deepEqual(report.coverage.expanded, [7])
+  assert.equal(report.coverage.exhausted, true)
+  assert.equal(report.coverage.gaps.length, 14)
+  assert.equal(report.coverage.requiresRerun, true)
+})
+
+test('#47 · a expansão preserva prioridade, vizinhança e teto mesmo com falhas simultâneas', () => {
+  const signals = [{ files: 1 }, { decision: 'pinned' }, { contracts: 10 }, { files: 9 }]
+  for (const seed of [0, 17, 0xffffffff]) {
+    for (const [n, mode, limit, failures, extra] of [
+      [4, 'pairs', 13, [3], [7]],
+      [5, 'pairs', 19, [3, 17, 31], [21, 7]],
+      [5, 'triples', 28, [7], [15]],
+    ]) {
+      const plan = planCoverage(n, policy(mode, limit, seed), 1, signals.slice(0, n - 1))
+      const [report] = proof(request(undefined, n), plan.initial, failures).reports
+      assert.deepEqual(expandCoverage(plan, report), extra)
+      report.rows.reverse()
+      assert.deepEqual(expandCoverage(validatePlan(plan, n, 1), report), extra)
+      assert.equal(plan.initial.length + extra.length, plan.estimate.maximum)
+    }
+  }
+})
+
+test('#47 · planos anteriores e manuais conservam o desempate por semente', () => {
+  const manual = planCoverage(5, policy('pairs', 18))
+  const prior = planCoverage(5, policy('pairs', 18), 1, [{}, { contracts: 1 }, {}, {}])
+  delete prior.expansionOrder
+  for (const plan of [manual, prior]) {
+    const [report] = proof(request(), plan.initial, [3]).reports
+    assert.deepEqual(expandCoverage(validatePlan(plan, 5, 1), report), [11])
+  }
+})
+
+test('#47 · o executor recusa prioridades de expansão incompletas, repetidas ou fora do plano', () => {
+  const plan = planCoverage(5, policy('pairs', 18), 1, [{}, { contracts: 1 }, {}, {}])
+  const rest = plan.universe.filter((mask) => !plan.initial.includes(mask))
+  for (const invalid of [
+    null,
+    [],
+    rest.slice(1),
+    [7, ...rest.slice(0, -1)],
+    [0, ...rest.slice(1)],
+    ['7', ...rest.slice(1)],
+    [32, ...rest.slice(1)],
+  ]) {
+    assert.throws(() => validatePlan({ ...plan, expansionOrder: invalid }, 5, 1), /plano de cobertura/i)
+  }
+})
+
+async function riskExpansion(t, store) {
+  const f = await fixture(t, store)
+  riskBatch(f)
+  await f.action('settings', { coverage: policy('pairs', 18) })
+  await f.pull()
+  await f.drain()
+  const job = await f.runner('claim', { protocol: 1, coverage: 1, riskExpansion: 1 })
+  assert.deepEqual(
+    job.heads.map((h) => h.pr),
+    [1, 6, 7, 2, 3],
+  )
+  // O trio A+B+D ganharia só pela semente. B e C compartilham o arquivo do alvo.
+  const { initial } = job.coverage
+  await f.runner('complete', proof(job, [...initial, 11], [3]), 422)
+  assert.equal((await f.state()).historyTotal, 0)
+  await f.runner('complete', proof(job, [...initial, 7], [3, 7]))
+  await f.drain()
+  const state = await f.state()
+  assert.equal(state.usage, 1)
+  const run = state.runs[0]
+  assert.deepEqual(run.coverage.expanded, [7])
+  assert.deepEqual(run.coverage.expansionOrder, job.coverage.expansionOrder)
+  assert.deepEqual(run.summary.minimal, ['A+B'])
+  assert.equal(run.coverage.gaps.length, 14)
+  assert.equal(f.checks.at(-1).conclusion, 'failure')
+  assert.match(f.checks.at(-1).output.summary, /orçamento esgotado/i)
+}
+
+test('#47 · o servidor rejeita o trio de menor risco e persiste a expansão da reserva', (t) =>
+  riskExpansion(t))
+test('#47 · PostgreSQL reproduz a expansão por risco ao validar o Check', pgOnly, async (t) => {
+  const { connect } = await isolatedPostgres(t)
+  await riskExpansion(t, await connect())
+})
+
+test('#47 · o executor serial antigo não consome uma reserva que exige expansão por risco', async (t) => {
+  const f = await fixture(t)
+  riskBatch(f)
+  await f.action('settings', { coverage: policy('pairs', 18) })
+  await f.pull()
+  await f.drain()
+  const old = await f.runner('claim', { protocol: 1, coverage: 1 })
+  assert.equal(old.incompatible, true)
+  assert.equal((await f.state()).jobs[0].attempts, 0)
+  assert.ok((await f.runner('claim', { protocol: 1, coverage: 1, riskExpansion: 1 })).id)
+})
+
+test('#47 · a importação conserva lacunas de medição mesmo quando todos os estados foram tentados', async (t) => {
+  const f = await setup(t)
+  const [report] = proof(request(undefined, 3), masks(3), [], [7]).reports
+  report.coverage = { measured: masks(3), gaps: [], requiresRerun: false }
+  const { id } = await f.action('import', { report, ruleId: f.ruleId })
+  const run = await f.owner.request('run?p=' + f.p.id + '&id=' + id)
+  assert.equal(run.coverage?.mode, 'import')
+  assert.deepEqual(run.coverage.attempted, masks(3))
+  assert.deepEqual(run.coverage.measured, masks(3).slice(0, 7))
+  assert.deepEqual(run.coverage.gaps, [7])
+  assert.equal(run.coverage.requiresRerun, true)
+  assert.equal(run.coverage.exhausted, false)
+})
+
+test('#47 · o painel distingue o plano exaustivo de uma matriz com uma medição inconclusiva', async (t) => {
+  const f = await setup(t)
+  await f.action('job', request(policy('triples', 8), 3))
+  const job = await f.claim()
+  assert.equal(job.coverage.mode, 'exhaustive')
+  await f.runner('complete', proof(job, masks(3), [], [7]))
+  const [run] = (await f.state()).runs
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#execucoes/' + f.p.id + '/' + run.id)
+  await until(() => q('.review-context'))
+  const review = q('.review-context').textContent
+  assert.match(review, /Cobertura parcial.*7\/8.*1 lacuna/)
+  assert.match(review, /repita a matriz exaustiva/i)
+  assert.match(review, /Ver lacunas.*A\+B\+C/)
+  assert.doesNotMatch(review, /orçamento esgotado/)
+})
+
+test('#47 · uma linha fora da amostra com valor numérico não pode aprovar a matriz local', () => {
+  const [report] = proof(request(undefined, 3), masks(3)).reports
+  report.rows[7].error = 'not_selected'
+  assert.throws(() => analyze(report), /valor e erro/i)
 })

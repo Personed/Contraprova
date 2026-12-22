@@ -386,3 +386,24 @@ test('#41 · reexportar uma captura só preserva metadados de medição e rótul
   assert.deepEqual(validate(clean), clean)
   assert.equal(analyze(clean).deviations[0].reason, 'transition')
 })
+
+test('#47 · a sequência Git de eventos não apaga o plano nem completa as lacunas da amostra', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'counter-events-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const repo = join(home, 'repo')
+  createRepo(repo)
+  const [report] = scanBatch({
+    repo,
+    base: 'main',
+    branches: ['stream', 'router', 'ledger', 'batch'],
+    coverage: { mode: 'pairs', limit: 12, seed: 17 },
+    orders: ['ABCD'],
+    rules: [{ ...definition, rule: definition.name, ruleRevision, measure: () => envelope(reference) }],
+  })
+  assert.equal(orderAnalysis(report).executed[0].status, 'passed')
+  assert.equal(analyze(report).status, 'incomplete')
+  assert.equal(report.coverage?.mode, 'pairs')
+  assert.deepEqual(report.coverage.gaps, [7, 11, 13, 14])
+  assert.equal(report.coverage.requiresRerun, true)
+  assert.doesNotMatch(JSON.stringify(report), /SECRET|payload/)
+})

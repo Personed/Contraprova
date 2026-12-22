@@ -588,3 +588,31 @@ test('#48 · o cache fica fora do clone e uma falha no armazenamento não muda a
   assert.deepEqual(measureJob(job, { ...env, CP_ARTIFACT_DIR: blocked }), baseline)
   assert.equal(readFileSync(blocked, 'utf8'), 'indisponível')
 })
+
+test('#47 · na execução distribuída o servidor reserva o trio de risco mesmo com entregas invertidas', async (t) => {
+  const f = await fixture(t)
+  for (let number = 3; number <= 5; number++) {
+    const pr = structuredClone(f.prs[0])
+    pr.number = number
+    pr.head.sha = sha(number)
+    f.prs.push(pr)
+  }
+  f.remote.files = {
+    4: [{ filename: 'd.js', patch: '+let d=1' }],
+    5: [{ filename: 'e.js', patch: '+let e=1' }],
+  }
+  await f.action('settings', { coverage: { mode: 'pairs', limit: 18, seed: 17 } })
+  await f.pull()
+  await f.drain()
+  const first = []
+  for (let i = 0; i < 17; i++) first.push(await f.runner('claim', capabilities))
+  for (const j of first.reverse())
+    await f.runner(
+      'complete',
+      result(j, (mask) => mask === 3),
+    )
+  const extra = await f.runner('claim', capabilities)
+  assert.equal(extra.mask, 7)
+  assert.equal((await f.runner('complete', result(extra))).status, 'failed')
+  assert.deepEqual((await f.state()).runs[0].coverage.expanded, [7])
+})
