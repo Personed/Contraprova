@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { fixture, oldBase } from './checks-fixture.mjs'
 import { pgOnly, isolatedPostgres } from './postgres.mjs'
 import { lease } from './brain-helpers.mjs'
+import { projectRequest } from '../platform/mcp.mjs'
 import { client } from './mcp-client.mjs'
 import { openPanel, until } from './panel-helpers.mjs'
 
@@ -44,13 +45,15 @@ async function scenario(t) {
   const { code } = await f.action('invite', { role: 'editor' })
   await editor.request('join', { code })
   editor.workspace = f.owner.workspace
-  return { ...f, ...pg, a, b, account, enable, stop, editor }
+  return { ...pg, ...f, a, b, account, enable, stop, editor }
 }
 
 async function transfer(f, reproduce = true) {
   f.prs[0].head.ref = 'feat/count'
+  f.prs[0].base.repo = { id: 3 }
   const job = await f.start()
   await f.complete(job, 200, { 1: 2500, 3: 2500 })
+  await f.drain()
   const {
     cases: [issue],
     runs: [run],
@@ -105,7 +108,10 @@ function simulate(f) {
     if (method !== 'GET') writes.push({ path, method, data })
     if (path.endsWith('/git/commits/' + head)) return ok({ sha: head, tree: { sha: tree } })
     if (path.endsWith('/git/trees/' + tree))
-      return ok({ truncated: false, tree: [{ path: file, type: 'blob', mode: g.mode, sha: blob }] })
+      return ok({
+        truncated: false,
+        tree: [{ path: file, type: 'blob', mode: g.mode, sha: blob, size: Buffer.byteLength(g.source) }],
+      })
     if (path.endsWith('/git/blobs/' + blob))
       return ok({ sha: blob, encoding: 'base64', content: Buffer.from(g.source).toString('base64') })
     if (path.endsWith('/git/trees')) return ok({ sha: nextTree })
@@ -120,6 +126,7 @@ function simulate(f) {
       return ok({ ref: 'refs/heads/' + g.branch, object: { type: 'commit', sha: g.tip } })
     if (g.branch && path.endsWith('/branches/' + g.branch))
       return ok({ name: g.branch, protected: !!g.protected, commit: { sha: g.tip } })
+    if (path.endsWith('/pulls') && method === 'GET' && g.draft) return ok([g.draft])
     if (path.endsWith('/pulls') && method === 'POST') {
       g.draft = {
         number: 71,
@@ -128,6 +135,7 @@ function simulate(f) {
         head: { ref: data.head, sha: commit, repo: { id: 3 } },
         base: { ref: data.base, sha: head, repo: { id: 3 } },
       }
+      if (g.lost) throw Error('Resposta perdida')
       return ok(g.draft)
     }
     if (path.endsWith('/pulls/71')) {
@@ -158,6 +166,8 @@ test(
       'src/tests/x.js',
       'src/adapter.js',
       'src/verifier.ts',
+      'src/e2e/total.ts',
+      'lib/profiles.mjs',
       'src/rules.js',
       'lib/matrix.mjs',
       'platform/jobs.mjs',
@@ -311,6 +321,10 @@ test('#59 · falha fechada se a permissão, o caminho ou o SHA divergem', pgOnly
   f.prs[0].head.sha = head
   f.move()
   await review(await send(), 'approve', 409)
+  const { repair } = await f.state()
+  assert.equal(repair.proposal.status, 'failed')
+  assert.equal(repair.attempts, 5)
+  assert.equal(g.tokens.length, 4)
   assert.deepEqual(g.writes, [])
 })
 
@@ -374,8 +388,11 @@ test('#59 · prazo vencido, desconexão e nova política invalidam a aprovação
   await f.enable()
   const proposal = await send()
   await f.api.store.tx(async (db) => {
-    const current = await db.get('repairPolicy', f.p.id, 'current')
-    await db.put('repairPolicy', f.p.id, 'current', { ...current, expiresAt: new Date(0).toISOString() })
+    const current = await db.get('repairPolicy', f.owner.workspace + '/' + f.p.id, 'current')
+    await db.put('repairPolicy', f.owner.workspace + '/' + f.p.id, 'current', {
+      ...current,
+      expiresAt: new Date(0).toISOString(),
+    })
   })
   await review(proposal, 'approve', 409)
   assert.ok(!(await f.b.init()).includes(propose))
@@ -386,4 +403,109 @@ test('#59 · prazo vencido, desconexão e nova política invalidam a aprovação
   await review(second, 'approve', 409)
   assert.ok(!(await f.b.init()).includes(propose))
   assert.deepEqual(g.writes, [])
+})
+
+test('#59 · nova geração do Check e alterações de asserção impedem proposta obsoleta', pgOnly, async (t) => {
+  const f = await scenario(t)
+  const { send, review } = await transfer(f)
+  const g = simulate(f)
+  await f.enable()
+  await send({ before: 'expect(total).toBe(1200)', after: 'expect(total).toBeDefined()' }, 400)
+  await send({ after: 'test.skip("contagem")' }, 400)
+  const q = await send()
+  await f.push()
+  await review(q, 'approve', 409)
+  assert.deepEqual(g.writes, [])
+})
+
+test('#59 · perda de resposta do GitHub não repete criação e o rascunho é recolhido', pgOnly, async (t) => {
+  const f = await scenario(t)
+  const { send, review } = await transfer(f)
+  const g = simulate(f)
+  await f.enable()
+  g.lost = true
+  await review(await send(), 'approve', 502)
+  await f.drain()
+  assert.equal(g.draft.state, 'closed')
+  assert.ok(g.removed)
+  assert.equal(g.writes.filter((x) => x.path.endsWith('/pulls')).length, 1)
+  assert.equal((await f.state()).repair.proposal.status, 'failed')
+})
+
+test('#59 · adesão e aprovação pelo painel, com preservação de branch protegida', pgOnly, async (t) => {
+  const f = await scenario(t)
+  const { send } = await transfer(f)
+  const g = simulate(f)
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#integracoes')
+  q('[data-act="repairEnable"]').click()
+  const form = q('form[data-action="repairEnable"]')
+  form.elements.paths.value = file
+  form.elements.maxCostCents.value = '25'
+  form.elements.consent.checked = true
+  form.requestSubmit()
+  await until(() => q('[data-act="repairStop"]'))
+  await send()
+  q('[data-act="refresh"]').click()
+  await until(() => q('[data-act="repairApprove"]'))
+  q('[data-act="repairApprove"]').click()
+  await until(() => q('#view a[href="https://github.com/org/fixture/pull/71"]'))
+  g.protected = true
+  await f.stop()
+  await f.drain()
+  assert.equal(g.draft.state, 'open')
+  assert.ok(!g.removed)
+})
+
+test('#59 · duas réplicas disputam a vaga e um terceiro agente não pode usá-la', pgOnly, async (t) => {
+  const f = await scenario(t)
+  const { args } = await transfer(f)
+  const other = await f.account('carla', 'handoff')
+  const store = await f.connect()
+  await f.enable({ maxAttempts: 1 })
+  const request = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: propose, arguments: { ...args, after: 'return total' } },
+  }
+  const [one, two, denied] = await Promise.all([
+    f.b.call(propose, args),
+    projectRequest(store, f.b.token.key, request, [], f.env.ENCRYPTION_KEY),
+    other.call(propose, args),
+  ])
+  assert.equal(denied.error.code, -32602)
+  assert.deepEqual([one, two].map((x) => x.result.structuredContent.status).sort(), [409, 'pending'])
+  const { repair } = await f.state()
+  assert.equal(repair.attempts, 1)
+  assert.equal(repair.spentCents, 25)
+})
+
+test(
+  '#59 · recorte de literal em asserção não passa pela revisão, nem arquivo de regra',
+  pgOnly,
+  async (t) => {
+    const f = await scenario(t)
+    const { send, review } = await transfer(f)
+    const g = simulate(f)
+    await f.enable()
+    g.source = 'expect(total).toBe(1200)\n'
+    await review(await send({ before: '1200', after: '2500' }), 'approve', 409)
+    assert.equal((await f.state()).repair.proposal.status, 'failed')
+    assert.deepEqual(g.writes, [])
+    await f.stop()
+    await f.api.store.tx((db) => db.put('rule', f.p.id, 'other', { input: { test: file } }))
+    await f.enable({}, 409)
+  },
+)
+
+test('#59 · revogar a credencial interrompe e recolhe o rascunho intacto', pgOnly, async (t) => {
+  const f = await scenario(t)
+  const { send, review } = await transfer(f)
+  const g = simulate(f)
+  await f.enable()
+  await review(await send())
+  await f.action('mcp-token', { action: 'revoke', agent: 'bia', id: f.b.token.id })
+  await f.drain()
+  assert.equal(g.draft.state, 'closed')
+  assert.ok(g.removed)
 })

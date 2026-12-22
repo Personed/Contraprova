@@ -75,7 +75,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | --- | --- |
 | [#57](https://github.com/Personed/Counter/issues/57) Consolidar memória de engenharia com proveniência no Brain · [Consulta e avaliação](v1.6/MEMORIA.md) | [#56](https://github.com/Personed/Counter/issues/56), [#45](https://github.com/Personed/Counter/issues/45) |
 | [#58](https://github.com/Personed/Counter/issues/58) Transferir um caso mínimo entre agentes pelo MCP · [Transferência e reprodução](v1.6/TRANSFERENCIA.md) | [#57](https://github.com/Personed/Counter/issues/57) |
-| [#59](https://github.com/Personed/Counter/issues/59) Propor correções em branches isoladas sob política explícita | [#58](https://github.com/Personed/Counter/issues/58), [#51](https://github.com/Personed/Counter/issues/51) |
+| [#59](https://github.com/Personed/Counter/issues/59) Propor correções em branches isoladas sob política explícita · [Autorização e reversão](v1.6/PROPOSTAS.md) | [#58](https://github.com/Personed/Counter/issues/58), [#51](https://github.com/Personed/Counter/issues/51) |
 | [#60](https://github.com/Personed/Counter/issues/60) Verificar a correção de forma independente do agente autor | [#59](https://github.com/Personed/Counter/issues/59), [#47](https://github.com/Personed/Counter/issues/47) |
 
 ## [v1.7 · Governança, integrações e escala comercial](https://github.com/Personed/Counter/milestone/13)

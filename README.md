@@ -76,6 +76,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Brain embutido](docs/unificacao/M2.md) | Decisões, busca, reservas e checkpoints no PostgreSQL. Acesso externo pelo MCP do projeto |
 | [MCP por projeto](docs/unificacao/M3.md) | Conecte um agente de leitura ou coordenação, consulte provas e retome uma tarefa com o último checkpoint |
 | [Transferência pelo MCP](docs/v1.6/TRANSFERENCIA.md) | Delegue um caso mínimo a outro agente com acesso restrito, orçamento e prazo |
+| [Propostas de correção](docs/v1.6/PROPOSTAS.md) | Autorize um agente a propor mudanças delimitadas e revise cada rascunho antes da publicação |
 | [Publicação na Vertra Cloud](docs/VERTRACLOUD.md) | Variáveis, banco, rede, primeiro acesso, atualização e recuperação |
 | [Assinaturas em BRL](docs/unificacao/STRIPE.md) | Conferir preços e portal, reproduzir a renovação em teste e suspender novas compras |
 | [Integrações e planos](docs/INTEGRACOES.md) | GitHub Checks, OpenAI, Anthropic, MCP, controle de acesso e Stripe |

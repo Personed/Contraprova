@@ -1,3 +1,5 @@
+import { projectRequest } from './mcp.mjs'
+import { configureRepairs, reviewRepair } from './repairs.mjs'
 import { authorizeAgent, manageToken } from './mcp-tokens.mjs'
 import { inspectRun, resolveRun } from './inspection.mjs'
 import { readImpact, saveImpact } from './impact.mjs'
@@ -291,6 +293,13 @@ export async function createApi(env, options = {}) {
       })
     }
     if (action === 'connect') return gh.connect(auth, w, pid, b)
+    if (action === 'repair-review') {
+      const approval = await store.tx(async (db) => {
+        const ctx = await context(db, auth, w)
+        return reviewRepair(db, ctx, await project(db, ctx, pid), b, env.ENCRYPTION_KEY)
+      })
+      return approval ? gh.publishRepair(approval) : { status: 'rejected' }
+    }
     if (action === 'github-check') {
       const { ctx, p } = await getContext(auth, w, pid, 'owner')
       rate('github-check:' + ctx.user, 10)
@@ -338,6 +347,8 @@ export async function createApi(env, options = {}) {
           return saveImpact(db, p, ctx.actor, b.index)
         case 'settings':
           return configure(db, ctx, p, b, env)
+        case 'repair-policy':
+          return configureRepairs(db, ctx, p, b, env)
         case 'mcp-token':
           return manageToken(db, ctx, p, b)
         case 'mcpkey':
@@ -410,6 +421,7 @@ export async function createApi(env, options = {}) {
     store,
     handle,
     github: gh,
+    projectRequest: (key, msg, examples) => projectRequest(store, key, msg, examples, env.ENCRYPTION_KEY),
     async close() {
       clearInterval(timer)
       clearInterval(retentionTimer)

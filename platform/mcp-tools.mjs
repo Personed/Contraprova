@@ -159,6 +159,24 @@ export const tools = [
   },
   {
     ...tool(
+      'propose_fix_v1',
+      'Submete uma troca literal em um arquivo para revisão do titular. Use o SHA do PR reproduzido e informe o custo declarado em centavos de real. Não publica nem executa código.',
+      'proposeFix',
+      {
+        uri,
+        head: { type: 'string', pattern: '^[0-9a-f]{40}$' },
+        path: string(180),
+        before: string(4096),
+        after: string(4096),
+        costCents: integer(0, 100000),
+      },
+      ['uri', 'head', 'path', 'before', 'after', 'costCents'],
+    ),
+    receiver: true,
+    repair: true,
+  },
+  {
+    ...tool(
       'release_case_v1',
       'Salva o resultado e devolve a tarefa à fila. O recurso expira ao liberar a reserva.',
       'releaseCase',
