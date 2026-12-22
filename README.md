@@ -88,6 +88,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Incidentes de produção](docs/v1.5/INCIDENTES.md) | Filtrar sinais de OpenTelemetry, Sentry, Grafana e Datadog e investigar o deploy e as regras do projeto |
 | [Reprodução com estado](docs/v1.5/REPRODUCAO.md) | Repetir uma hipótese de esquema e conferir a volta das migrações em PostgreSQL descartável |
 | [Concorrência e reentregas](docs/v1.5/ENTREGAS.md) | Reproduzir uma escrita duplicada e um webhook fora de ordem, reduzir a sequência e conferir a correção |
+| [Proteger um incidente](docs/v1.5/PROTECAO.md) | Gerar uma regra revisável, reproduzir o defeito em um commit e confirmar a correção em outro |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação

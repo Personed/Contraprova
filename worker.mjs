@@ -16,16 +16,19 @@ const reuseTrees = (env) => env.CP_REUSE_TREE === '1' && env.CP_MODE !== 'local-
 const hash = (value) => createHash('sha256').update(value).digest('hex')
 
 // Fixar a imagem local pelo ID para que uma tag móvel não misture estados.
-function execution(env, adapter) {
+function execution(env, adapter, pin = false) {
   const local = env.CP_MODE === 'local-trusted'
   const runtime = { ...selectRuntime(env) }
   const repeat = Number(env.CP_REPEAT || 2)
   if (!Number.isInteger(repeat) || repeat < 1 || repeat > 5) throw Error('Use CP_REPEAT de 1 a 5.')
-  const adapterId = createHash('sha256')
-    .update(readFileSync(adapter))
-    .update(local ? 'local-trusted' : runtime.image)
-    .digest('hex')
-  if (env.CP_DISTRIBUTE !== '1' && !env.CP_ARTIFACT_DIR) return { runtime, adapterId, repeat }
+  const adapterHash = () =>
+    createHash('sha256')
+      .update(readFileSync(adapter))
+      .update(local ? 'local-trusted' : runtime.image)
+      .digest('hex')
+  const originalId = pin ? null : adapterHash()
+  if (!pin && env.CP_DISTRIBUTE !== '1' && !env.CP_ARTIFACT_DIR)
+    return { runtime, adapterId: originalId, repeat }
   if (!local) {
     const image = execFileSync('docker', ['image', 'inspect', '--format', '{{.Id}}', '--', runtime.image], {
       encoding: 'utf8',
@@ -35,6 +38,7 @@ function execution(env, adapter) {
     if (!/^sha256:[a-f0-9]{64}$/.test(image)) throw Error('Imagem local incompatível.')
     runtime.image = image
   }
+  const adapterId = originalId ?? adapterHash()
   const identity = {
     image: local ? 'local-trusted' : runtime.image,
     tool: [git(env.CP_REPO, '--version'), process.version, process.platform, process.arch],
@@ -106,7 +110,19 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     if (git(repo, 'rev-parse', '--verify', '--end-of-options', sha + '^{commit}') !== sha)
       throw Error('Commit ausente no clone local.')
   const local = env.CP_MODE === 'local-trusted'
-  const { runtime, adapterId, repeat, identity, executor } = execution(env, adapter)
+  const paired = Boolean(job.incidentProof)
+  if (paired) {
+    if (local || env.CP_MODE !== 'docker' || Number(env.CP_REPEAT || 2) < 2)
+      throw Error('A prova de incidente exige Docker e ao menos duas medições.')
+    if (group || refs.length !== 2 || refs[0] === refs[1] || job.mask !== undefined)
+      throw Error('A prova exige dois commits distintos.')
+    try {
+      git(repo, 'merge-base', '--is-ancestor', refs[0], refs[1])
+    } catch {
+      throw Error('A correção precisa ser descendente da revisão defeituosa.')
+    }
+  }
+  const { runtime, adapterId, repeat, identity, executor } = execution(env, adapter, paired)
   if (
     job.mask !== undefined &&
     (!executor ||
@@ -163,7 +179,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
   })
   const batches = reuseTrees(env) ? [rules] : rules.map((rule) => [rule])
   if (group) git(repo, 'merge-base', '--is-ancestor', refs[0], refs[1])
-  const artifacts = group ? null : artifactsFor(job, env, identity)
+  const artifacts = group || paired ? null : artifactsFor(job, env, identity)
   let reports
   try {
     reports = batches.flatMap((batch) =>
@@ -171,7 +187,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
         repo,
         base: job.base,
         branches: refs.slice(1),
-        exactHead: group,
+        exactHead: group || paired,
         rules: batch,
         plan: job.coverage,
         stateMask: job.mask,
@@ -387,6 +403,7 @@ export async function work(env, once = false, inspect = false) {
       coverage: 1,
       riskExpansion: 1,
       mergeGroup: 1,
+      ...(env.CP_MODE === 'docker' && Number(env.CP_REPEAT || 2) >= 2 && { incidentProof: 1 }),
       ...(image && { replay: 1, replayImage: image, deliveries: 1 }),
       ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],

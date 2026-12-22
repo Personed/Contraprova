@@ -1,5 +1,7 @@
 import { charge, decrypt, encrypt, hash, id, line, log, may, now, requireThat as check } from './common.mjs'
 import { releaseJob } from './checks.mjs'
+import { nextSequence } from './evidence.mjs'
+import { projectMigration } from './incident-scenario.mjs'
 import { replayRevision, validateReplay } from '../lib/replay.mjs'
 import { analyzeDeliveries, deliveryFormat } from '../lib/deliveries.mjs'
 
@@ -21,7 +23,7 @@ async function cancelPending(db, project, sourceId) {
   for await (const { id, value } of db.scan('queue', project)) {
     if (value.sourceId !== sourceId) continue
     const job = await db.get('job', project, id)
-    if (job?.replay?.id !== sourceId) continue
+    if (job?.replay?.id !== sourceId && job?.incidentProof?.sourceId !== sourceId) continue
     await releaseJob(db, job)
     await db.put('job', project, id, {
       ...job,
@@ -42,9 +44,9 @@ async function discard(db, p, s) {
   await cancelPending(db, p.id, s.id)
 }
 
-async function active(db, p, s, at) {
+async function active(db, p, s, at, incidents) {
   if (!s || !(Date.parse(s.expiresAt) > at)) return false
-  const incident = await db.get('incident', scope(p), s.incident)
+  const incident = incidents ? incidents.get(s.incident) : await db.get('incident', scope(p), s.incident)
   return incident && Date.parse(incident.expiresAt) > at && incident.observedAt === s.clock
 }
 
@@ -56,6 +58,46 @@ export async function replaySources(db, ctx, p, at) {
     else await discard(db, p, source)
   }
   return list
+}
+
+// Uma página pode conter 30 casos. Consultar cada tipo de fonte uma vez.
+// A decisão de encerramento sempre faz sua própria leitura transacional.
+export async function incidentCaseStatus(db, p, issues) {
+  if (!issues.length) return
+  const key = scope(p)
+  const sources = await db.getMany(
+    'replaySource',
+    key,
+    issues.map((i) => i.incidentCase.sourceId),
+  )
+  const incidents = await db.getMany(
+    'incident',
+    key,
+    issues.map((i) => i.incidentCase.incidentId),
+  )
+  const jobs = await db.getMany(
+    'job',
+    p.id,
+    issues.filter((i) => i.pair).map((i) => i.pair.jobId),
+  )
+  const at = await time(db)
+  for (const issue of issues) {
+    const m = issue.incidentCase
+    const source = sources.get(m.sourceId)
+    issue.sourceActive = Boolean(
+      source?.revision === m.revision && (await active(db, p, source, at, incidents)),
+    )
+    if (issue.pair) {
+      const job = jobs.get(issue.pair.jobId)
+      issue.pair = {
+        ...issue.pair,
+        status: job?.status,
+        reason: job?.proofReason,
+        note: job?.note,
+        runId: job?.runs?.[0],
+      }
+    }
+  }
 }
 
 export async function manageReplay(db, ctx, p, b, env) {
@@ -119,6 +161,7 @@ export async function scheduleReplay(db, ctx, p, b) {
     w: p.w,
     p: p.id,
     actor: ctx.actor,
+    started: await nextSequence(db, p.id),
     at: now(),
     status: 'waiting',
     attempts: 0,
@@ -148,42 +191,12 @@ export async function readReplay(db, p, job, env) {
 // Uma aprovação precisa ser coerente também com a fonte autorizada. A projeção
 // independente só interpreta as quatro operações fechadas, sem executar SQL na API.
 function confirms(plan, changed) {
-  const rows = new Map(
-    plan.tables.map(({ table, columns, rows }) => [
-      table,
-      rows.map((row) => Object.fromEntries(columns.map((column, i) => [column, row[i]]))),
-    ]),
+  const model = projectMigration(plan)
+  return (
+    model.probe === 'match' &&
+    model.restored.every(Boolean) &&
+    model.changed.every((n, i) => n === changed[i])
   )
-  const snapshot = () => [...rows.values()].flat().map((row) => JSON.stringify(row))
-  let previous = snapshot()
-  let index = 0
-  function apply(operations) {
-    for (const { op, table, column, value, to } of operations) {
-      const items = rows.get(table)
-      for (const [i, row] of items.entries()) {
-        if (op === 'rename')
-          items[i] = Object.fromEntries(Object.entries(row).map(([k, v]) => [k === column ? to : k, v]))
-        else if (op === 'drop') delete row[column]
-        else row[column] = value
-      }
-    }
-    const after = snapshot()
-    const count = after.filter((value, i) => value !== previous[i]).length
-    previous = after
-    return count === changed[index++]
-  }
-  const history = []
-  for (const migration of plan.migrations) {
-    history.push(previous)
-    if (!apply(migration.up)) return false
-  }
-  const { table, column, expected } = plan.probe
-  if (!rows.get(table).every((row, i) => row[column] === expected[i])) return false
-  for (const migration of plan.migrations.toReversed()) {
-    const original = history.pop()
-    if (!apply(migration.down) || previous.some((value, i) => value !== original[i])) return false
-  }
-  return true
 }
 
 function judgeDeliveries(plan, trials) {

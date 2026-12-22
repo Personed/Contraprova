@@ -228,6 +228,7 @@ export function eligibility(issue, proof, rule, mapping) {
 async function caseAndRule(db, p, issueId) {
   const issue = await db.get('finding', p.id, line(issueId, 24))
   check(issue?.status === 'open', 'Regressão não está aberta. Atualize a lista.', 409)
+  check(!issue.incidentCase, 'Use a prova nas duas revisões do incidente.', 409)
   const rule = await db.get('rule', p.id, issue.protectedBy || issue.ruleId || '')
   const successors = new Map()
   if (rule?.status === 'archived' && issue.scope?.contract === contractOf(rule)) {
@@ -314,7 +315,7 @@ export async function candidates(db, p, query) {
   }
 }
 
-async function closeCase(db, ctx, p, issue, resolution) {
+export async function closeCase(db, ctx, p, issue, resolution) {
   const active = await db.get('open', p.id, issue.key)
   check(active?.id === issue.id && active.lastRun === issue.lastRun, 'O caso mudou. Atualize a lista.', 409)
   issue.closed = now()

@@ -321,3 +321,74 @@ test('#56 · painel mostra o tempo, a versão, a revisão e o motivo de inconclu
   await until(() => passing.q('#view').textContent.includes('Resolvida'))
   assert.equal((await f.state()).openTotal, 0)
 })
+
+test('#56 · redução remove operações irrelevantes e preserva a dependência que produz o valor divergente', async (t) => {
+  const f = await setup(t)
+  const plan = fixed()
+  const { up, down } = plan.migrations[0]
+  up.unshift({ op: 'add', table: 't1', column: 'c3', value: 780589 })
+  up.push({ op: 'set', table: 't1', column: 'c2', value: 987654 })
+  down.push({ op: 'drop', table: 't1', column: 'c3' })
+  const mismatch = { ...clean, probe: 'mismatch' }
+  const source = await reproduce(f, plan, [mismatch, mismatch])
+  const c = await promote(f, source)
+  const { input } = await approve(f, c)
+  assert.deepEqual(
+    input.steps.map((s) => s.slice(1, 4)),
+    [
+      ['up', 'add', 'c2'],
+      ['up', 'set', 'c2'],
+    ],
+  )
+  assert.doesNotMatch(JSON.stringify(input), /780589|915743|987654|c3/)
+})
+
+test('#56 · descartar ou vencer uma fonte em uso invalida a renovação e uma prova anterior não reabre o caso', async (t) => {
+  const f = await setup(t)
+  const { c } = await prepare(f)
+  const earlier = await reproduce(f)
+  const accepted = await reserve(f, c)
+  await f.runner('complete', measurement(accepted))
+  await api(f, resolve(c, accepted))
+  await api(f, promotion(earlier), 409)
+  const fresh = await reproduce(f)
+  const reopened = await promote(f, fresh)
+  const reserved = await reserve(f, reopened, 'reserva-vencendo')
+  await f.api.store.tx(async (db) => {
+    const s = await db.get('replaySource', f.scope, fresh.source.id)
+    await db.put('replaySource', f.scope, s.id, { ...s, expiresAt: new Date(0).toISOString() }, 0)
+  })
+  await f.runner('extend', { id: reserved.id, lease: reserved.lease }, 409)
+  await f.runner('complete', measurement(reserved), 409)
+  await f.page()
+  assert.equal((await current(f)).pair.status, 'canceled')
+  assert.equal((await f.state()).openTotal, 1)
+})
+
+test('#56 · vincula o deploy indexado e reconfere o escopo da medição no encerramento', async (t) => {
+  const f = await setup(t)
+  await f.api.store.tx(async (db) => {
+    const incident = await db.get('incident', f.scope, f.incident.id)
+    await db.put(
+      'incident',
+      f.scope,
+      incident.id,
+      { ...incident, deploy: bad },
+      Date.parse(incident.observedAt),
+    )
+  })
+  const source = await reproduce(f)
+  await api(f, promotion(source, 'd'.repeat(40)), 409)
+  const c = await promote(f, source)
+  await approve(f, c)
+  const reserved = await reserve(f, c)
+  await f.runner('complete', measurement(reserved))
+  const { pair } = await current(f)
+  await f.api.store.tx(async (db) => {
+    const run = await db.get('run', f.p.id, pair.runId)
+    run.scope.participants[0].sha = 'e'.repeat(40)
+    await db.put('run', f.p.id, run.id, run)
+  })
+  await api(f, resolve(c, reserved), 409)
+  assert.equal((await f.state()).openTotal, 1)
+})

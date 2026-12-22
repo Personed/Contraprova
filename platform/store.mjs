@@ -17,7 +17,13 @@ const itemSchema = [
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
 ]
 // O marcador preserva a ordem de entrada mesmo após uma renovação.
-export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeliveries = true) {
+export function queueQuery(
+  pg,
+  allowReplay = true,
+  matchImage = false,
+  allowDeliveries = true,
+  allowProof = true,
+) {
   const field = (name) => (pg ? "(j.body::json->>'" + name + "')" : "json_extract(j.body,'$." + name + "')")
   const replayFormat = pg ? "j.body::json->'replay'->>'format'" : "json_extract(j.body,'$.replay.format')"
   const image = pg ? "j.body::json->'replay'->>'image'" : "json_extract(j.body,'$.replay.image')"
@@ -32,6 +38,7 @@ export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeli
     WHERE q.kind='queue' AND q.scope=$1
       ${allowReplay ? '' : 'AND ' + field('replay') + ' IS NULL'}
       ${allowReplay && !allowDeliveries ? 'AND ' + replayFormat + ' IS NULL' : ''}
+      ${allowProof ? '' : 'AND ' + field('incidentProof') + ' IS NULL'}
       ${matchImage ? 'AND COALESCE(' + image + ', $3) = $3' : ''}
       AND ${field('status')} IN ('waiting','running')
       AND COALESCE(CAST(${field('until')} AS bigint),0) <= $2
@@ -40,10 +47,10 @@ export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeli
 function repo(query, pg) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
-    async nextQueued(scope, at, allowReplay = true, image = null, allowDeliveries = true) {
+    async nextQueued(scope, at, allowReplay = true, image = null, allowDeliveries = true, allowProof = true) {
       const start = performance.now()
       const args = image ? [scope, at, image] : [scope, at]
-      const [row] = await rows(queueQuery(pg, allowReplay, Boolean(image), allowDeliveries), args)
+      const [row] = await rows(queueQuery(pg, allowReplay, Boolean(image), allowDeliveries, allowProof), args)
       if (!row) return null
       return {
         job: JSON.parse(row.body),
@@ -88,6 +95,16 @@ function repo(query, pg) {
     async get(k, s, id) {
       const [r] = await rows('SELECT body FROM cp_items WHERE kind=$1 AND scope=$2 AND id=$3', [k, s, id])
       return r ? JSON.parse(r.body) : null
+    },
+    async getMany(kind, scope, ids) {
+      const keys = [...new Set(ids)]
+      if (!keys.length) return new Map()
+      const slots = keys.map((_, i) => '$' + (i + 3)).join(',')
+      const records = await rows(
+        'SELECT id,body FROM cp_items WHERE kind=$1 AND scope=$2 AND id IN (' + slots + ')',
+        [kind, scope, ...keys],
+      )
+      return new Map(records.map(({ id, body }) => [id, JSON.parse(body)]))
     },
     async put(k, s, id, data, at = Date.now()) {
       await query(

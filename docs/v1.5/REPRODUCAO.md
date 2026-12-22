@@ -65,6 +65,8 @@ O executor retorna apenas o resultado da consulta, contagens e indicadores de re
 - A autorização vence em até 24 horas ou quando o incidente expira, o que ocorrer primeiro. A API recusa fontes vencidas imediatamente. A limpeza ocorre na consulta de incidentes, na autorização, na inicialização e a cada hora. **Descartar** apaga a fonte cifrada e cancela os trabalhos pendentes. Uma tentativa já entregue pode terminar localmente até o prazo, mas não pode renovar a reserva nem publicar um novo resultado. O resumo sanitizado do trabalho e a auditoria permanecem. Backups seguem a política da instalação.
 - Para reverter, suspenda os novos agendamentos, descarte as fontes pelo painel e aguarde os containers terminarem. Desative `CP_REPLAY` e atualize os executores e o servidor para a versão anterior. Não há migração do banco persistente do Counter.
 
+Enquanto a fonte estiver ativa, o titular pode [proteger o incidente](PROTECAO.md) a partir de uma divergência confirmada. A regra preserva uma linha simbólica e a parte relevante da migração.
+
 ## Verificação reproduzível
 
 Use Node.js 24 na raiz do repositório com as dependências instaladas. Para incluir os testes reais, configure `CP_TEST_POSTGRES` com um PostgreSQL descartável com pgvector. O teste Docker usa a distribuição do commit atual e verifica o descarte após interromper uma consulta longa.

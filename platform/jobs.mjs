@@ -15,6 +15,7 @@ import {
 } from './partitions.mjs'
 import { nextSequence, matchesRule } from './evidence.mjs'
 import { readReplay, judgeReplay } from './replay.mjs'
+import { proofContext, judgePair, savePair } from './incident-cases.mjs'
 import { record, reportOf, approved, readCoverage } from './projects.mjs'
 import { planCoverage } from '../lib/coverage.mjs'
 import { analyze } from '../lib/matrix.mjs'
@@ -57,6 +58,7 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     heads,
     coverage,
     checks: details.checks || null,
+    ...(details.incidentProof && { incidentProof: details.incidentProof }),
     rules: rules.map((r) => r.id),
     request: rules.map(({ id, name, unit, input, expected, contract, ruleRevision }) => ({
       id,
@@ -68,7 +70,10 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     })),
   }
   await db.put('job', p.id, job.id, job)
-  await db.put('queue', p.id, job.id, { id: job.id })
+  await db.put('queue', p.id, job.id, {
+    id: job.id,
+    ...(job.incidentProof && { sourceId: job.incidentProof.sourceId }),
+  })
   await log(db, p.w, actor, 'Enfileirou testes', job.id)
   return job
 }
@@ -162,7 +167,14 @@ export async function runner(db, key, action, b, env = {}) {
     // Limite de limpeza por transação para não monopolizar o banco após uma interrupção.
     for (let cleaned = 0; cleaned < 32; cleaned++) {
       const at = Date.now()
-      const item = await db.nextQueued(p.id, at, canReplay, requiredImage, b.deliveries === 1)
+      const item = await db.nextQueued(
+        p.id,
+        at,
+        canReplay,
+        requiredImage,
+        b.deliveries === 1,
+        b.protocol === 1 && b.incidentProof === 1 && Array.isArray(b.contracts) && b.contracts.includes(2),
+      )
       if (!item) {
         if (requiredImage) return { idle: true, incompatible: true, reason: 'replay_image' }
         break
@@ -189,8 +201,17 @@ export async function runner(db, key, action, b, env = {}) {
         j.replay.image = b.replayImage
         replay.image = b.replayImage
       }
-      // Na reserva por estado o próprio servidor escolhe os próximos vizinhos.
-      const partitioning = executor && j.coverage && j.status === 'waiting'
+      if (j.incidentProof) {
+        try {
+          await proofContext(db, p, j, env)
+        } catch (error) {
+          if (error.status !== 409) throw error
+          await outcome(db, j, 'canceled', error.message)
+          continue
+        }
+      }
+      // O par de revisões usa um único adaptador e uma única reserva.
+      const partitioning = !j.incidentProof && executor && j.coverage && j.status === 'waiting'
       if (
         (j.checks?.group && b.mergeGroup !== 1) ||
         (j.partition && !acceptsExecutor(j, executor)) ||
@@ -227,6 +248,7 @@ export async function runner(db, key, action, b, env = {}) {
         project: p.id,
         ...reservation,
         ...(replay && { replay }),
+        ...(j.incidentProof && { incidentProof: j.incidentProof }),
         repo: p.github?.repo,
         ...(b.coverage === 1 && j.coverage && { coverage: j.coverage }),
       }
@@ -254,6 +276,7 @@ export async function runner(db, key, action, b, env = {}) {
     )
   if (j.checks) check(await currentJob(db, p, j), 'Geração do Check expirada.', 409)
   const replay = j.replay && (await readReplay(db, p, j, env))
+  const pair = j.incidentProof && (await proofContext(db, p, j, env))
   if (j.replay) check(replay && j.replay.revision === b.revision, 'Fonte expirada ou versão divergente.', 409)
   if (action === 'extend') {
     const seen = await db.get('workerStatus', p.id, 'last')
@@ -315,6 +338,8 @@ export async function runner(db, key, action, b, env = {}) {
       'Resultado de outra execução.',
       409,
     )
+    const verdict = pair && judgePair(pair, report)
+    if (pair) report.branches = ['Correção ' + j.heads[0].sha.slice(0, 12)]
     const row = await record(
       db,
       p,
@@ -331,6 +356,12 @@ export async function runner(db, key, action, b, env = {}) {
       j,
     )
     j.runs.push(row.id)
+    if (verdict) {
+      j.proofReason = verdict.reason
+      await savePair(db, p, pair, row)
+      await outcome(db, j, verdict.status, verdict.note)
+      return { ok: true, status: verdict.status, note: verdict.note }
+    }
     const s = analyze(report)
     const sampled = row.coverage.mode !== 'exhaustive' && row.coverage.requiresRerun
     if (sampled) {

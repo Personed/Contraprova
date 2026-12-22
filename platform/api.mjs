@@ -4,12 +4,13 @@ import { readImpact, saveImpact } from './impact.mjs'
 import { expireIncidents, incidentPage, manageSource, receiveIncidents } from './incidents.mjs'
 import { incidentBytes } from '../lib/incidents.mjs'
 import { manageReplay, scheduleReplay } from './replay.mjs'
+import { incidentCaseAction } from './incident-cases.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
 import { github } from './github.mjs'
 import { billing } from './billing.mjs'
-import { runner, runnerProject, schedule, cancel } from './jobs.mjs'
+import { runner, runnerProject, schedule, cancel, enqueue } from './jobs.mjs'
 import {
   aiEnv,
   state,
@@ -316,6 +317,8 @@ export async function createApi(env, options = {}) {
       may(ctx)
       const p = await project(db, ctx, pid)
       switch (action) {
+        case 'incident-case':
+          return incidentCaseAction(db, ctx, p, b, env, enqueue)
         case 'replay-source':
           return manageReplay(db, ctx, p, b, env)
         case 'replay':
