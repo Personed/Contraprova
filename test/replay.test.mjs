@@ -549,3 +549,110 @@ test('#54 · painel exige autorização, exibe a versão, agenda e permite desca
   assert.equal((await f.state()).queueTotal, 0)
   assert.equal(q('[data-act=replayStart]'), null)
 })
+
+test('#55 · versão temporal exige capacidade nova, preserva a fila v1 e prova duas execuções vinculadas', async (t) => {
+  const { race, late } = await import('./delivery-fixtures.mjs')
+  const f = await setup(t)
+  const source = await f.authorize({ ...race(), kind: 'redacted' })
+  assert.equal(source.format, 'counter/deliveries/1')
+  await f.schedule(source, 'entregas-55')
+  await f.schedule(source, 'entregas-55')
+  assert.equal((await f.state()).usage, 1)
+  const legacy = await f.authorize()
+  const v1 = await f.schedule(legacy, 'original-54')
+  assert.equal((await f.runner('claim', capabilities)).id, v1.id)
+  assert.equal((await f.runner('claim', capabilities)).idle, true)
+  const enabled = { ...capabilities, deliveries: 1 }
+  const job = await f.runner('claim', enabled)
+  assert.equal(job.replay.revision, source.revision)
+  assert.equal(job.replay.clock, f.incident.observedAt)
+  const { analyzeDeliveries } = await import('../lib/deliveries.mjs')
+  const simulated = analyzeDeliveries(job.replay.plan)
+  const trial = {
+    effects: simulated.sequence.map((s) => s.effect),
+    reduced: simulated.reduction.sequence.map((s) => s.effect),
+  }
+  const body = proof(job, trial)
+  await f.runner('complete', { ...body, revision: legacy.revision }, 409)
+  await f.runner('complete', proof(job, { ...trial, reduced: null }), 422)
+  await f.runner('complete', proof(job, { ...trial, headers: sentinel }), 422)
+  assert.equal((await f.runner('complete', body)).status, 'failed')
+  assert.equal((await f.runner('complete', body)).duplicate, true)
+  const result = (await f.state()).jobs.find((j) => j.id === job.id).replayResult
+  assert.equal(result.seed, 55)
+  assert.equal(result.firstDivergence.reason, 'duplicate_write')
+  assert.equal(result.reduction.sequence.length, 4)
+  assert.ok(!JSON.stringify(result).includes(sentinel))
+  const next = await f.authorize(late())
+  await f.schedule(next, 'webhook-55')
+  const reserved = await f.runner('claim', enabled)
+  await f.discard(next)
+  await f.runner('complete', proof(reserved, trial), 409)
+  assert.equal((await f.state()).openTotal, 0)
+  await noData(f)
+})
+
+test('#55 · painel prepara a corrida e mostra a semente, a primeira divergência e a sequência reduzida', async (t) => {
+  const f = await setup(t)
+  const { q, w } = await openPanel(t, f.root, f.owner, f.root + '/#integracoes')
+  q('[data-act=incidents]').click()
+  await until(() => q('[data-act=deliverySetup]'))
+  q('[data-act=deliverySetup]').click()
+  const form = q('form[data-action="replay-source"]')
+  const plan = JSON.parse(form.elements.plan.value)
+  assert.equal(plan.format, 'counter/deliveries/1')
+  assert.equal(form.elements.confirmed.checked, false)
+  form.elements.confirmed.checked = true
+  form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => q('[data-act=replayStart]'))
+  const [source] = (await f.page()).replaySources
+  await f.schedule(source)
+  const job = await f.runner('claim', { ...capabilities, deliveries: 1 })
+  const { analyzeDeliveries } = await import('../lib/deliveries.mjs')
+  const model = analyzeDeliveries(plan)
+  const trial = {
+    effects: model.sequence.map((s) => s.effect),
+    reduced: model.reduction.sequence.map((s) => s.effect),
+  }
+  await f.runner('complete', proof(job, trial))
+  const panel = await openPanel(t, f.root, f.owner, f.root + '/#fila')
+  const text = panel.q('#view').textContent
+  assert.ok(text.includes('Semente ' + plan.seed))
+  assert.ok(text.includes('Primeira divergência'))
+  assert.ok(text.includes('Escrita duplicada'))
+  assert.ok(text.includes('Sequência reduzida'))
+  assert.ok(!text.includes(sentinel))
+})
+
+for (const postgres of [false, true])
+  test(
+    '#55 · a fila respeita o formato e a imagem ao mesmo tempo em ' + (postgres ? 'PostgreSQL' : 'SQLite'),
+    postgres ? pgOnly : {},
+    async (t) => {
+      const { race } = await import('./delivery-fixtures.mjs')
+      const f = await setup(t, postgres ? (await isolatedPostgres(t)).env : {})
+      const legacy = await f.schedule(await f.authorize(), 'anterior-55')
+      const pinned = await f.runner('claim', capabilities)
+      assert.equal(pinned.id, legacy.id)
+      const temporal = await f.schedule(await f.authorize(race()), 'temporal-55')
+      await f.api.store.tx(async (db) => {
+        const job = await db.get('job', f.p.id, pinned.id)
+        await db.put('job', f.p.id, job.id, { ...job, until: 0 })
+        const marker = await db.get('queue', f.p.id, job.id)
+        await db.put('queue', f.p.id, job.id, marker, Date.now() - 1000)
+      })
+      const other = { ...capabilities, replayImage: 'sha256:' + 'c'.repeat(64) }
+      assert.deepEqual(await f.runner('claim', other), {
+        idle: true,
+        incompatible: true,
+        reason: 'replay_image',
+      })
+      const ready = await f.runner('claim', { ...other, deliveries: 1 })
+      assert.equal(ready.id, temporal.id)
+      assert.equal(ready.replay.image, other.replayImage)
+      const resumed = await f.runner('claim', capabilities)
+      assert.equal(resumed.id, legacy.id)
+      assert.equal(resumed.replay.image, pinned.replay.image)
+      assert.equal((await f.runner('complete', proof(resumed))).status, 'passed')
+    },
+  )
