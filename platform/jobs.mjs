@@ -58,6 +58,7 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     heads,
     coverage,
     checks: details.checks || null,
+    ...(details.handoff && { handoff: details.handoff }),
     rules: rules.map((r) => r.id),
     request: rules.map(({ id, name, unit, input, expected, contract, ruleRevision }) => ({
       id,
@@ -69,7 +70,7 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     })),
   }
   await db.put('job', p.id, job.id, job)
-  if (!job.checks && heads.length === 1) {
+  if (!job.checks && !job.handoff && heads.length === 1) {
     for (const rule of rules) {
       if (rule.incident)
         await db.put('incidentAttempt', p.id, incidentAttemptKey(rule.id, job), { id: job.id })
@@ -149,6 +150,45 @@ export async function runnerProject(db, key) {
   check(p?.workerHash === hash(key), 'Credencial expirada.', 403)
   return p
 }
+async function activeHandoff(db, p, job) {
+  if (job.w !== p.w || job.p !== p.id || !(await db.tokenProject({ w: p.w, p: p.id }))) return false
+  const receiver = await db.brain({
+    workspaceId: p.w,
+    projectId: p.id,
+    agent: job.handoff.agent,
+    role: 'handoff',
+  })
+  return receiver.validJob(job)
+}
+
+// O ensaio do destinatário é diagnóstico. Não criar outra ocorrência, prova ou Check.
+async function finishHandoff(db, job, reports, receipt) {
+  check(Array.isArray(reports) && reports.length === 1, 'Esperado um resultado.', 422)
+  const report = reportOf(reports[0])
+  const commits = [job.base, ...job.heads.map((head) => head.sha)]
+  check(
+    matchesRule(report, job.request[0]) &&
+      JSON.stringify(report.commits) === JSON.stringify(commits) &&
+      reports[0].adapter === job.handoff.adapter &&
+      report.repeat === job.handoff.repeat,
+    'Medição incompatível com a transferência.',
+    409,
+  )
+  const result = analyze(report)
+  const reproduced = result.minimal.includes((1 << job.heads.length) - 1)
+  const uncertain = result.unknown.length || result.status === 'failed-base'
+  job.handoff.verdict = uncertain ? 'inconclusive' : reproduced ? 'reproduced' : 'not_reproduced'
+  job.receipt = receipt
+  const status = uncertain ? 'incomplete' : result.status
+  const note = uncertain
+    ? 'Reprodução inconclusiva.'
+    : reproduced
+      ? 'Caso mínimo reproduzido.'
+      : 'O mínimo não se repetiu.'
+  await outcome(db, job, status, note)
+  return { ok: true, status, note }
+}
+
 export async function runner(db, key, action, b, env = {}) {
   const p = await runnerProject(db, key)
   if (action === 'claim') {
@@ -169,7 +209,7 @@ export async function runner(db, key, action, b, env = {}) {
     // Limite de limpeza por transação para não monopolizar o banco após uma interrupção.
     for (let cleaned = 0; cleaned < 32; cleaned++) {
       const at = Date.now()
-      const item = await db.nextQueued(p.id, at, canReplay, requiredImage, b.deliveries === 1)
+      const item = await db.nextQueued(p.id, at, canReplay, requiredImage, b.deliveries === 1, b.handoff === 1)
       if (!item) {
         if (requiredImage) return { idle: true, incompatible: true, reason: 'replay_image' }
         break
@@ -186,6 +226,10 @@ export async function runner(db, key, action, b, env = {}) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
       }
+      if (j.handoff && (j.attempts > 0 || !(await activeHandoff(db, p, j)))) {
+        await outcome(db, j, 'canceled', 'Reserva de reprodução encerrada.')
+        continue
+      }
       let replay
       if (j.replay) {
         replay = await readReplay(db, p, j, env)
@@ -197,7 +241,7 @@ export async function runner(db, key, action, b, env = {}) {
         replay.image = b.replayImage
       }
       // Na reserva por estado o próprio servidor escolhe os próximos vizinhos.
-      const partitioning = executor && j.coverage && j.status === 'waiting'
+      const partitioning = !j.handoff && executor && j.coverage && j.status === 'waiting'
       if (
         (j.checks?.group && b.mergeGroup !== 1) ||
         (j.partition && !acceptsExecutor(j, executor)) ||
@@ -234,6 +278,7 @@ export async function runner(db, key, action, b, env = {}) {
         project: p.id,
         ...reservation,
         ...(replay && { replay }),
+        ...(j.handoff && { handoff: { repeat: j.handoff.repeat, adapter: j.handoff.adapter } }),
         repo: p.github?.repo,
         ...(b.coverage === 1 && j.coverage && { coverage: j.coverage }),
       }
@@ -241,6 +286,7 @@ export async function runner(db, key, action, b, env = {}) {
     return { idle: true }
   }
   const j = await db.get('job', p.id, line(b.id, 24))
+  if (j?.handoff) check(await activeHandoff(db, p, j), 'Transferência expirada ou substituída.', 409)
   // Reenvio idêntico deve recuperar a resposta se a conexão cair depois do commit.
   const receipt = action === 'complete' ? hash(JSON.stringify(b)) : null
   if (
@@ -293,6 +339,7 @@ export async function runner(db, key, action, b, env = {}) {
     await outcome(db, j, status, note)
     return { ok: true, status, note }
   }
+  if (j.handoff) return finishHandoff(db, j, b.reports, receipt)
   const reports = slot ? await collectState(db, j, slot, b, receipt) : b.reports
   if (slot && !reports) return { ok: true, status: 'running' }
   j.receipt = receipt

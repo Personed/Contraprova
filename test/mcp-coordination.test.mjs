@@ -147,6 +147,7 @@ test(
       'save_checkpoint',
       'release_task',
       'complete_task',
+      'transfer_case_v1',
     ])
     const {
       runs: [run],

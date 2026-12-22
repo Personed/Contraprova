@@ -50,7 +50,7 @@ export function workspaceInfo({ ws, role }) {
 export async function projectPage(db, p, kind, cursor) {
   const page = await db.page(kind, p.id, kind === 'job' ? 50 : 30, cursor)
   if (kind === 'job') {
-    page.items = page.items.map(({ lease, receipt, request, partition, stateReceipts, ...job }) => job)
+    page.items = page.items.map(({ lease, receipt, request, partition, stateReceipts, handoff, ...job }) => job)
   } else {
     for (const issue of page.items) {
       // Casos anteriores à introdução de pending mantêm a execução como fonte de verdade.

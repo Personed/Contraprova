@@ -18,7 +18,7 @@ const itemSchema = [
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
 ]
 // O marcador preserva a ordem de entrada mesmo após uma renovação.
-export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeliveries = true) {
+export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeliveries = true, allowHandoff = true) {
   const field = (name) => (pg ? "(j.body::json->>'" + name + "')" : "json_extract(j.body,'$." + name + "')")
   const replayFormat = pg ? "j.body::json->'replay'->>'format'" : "json_extract(j.body,'$.replay.format')"
   const image = pg ? "j.body::json->'replay'->>'image'" : "json_extract(j.body,'$.replay.image')"
@@ -31,6 +31,7 @@ export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeli
   return `SELECT q.stamp,j.body FROM cp_items q
     ${join}
     WHERE q.kind='queue' AND q.scope=$1
+      ${allowHandoff ? '' : 'AND ' + field('handoff') + ' IS NULL'}
       ${allowReplay ? '' : 'AND ' + field('replay') + ' IS NULL'}
       ${allowReplay && !allowDeliveries ? 'AND ' + replayFormat + ' IS NULL' : ''}
       ${matchImage ? 'AND COALESCE(' + image + ', $3) = $3' : ''}
@@ -42,10 +43,10 @@ function repo(query, pg, brain = false) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
     ...reviewStore(rows, pg, brain),
-    async nextQueued(scope, at, allowReplay = true, image = null, allowDeliveries = true) {
+    async nextQueued(scope, at, allowReplay = true, image = null, allowDeliveries = true, allowHandoff = true) {
       const start = performance.now()
       const args = image ? [scope, at, image] : [scope, at]
-      const [row] = await rows(queueQuery(pg, allowReplay, Boolean(image), allowDeliveries), args)
+      const [row] = await rows(queueQuery(pg, allowReplay, Boolean(image), allowDeliveries, allowHandoff), args)
       if (!row) return null
       return {
         job: JSON.parse(row.body),

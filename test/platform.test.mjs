@@ -739,3 +739,16 @@ if (process.env.CP_TEST_DOCKER === '1')
     assert.ok((await f.state()).analysis.some((i) => i.reopenedFrom === issue.id && i.incident.broken === again))
     assert.equal(git(repo, 'status', '--porcelain'), '')
   })
+
+test('Execução local · #58 · o executor fixa o adaptador e as repetições da transferência', async (t) => {
+  const { settings, sha } = await gitFixture(t)
+  const job = { base: sha('main'), heads: [{ sha: sha('stream') }], rules: [rule] }
+  const [original] = measureJob(job, settings)
+  job.handoff = { adapter: original.adapter, repeat: 2 }
+  const [result] = measureJob(job, settings)
+  assert.equal(result.repeat, 2)
+  assert.deepEqual(result.rows, original.rows)
+  assert.equal(result.adapter, original.adapter)
+  job.handoff.adapter = 'f'.repeat(64)
+  assert.throws(() => measureJob(job, settings), /adaptador.*transferência/i)
+})
