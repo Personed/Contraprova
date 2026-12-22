@@ -66,7 +66,7 @@ Na v1.1, começar em paralelo por #19, #20 e #21. A otimização #22 usa as medi
 | --- | --- |
 | [#53](https://github.com/Personed/Counter/issues/53) Receber incidentes redigidos de OpenTelemetry, Sentry, Grafana e Datadog · [Origens, prévia e retenção](v1.5/INCIDENTES.md) | [#41](https://github.com/Personed/Counter/issues/41), [#45](https://github.com/Personed/Counter/issues/45) |
 | [#54](https://github.com/Personed/Counter/issues/54) Reproduzir incidentes com estado e migrações de banco · [Autorização, ensaio e descarte](v1.5/REPRODUCAO.md) | [#53](https://github.com/Personed/Counter/issues/53), [#48](https://github.com/Personed/Counter/issues/48) |
-| [#55](https://github.com/Personed/Counter/issues/55) Reproduzir concorrência, reentregas e webhooks fora de ordem | [#54](https://github.com/Personed/Counter/issues/54), [#49](https://github.com/Personed/Counter/issues/49) |
+| [#55](https://github.com/Personed/Counter/issues/55) Reproduzir concorrência, reentregas e webhooks fora de ordem · [Simulação e redução](v1.5/ENTREGAS.md) | [#54](https://github.com/Personed/Counter/issues/54), [#49](https://github.com/Personed/Counter/issues/49) |
 | [#56](https://github.com/Personed/Counter/issues/56) Transformar um incidente reproduzido em regressão protegida | [#55](https://github.com/Personed/Counter/issues/55), [#50](https://github.com/Personed/Counter/issues/50) |
 
 ## [v1.6 · Correções por agentes e memória de engenharia](https://github.com/Personed/Counter/milestone/12)

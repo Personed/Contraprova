@@ -29,8 +29,8 @@ test('#55 · a barreira conserva duas leituras antes da escrita e a chave atômi
   assert.equal(failure.reason, 'duplicate_write')
   assert.equal(failure.atMs, 15)
   assert.equal(failure.step, 6)
-  assert.equal(failure.expected, 'ignored')
-  assert.equal(failure.actual, 'applied')
+  assert.equal(failure.expectedEffect, 'ignored')
+  assert.equal(failure.actualEffect, 'applied')
   assert.equal(original.sequence[failure.step - 1].delivery, failure.delivery)
   const fixed = await analyze(race(true))
   assert.equal(fixed.firstDivergence, null)
@@ -241,7 +241,18 @@ test('#55 · PostgreSQL embarcado reproduz o original e o reduzido em duas execu
     late(),
     late(true),
     planOf([delivery({ fault: 'after', retryMs: 10 })], 'always'),
+    planOf([delivery({ fault: 'after', retryMs: 10 })], 'atomic'),
     planOf([delivery({ fault: 'before', retryMs: 30 }), delivery({ copies: 3 })], 'atomic'),
+    planOf(
+      [
+        delivery({ fault: 'before', retryMs: 25, barrier: 'b2', copies: 2 }),
+        delivery({ service: 'webhook', version: 4, sentMs: 10, fault: 'after', retryMs: 20 }),
+        delivery({ service: 'webhook', version: 2, delayMs: 30 }),
+      ],
+      'atomic',
+      'version',
+      0xffffffff,
+    ),
   ]) {
     const expected = await analyze(plan)
     const trials = []
@@ -279,17 +290,11 @@ test(
       await Promise.all([run(2), run(3)])
       const row = (await admin.query(report)).rows[0].report
       assert.deepEqual(row.effects.slice(0, 2), ['fresh', 'fresh'])
-      assert.equal(row.effects.filter((v) => v === 'applied').length, write === 'check' ? 2 : 1)
-      const tables = (
-        await admin.query(
-          "SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename LIKE 'sim_%'",
-        )
-      ).rows
-      assert.ok(tables.length)
-      for (const { tablename } of tables) {
-        assert.match(tablename, /^sim_[a-z]+$/)
-        await admin.query('DROP TABLE ' + tablename + ' CASCADE')
-      }
+      const expected = write === 'check' ? 2 : 1
+      assert.equal(row.effects.filter((v) => v === 'applied').length, expected)
+      const stored = await admin.query('SELECT count(*)::int AS total FROM sim_receipts WHERE run=1')
+      assert.equal(stored.rows[0].total, expected)
+      await admin.query('DROP TABLE sim_log, sim_receipts, sim_state')
     }
   },
 )

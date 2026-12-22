@@ -17,8 +17,9 @@ const itemSchema = [
   'CREATE INDEX IF NOT EXISTS cp_time ON cp_items (kind,stamp)',
 ]
 // O marcador preserva a ordem de entrada mesmo após uma renovação.
-export function queueQuery(pg, allowReplay = true, matchImage = false) {
+export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeliveries = true) {
   const field = (name) => (pg ? "(j.body::json->>'" + name + "')" : "json_extract(j.body,'$." + name + "')")
+  const replayFormat = pg ? "j.body::json->'replay'->>'format'" : "json_extract(j.body,'$.replay.format')"
   const image = pg ? "j.body::json->'replay'->>'image'" : "json_extract(j.body,'$.replay.image')"
   // Buscar pelo índice primário antes de decodificar o JSON. Sem LIMIT interno,
   // o otimizador pode materializar todos os trabalhos para filtrar uma única reserva.
@@ -30,6 +31,7 @@ export function queueQuery(pg, allowReplay = true, matchImage = false) {
     ${join}
     WHERE q.kind='queue' AND q.scope=$1
       ${allowReplay ? '' : 'AND ' + field('replay') + ' IS NULL'}
+      ${allowReplay && !allowDeliveries ? 'AND ' + replayFormat + ' IS NULL' : ''}
       ${matchImage ? 'AND COALESCE(' + image + ', $3) = $3' : ''}
       AND ${field('status')} IN ('waiting','running')
       AND COALESCE(CAST(${field('until')} AS bigint),0) <= $2
@@ -38,10 +40,10 @@ export function queueQuery(pg, allowReplay = true, matchImage = false) {
 function repo(query, pg) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
-    async nextQueued(scope, at, allowReplay = true, image = null) {
+    async nextQueued(scope, at, allowReplay = true, image = null, allowDeliveries = true) {
       const start = performance.now()
       const args = image ? [scope, at, image] : [scope, at]
-      const [row] = await rows(queueQuery(pg, allowReplay, Boolean(image)), args)
+      const [row] = await rows(queueQuery(pg, allowReplay, Boolean(image), allowDeliveries), args)
       if (!row) return null
       return {
         job: JSON.parse(row.body),

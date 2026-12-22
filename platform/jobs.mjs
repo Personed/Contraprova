@@ -162,7 +162,7 @@ export async function runner(db, key, action, b, env = {}) {
     // Limite de limpeza por transação para não monopolizar o banco após uma interrupção.
     for (let cleaned = 0; cleaned < 32; cleaned++) {
       const at = Date.now()
-      const item = await db.nextQueued(p.id, at, canReplay, requiredImage)
+      const item = await db.nextQueued(p.id, at, canReplay, requiredImage, b.deliveries === 1)
       if (!item) {
         if (requiredImage) return { idle: true, incompatible: true, reason: 'replay_image' }
         break

@@ -48,7 +48,7 @@ Se o projeto tiver executores com imagens diferentes, cada um recebe o trabalho 
 | Operações | `add` adiciona uma coluna e inicializa todas as linhas com `value`. `set` substitui todas as linhas da coluna por `value`. `drop` remove a coluna. `rename` usa `to` para o novo alias. Todas precisam de `table` e `column`. |
 | `probe` | Compara uma coluna após as migrações com um valor esperado por linha, respeitando a ordem inicial. `expected` e `value` aceitam ainda `"clock"`, o instante do incidente em milissegundos Unix. |
 
-A versão atual cobre colunas inteiras anuláveis, renomeação, adição, remoção e preenchimento. SQL livre, outras expressões, entrada de arquivos, alterações de cardinalidade, índices, restrições de negócio, serviços externos e concorrência estão fora do formato. O relógio virtual vale para as operações declaradas. O sistema operacional mantém o relógio real para impor os prazos.
+O formato `counter/replay/1` cobre colunas inteiras anuláveis, renomeação, adição, remoção e preenchimento. SQL livre, outras expressões, entrada de arquivos, alterações de cardinalidade, índices e restrições de negócio estão fora desse formato. Para [simular concorrência, reentregas e webhooks fora de ordem](ENTREGAS.md), escolha **Simular entregas** no mesmo incidente. Cada formato usa seu próprio plano. O relógio virtual vale para as operações declaradas. O sistema operacional mantém o relógio real para impor os prazos.
 
 ## Como interpretar a evidência
 

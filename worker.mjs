@@ -387,7 +387,7 @@ export async function work(env, once = false, inspect = false) {
       coverage: 1,
       riskExpansion: 1,
       mergeGroup: 1,
-      ...(image && { replay: 1, replayImage: image }),
+      ...(image && { replay: 1, replayImage: image, deliveries: 1 }),
       ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],
       profiles: ['events', ...profileTypes],

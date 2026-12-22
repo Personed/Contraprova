@@ -1,11 +1,12 @@
 import { charge, decrypt, encrypt, hash, id, line, log, may, now, requireThat as check } from './common.mjs'
 import { releaseJob } from './checks.mjs'
 import { replayRevision, validateReplay } from '../lib/replay.mjs'
+import { analyzeDeliveries, deliveryFormat } from '../lib/deliveries.mjs'
 
 const scope = (p) => p.w + '/' + p.id
 const time = async (db) => (db.clock ? (await db.clock()).getTime() : Date.now())
 const aad = (p, s) => ['replay', scope(p), s.id, s.revision].join('/')
-const metadata = ({ id, incident, revision, kind, expiresAt, clock, deploy }) => ({
+const metadata = ({ id, incident, revision, kind, expiresAt, clock, deploy, format }) => ({
   id,
   incident,
   revision,
@@ -13,6 +14,7 @@ const metadata = ({ id, incident, revision, kind, expiresAt, clock, deploy }) =>
   expiresAt,
   clock,
   deploy,
+  ...(format && { format }),
 })
 
 async function cancelPending(db, project, sourceId) {
@@ -82,6 +84,7 @@ export async function manageReplay(db, ctx, p, b, env) {
     id: id(),
     incident: incident.id,
     kind: b.plan.kind,
+    ...(b.plan.format === deliveryFormat && { format: deliveryFormat }),
     clock: incident.observedAt,
     deploy: incident.deploy,
     expiresAt: new Date(Math.min(at + 86400000, Date.parse(incident.expiresAt))).toISOString(),
@@ -183,7 +186,56 @@ function confirms(plan, changed) {
   return true
 }
 
+function judgeDeliveries(plan, trials) {
+  const model = analyzeDeliveries(plan)
+  const invalid = 'Evidência de entregas inválida.'
+  check(Array.isArray(trials) && trials.length === 2, invalid, 422)
+  function observations(effects, sequence) {
+    if (!sequence) return effects === null
+    return (
+      Array.isArray(effects) &&
+      effects.length === sequence.length &&
+      effects.every((effect, i) => {
+        const action = sequence[i].action
+        if (action === 'read') return ['fresh', 'seen'].includes(effect)
+        if (action === 'write') return ['applied', 'ignored'].includes(effect)
+        return effect === 'retry'
+      })
+    )
+  }
+  const reports = trials.map((trial) => {
+    const { effects, reduced } = trial ?? {}
+    check(
+      observations(effects, model.sequence) &&
+        observations(reduced, model.reduction?.sequence) &&
+        Object.keys(trial).length === 2,
+      invalid,
+      422,
+    )
+    return JSON.stringify([effects, reduced])
+  })
+  const identity = { format: deliveryFormat, seed: model.seed, repetitions: 2 }
+  if (reports[0] !== reports[1])
+    return { status: 'incomplete', note: 'As duas sequências divergiram.', result: identity }
+  // A API reconstrói a agenda completa e o caso reduzido. Não aceitar um
+  // veredito enviado pelo executor nem promover uma sequência truncada.
+  const effects = (s) => s.sequence.map((step) => step.effect)
+  check(
+    reports[0] === JSON.stringify([effects(model), model.reduction ? effects(model.reduction) : null]),
+    invalid,
+    422,
+  )
+  return {
+    status: model.firstDivergence ? 'failed' : 'passed',
+    note: model.firstDivergence
+      ? 'Efeito divergente confirmado nas duas repetições.'
+      : 'Entregas confirmadas sem efeitos duplicados ou regressão de versão.',
+    result: { ...identity, ...model },
+  }
+}
+
 export function judgeReplay(plan, trials) {
+  if (plan.format === deliveryFormat) return judgeDeliveries(plan, trials)
   const { total, changes } = validateReplay(plan)
   const invalid = 'Resultado de reprodução inválido.'
   const n = plan.migrations.length
