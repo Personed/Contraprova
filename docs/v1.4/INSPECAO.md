@@ -42,9 +42,50 @@ O exemplo retorna 1. A entrega ABDCE passa. Retirar D antes de C aumenta o valor
 
 O modo offline valida um relatório de até 1 MiB e recalcula os resultados localmente. Um arquivo baixado é uma cópia sob controle de quem o salvou. A revogação do acesso impede novas consultas e não apaga cópias existentes. O cliente não usa uma cópia antiga em caso de falha de rede ou expiração.
 
+## Comparar duas entregas
+
+Indique a entrega atual e passe a anterior em `--against`. Com `CP_URL` e `CP_INSPECT_TOKEN` configurados, compare a PR atual com o ID da medição anterior. Para repetir exatamente a mesma comparação, use dois IDs fixos.
+
+```sh
+node cli.mjs inspect pr:18 --against 0123456789abcdef01234567 --json
+```
+
+Para testar sem rede, use o arquivo `entrega.json` do exemplo anterior e gere a versão corrigida em um arquivo novo.
+
+```sh
+node --input-type=module -e "import data from './web/demo.json' with { type: 'json' }; console.log(JSON.stringify(data[3]))" > corrigido.json
+node cli.mjs inspect --offline corrigido.json --against entrega.json
+node cli.mjs inspect --offline corrigido.json --against entrega.json --json
+```
+
+O exemplo retorna 0 e mostra sete diferenças. Em `ABDCE/D/0`, a primeira retirada de D passou de 2.500 para 1.200. A chave `A+B+C` identifica uma combinação da matriz. Em `ABCDE/3`, o índice 3 identifica a terceira integração da sequência, cuja posição 0 é a base.
+
+Confira se A, B e as demais posições correspondem às mesmas mudanças nos dois lados. O Counter alinha as posições pela combinação, pela ordem de entrega e pela retirada. Alterar apenas a ordem das linhas, os commits ou a duração não conta como diferença de medição. Um resultado entra na lista quando muda o valor escalar, o estado ou o motivo, ou quando uma etapa só existe de um lado.
+
+Os dois relatórios precisam ter o mesmo tipo de medição, objetivo comparável e número de mudanças. O modo local também confere o nome da regra, a unidade, o contrato e o objetivo completo. No servidor, as duas leituras usam o mesmo acesso e projeto. Se os dois identificadores de regra ou as duas revisões forem conhecidos, eles precisam coincidir. Quando faltar a revisão da regra, confira a equivalência manualmente.
+
+Com `--against --json`, o objeto `counter/comparison/1` contém `before` e `after` no formato de inspeção, além de `changes` com o caminho original de cada evidência e `null` no lado ausente. `sameBase` vale `null` se faltar um dos commits de base. `ruleVerified` indica se as duas revisões da regra foram informadas e coincidem. A comparação é feita sobre as medições projetadas. Valores estruturados privados ficam fora do resultado.
+
+O código 3 indica que pelo menos uma das revisões está desatualizada. Em seguida, o código 2 indica uma base inválida ou medição incompleta em algum dos lados. Nos demais casos vale o resultado da entrega atual, 1 para divergência ou 0 para sucesso. Uma falha corrigida pode retornar 0 mesmo com diferenças. Se uma consulta falhar ou os relatórios forem incompatíveis, o comando retorna 2 com o erro de inspeção, sem resultado parcial.
+
 ## Comparar no VS Code
 
-Prepare a extensão local em uma pasta nova. O script copia apenas o manifesto, o código da extensão e os módulos de leitura. Com o comando `code` disponível, abra a janela de desenvolvimento.
+Use Node.js 24 e Git na raiz do Counter para gerar o instalador. Com o comando `code` disponível, instale o pacote e abra uma pasta confiável no VS Code 1.95 ou superior.
+
+```sh
+npm run editor:build
+code --install-extension .data/editor/counter-review-0.1.0.vsix
+```
+
+Também é possível usar **Extensões → Instalar do VSIX**. Para preservar um pacote anterior, gere a próxima cópia em outra pasta com `npm run editor:build -- .data/editor-novo`.
+
+Na paleta, selecione **Counter: Comparar entregas**. Escolha duas revisões do Counter ou dois relatórios locais. Informe primeiro a entrega anterior e depois a atual. A anterior aparece à esquerda e a atual à direita. Clique no lado desejado antes de abrir a revisão no painel ou preparar a reprodução.
+
+### Inspecionar uma entrega
+
+Os comandos de inspeção continuam disponíveis para comparar uma execução com o resultado esperado.
+
+Para desenvolver a extensão sem instalar o VSIX, prepare uma pasta nova e abra a janela de desenvolvimento.
 
 ```sh
 node scripts/editor.mjs
@@ -61,7 +102,7 @@ No PowerShell, use `code --extensionDevelopmentPath="$PWD/dist/counter-vscode"`.
 
 ## Interpretar a resposta
 
-`--json` escreve um objeto `counter/inspection/1` na saída padrão. A resposta inclui `source`, `revision`, `reviewPath`, `freshness`, `commits`, `repeat`, `type`, `expected`, `matrix`, `sequences` e `plans`. A revisão identifica projeto, execução, regra, caso e Check quando disponíveis. As posições da evidência apontam para o relatório original. Dados estruturados ficam resumidos pelo veredito, motivo e métricas escalares. Nomes de branches, entradas, autores, eventos brutos e imagens ficam fora da projeção.
+Para uma entrega, `--json` escreve um objeto `counter/inspection/1` na saída padrão. A resposta inclui `source`, `revision`, `reviewPath`, `freshness`, `commits`, `repeat`, `type`, `expected`, `matrix`, `sequences` e `plans`. A revisão identifica projeto, execução, regra, caso e Check quando disponíveis. As posições da evidência apontam para o relatório original. Dados estruturados ficam resumidos pelo veredito, motivo e métricas escalares. Nomes de branches, entradas, autores, eventos brutos e imagens ficam fora da projeção.
 
 | Validade | Interpretação |
 | --- | --- |
@@ -80,4 +121,4 @@ node --test --test-concurrency=1 --test-name-pattern='#52' test/inspection.test.
 
 Os testes usam dados sintéticos, Git em diretório descartável, um painel em JSDOM e os comandos da extensão com a API do editor simulada. Configure `CP_TEST_POSTGRES` para um banco descartável com pgvector para incluir autenticação, expiração, revogação e a comparação da mesma PR entre as três interfaces.
 
-Para reverter, feche a janela de desenvolvimento, remova a pasta gerada e revogue os tokens criados para o teste. Restaure a CLI, o painel e o servidor anteriores. A inspeção não altera o esquema do banco, o formato dos relatórios ou o protocolo do executor.
+Para remover o VSIX, use `code --uninstall-extension personed.counter-review`. Se usou a janela de desenvolvimento, feche-a e remova a pasta gerada. Revogue os tokens criados para o teste. Para reverter apenas a comparação entre entregas, restaure a extensão e a CLI anteriores. A comparação não altera o servidor, o esquema do banco, o formato dos relatórios ou o protocolo do executor.

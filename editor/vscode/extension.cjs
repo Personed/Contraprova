@@ -3,8 +3,17 @@ const { randomUUID } = require('node:crypto')
 // O pacote contém só código do Counter. Nada é importado da pasta aberta no editor.
 async function register(vscode, context, env) {
   const { commands, window, workspace, Uri } = vscode
-  const { online, offline, comparisonText, reproduction, counterOrigin, safeError } =
-    await import('./lib/inspect-client.mjs')
+  const {
+    online,
+    offline,
+    comparisonText,
+    reproduction,
+    counterOrigin,
+    safeError,
+    compareDeliveries,
+    comparisonTitle,
+    changesText,
+  } = await import('./lib/inspect-client.mjs')
   const documents = new Map()
   const scheme = 'counter-inspection'
   context.subscriptions.push(
@@ -25,16 +34,24 @@ async function register(vscode, context, env) {
       }),
     )
   }
-  async function display(view, origin) {
+  async function display(view, origin, pair) {
     const prefix = scheme + ':/' + randomUUID() + '/'
     const left = Uri.parse(prefix + 'referencia.txt')
     const right = Uri.parse(prefix + 'medicao.txt')
-    const review = origin && view.reviewPath ? origin + view.reviewPath : null
-    const model = { review, view }
-    const title = 'Counter · Referência e matriz ↔ Medição · ' + (view.revision?.run ?? 'offline')
+    const model = (item, text) => ({
+      review: origin && item.reviewPath ? origin + item.reviewPath : null,
+      view: item,
+      text,
+    })
+    const title = pair
+      ? 'Counter · ' + comparisonTitle(pair)
+      : 'Counter · Referência e matriz ↔ Medição · ' + (view.revision?.run ?? 'offline')
     try {
-      documents.set(left.toString(), { ...model, text: comparisonText(view, true) })
-      documents.set(right.toString(), { ...model, text: comparisonText(view) })
+      documents.set(
+        left.toString(),
+        model(pair?.before ?? view, pair ? changesText(pair, 'before') : comparisonText(view, true)),
+      )
+      documents.set(right.toString(), model(view, pair ? changesText(pair, 'after') : comparisonText(view)))
       await commands.executeCommand('vscode.diff', left, right, title, { preview: false })
     } catch (error) {
       documents.delete(left.toString())
@@ -43,11 +60,15 @@ async function register(vscode, context, env) {
     }
   }
   const active = () => documents.get(window.activeTextEditor?.document.uri.toString())
-  command('inspect', async () => {
+  async function remote(compare) {
     const value = env.CP_URL || (await window.showInputBox({ prompt: 'Origem HTTPS do Counter' }))
     if (!value) return
     const origin = counterOrigin(value)
-    const ref = await window.showInputBox({ prompt: 'ID, link da revisão, pr:N, sha:SHA ou case:ID' })
+    const input = (title) =>
+      window.showInputBox({ title, prompt: 'ID, link da revisão, pr:N, sha:SHA ou case:ID' })
+    const previous = compare && (await input('Counter · Entrega anterior'))
+    if (compare && !previous) return
+    const ref = await input(compare ? 'Counter · Entrega atual' : 'Counter · Inspecionar entrega')
     if (!ref) return
     const token =
       (env.CP_URL && env.CP_INSPECT_TOKEN) ||
@@ -56,18 +77,47 @@ async function register(vscode, context, env) {
         password: true,
       }))
     if (!token) return
-    await display(await online(ref, { CP_URL: origin, CP_INSPECT_TOKEN: token }), origin)
-  })
-  command('offline', async () => {
+    const access = { CP_URL: origin, CP_INSPECT_TOKEN: token }
+    if (!compare) return display(await online(ref, access), origin)
+    const pair = await compareDeliveries(previous, ref, access)
+    await display(pair.after, origin, pair)
+  }
+  async function selectFile(title) {
     const [file] =
       (await window.showOpenDialog({
+        title,
         canSelectMany: false,
         canSelectFolders: false,
         filters: { 'Relatório Counter': ['json'] },
       })) ?? []
     if (!file) return
-    if (file.scheme !== 'file') return window.showErrorMessage('Escolha um relatório local.')
-    await display(await offline(file.fsPath))
+    if (file.scheme !== 'file') {
+      await window.showErrorMessage('Escolha um relatório local.')
+      return
+    }
+    return file.fsPath
+  }
+  command('inspect', () => remote(false))
+  command('offline', async () => {
+    const file = await selectFile('Counter · Conferir relatório offline')
+    if (file) await display(await offline(file))
+  })
+  command('compare', async () => {
+    const mode = await window.showQuickPick(
+      [
+        { label: 'Revisões no Counter', offline: false },
+        { label: 'Relatórios locais', offline: true },
+      ],
+      { title: 'Counter · Comparar entregas' },
+    )
+    if (!mode) return
+    if (!mode.offline) return remote(true)
+    const before = await selectFile('Counter · Entrega anterior')
+    if (!before) return
+    const after = await selectFile('Counter · Entrega atual')
+    if (!after) return
+    const pair = await compareDeliveries(before, after, null)
+    await display(pair.after, null, pair)
   })
   command('openReview', async () => {
     const url = active()?.review
