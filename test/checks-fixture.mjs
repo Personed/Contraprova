@@ -138,7 +138,18 @@ export async function fixture(t, store) {
         value: values[mask] ?? 1200,
       })),
     }
-    return runner('complete', { id: job.id, lease: job.lease, reports: [report] }, code)
+    const reports = job.rules.map((r) =>
+      r.id === ruleId
+        ? report
+        : {
+            ...report,
+            rule: r.name,
+            unit: r.unit,
+            expected: r.expected,
+            rows: report.rows.map(({ mask }) => ({ mask, value: r.expected })),
+          },
+    )
+    return runner('complete', { id: job.id, lease: job.lease, reports }, code)
   }
   const drain = async () => {
     for (let i = 0; i < 16; i++) if (!(await api.github.tick())) return
