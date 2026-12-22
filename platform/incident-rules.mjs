@@ -1,6 +1,7 @@
-import { line, log, may, requireThat as check } from './common.mjs'
+import { hash, line, log, may, requireThat as check } from './common.mjs'
 import { ref } from './ref.mjs'
-import { confirmsMigration, readReplay, replaySource } from './replay.mjs'
+import { readReplay, replaySource } from './replay.mjs'
+import { confirmsMigration, reduceMigration, validateReplay } from '../lib/replay.mjs'
 import { analyzeDeliveries, deliveryFormat } from '../lib/deliveries.mjs'
 import { analyze } from '../lib/matrix.mjs'
 
@@ -36,12 +37,20 @@ function example(source, result) {
     return { cause: firstDivergence.reason, input: { ...input, seed, steps } }
   }
   check(confirmsMigration(plan, result), invalid, 409)
+  const smaller = reduceMigration(plan)
+  check(
+    !smaller || (result.reduced && confirmsMigration(smaller.plan, result.reduced)),
+    'Atualize o executor e repita o ensaio para confirmar a migração reduzida.',
+    409,
+  )
   const { table, column } = plan.probe
-  const steps = result.changes.map((ops) =>
+  const steps = validateReplay(smaller?.plan ?? plan).changes.map((ops) =>
     ops.map(({ op, table, column, to }) => (to ? [op, table, column, to] : [op, table, column])),
   )
   return {
     cause: result.probe === 'match' ? 'irreversible' : result.probe,
+    originalSteps: validateReplay(plan).changes.flat().length,
+    confirmedSteps: steps.flat().length,
     input: { ...input, probe: { table, column }, steps },
   }
 }
@@ -65,7 +74,7 @@ export async function proposeIncident(db, ctx, p, b, env, createRule) {
     return db.get('rule', p.id, prior.id)
   }
 
-  const { cause, input } = example(source, job.replayResult)
+  const { cause, input, originalSteps, confirmedSteps } = example(source, job.replayResult)
   const origin = await db.get('incident', p.w + '/' + p.id, source.incident)
   const incident = {
     id: source.incident,
@@ -80,6 +89,7 @@ export async function proposeIncident(db, ctx, p, b, env, createRule) {
     deploy: source.deploy,
     broken,
     cause,
+    ...(originalSteps && { originalSteps, confirmedSteps }),
   }
   const rule = await createRule(
     db,
@@ -109,6 +119,33 @@ export async function incidentActive(db, p, link) {
     source.incident === link.id &&
     source.revision === link.revision &&
     source.expiresAt === link.expiresAt,
+  )
+}
+
+// A ordem é a do agendamento, mesmo quando dois executores terminam em ordem inversa.
+export function incidentAttemptKey(ruleId, job) {
+  return hash(JSON.stringify([ruleId, job.repoId, job.spec, job.base, job.heads[0].sha]))
+}
+
+export function incidentReadingValid(job, row, rule) {
+  const { scope, report } = row
+  return Boolean(
+    job?.receipt &&
+    !job.invalidated &&
+    job.id === row.job &&
+    job.p === scope.project &&
+    job.started === row.started &&
+    job.runs?.includes(row.id) &&
+    job.rules?.includes(rule.id) &&
+    job.repoId === scope.repo &&
+    job.spec === scope.spec &&
+    job.base === scope.base &&
+    job.base === report.commits?.[0] &&
+    job.heads?.length === 1 &&
+    job.heads[0].sha === scope.participants[0].sha &&
+    job.heads[0].sha === report.commits[1] &&
+    scope.repeat === report.repeat &&
+    scope.repeat >= 2,
   )
 }
 
@@ -173,7 +210,7 @@ export async function incidentStatus(db, p, issue, rule) {
   )
     return 'incident_unconfirmed'
   const job = await db.get('job', p.id, failure.job)
-  if (!job?.receipt || job.invalidated || job.status !== 'failed' || !job.runs?.includes(failure.id))
+  if (!incidentReadingValid(job, failure, rule) || job.status !== 'failed')
     return 'incident_unconfirmed'
   return null
 }

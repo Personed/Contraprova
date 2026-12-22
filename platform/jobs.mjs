@@ -14,6 +14,7 @@ import {
   addTiming,
 } from './partitions.mjs'
 import { nextSequence, matchesRule } from './evidence.mjs'
+import { incidentAttemptKey } from './incident-rules.mjs'
 import { readReplay, judgeReplay } from './replay.mjs'
 import { record, reportOf, approved, readCoverage } from './projects.mjs'
 import { planCoverage } from '../lib/coverage.mjs'
@@ -68,6 +69,12 @@ export async function enqueue(db, p, actor, details, ruleIds = null) {
     })),
   }
   await db.put('job', p.id, job.id, job)
+  if (!job.checks && heads.length === 1) {
+    for (const rule of rules) {
+      if (rule.incident)
+        await db.put('incidentAttempt', p.id, incidentAttemptKey(rule.id, job), { id: job.id })
+    }
+  }
   await db.put('queue', p.id, job.id, { id: job.id })
   await log(db, p.w, actor, 'Enfileirou testes', job.id)
   return job

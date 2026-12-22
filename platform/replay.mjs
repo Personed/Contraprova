@@ -1,6 +1,6 @@
 import { charge, decrypt, encrypt, hash, id, line, log, may, now, requireThat as check } from './common.mjs'
 import { releaseJob } from './checks.mjs'
-import { replayRevision, validateReplay } from '../lib/replay.mjs'
+import { confirmsMigration, reduceMigration, replayRevision, validateReplay } from '../lib/replay.mjs'
 import { analyzeDeliveries, deliveryFormat } from '../lib/deliveries.mjs'
 
 const scope = (p) => p.w + '/' + p.id
@@ -151,51 +151,6 @@ export async function readReplay(db, p, job, env) {
   return { ...metadata(source), plan }
 }
 
-// Uma aprovação ou proposta precisa ser coerente com a fonte autorizada. A projeção
-// independente só interpreta as quatro operações fechadas, sem executar SQL na API.
-export function confirmsMigration(plan, { changed, probe, restored }) {
-  const rows = new Map(
-    plan.tables.map(({ table, columns, rows }) => [
-      table,
-      rows.map((row) => Object.fromEntries(columns.map((column, i) => [column, row[i]]))),
-    ]),
-  )
-  const snapshot = () => [...rows.values()].flat().map((row) => JSON.stringify(row))
-  let previous = snapshot()
-  let index = 0
-  function apply(operations) {
-    for (const { op, table, column, value, to } of operations) {
-      const items = rows.get(table)
-      for (const [i, row] of items.entries()) {
-        if (op === 'rename')
-          items[i] = Object.fromEntries(Object.entries(row).map(([k, v]) => [k === column ? to : k, v]))
-        else if (op === 'drop') delete row[column]
-        else row[column] = value
-      }
-    }
-    const after = snapshot()
-    const count = after.filter((value, i) => value !== previous[i]).length
-    previous = after
-    return count === changed[index++]
-  }
-  const history = []
-  for (const migration of plan.migrations) {
-    history.push(previous)
-    if (!apply(migration.up)) return false
-  }
-  const { table, column, expected } = plan.probe
-  const items = rows.get(table)
-  const observed = !Object.hasOwn(items[0], column)
-    ? 'missing_column'
-    : items.every((row, i) => row[column] === expected[i]) ? 'match' : 'mismatch'
-  if (observed !== probe) return false
-  for (const [i, migration] of plan.migrations.toReversed().entries()) {
-    const original = history.pop()
-    if (!apply(migration.down) || previous.every((value, j) => value === original[j]) !== restored[i]) return false
-  }
-  return true
-}
-
 function judgeDeliveries(plan, trials) {
   const model = analyzeDeliveries(plan)
   const invalid = 'Evidência de entregas inválida.'
@@ -250,11 +205,13 @@ export function judgeReplay(plan, trials) {
   const invalid = 'Resultado de reprodução inválido.'
   const n = plan.migrations.length
   check(Array.isArray(trials) && trials.length === 2, invalid, 422)
+  const withReduction = trials.some((trial) => trial && Object.hasOwn(trial, 'reduced'))
+  const smaller = withReduction && reduceMigration(plan)
   const reports = trials.map((trial) => {
-    const { probe, changed, restored } = trial ?? {}
+    const { probe, changed, restored, reduced } = trial ?? {}
     check(
       ['match', 'mismatch', 'missing_column'].includes(probe) &&
-        Object.keys(trial).length === 3 &&
+        Object.keys(trial).length === (withReduction ? 4 : 3) &&
         Array.isArray(changed) &&
         changed.length === 2 * n &&
         changed.every((count) => Number.isInteger(count) && count >= 0 && count <= total) &&
@@ -264,6 +221,17 @@ export function judgeReplay(plan, trials) {
       invalid,
       422,
     )
+    if (withReduction) {
+      check(
+        smaller &&
+          reduced &&
+          Object.keys(reduced).length === 3 &&
+          confirmsMigration(plan, trial) &&
+          confirmsMigration(smaller.plan, reduced),
+        invalid,
+        422,
+      )
+    }
     return { probe, changed, restored }
   })
   if (JSON.stringify(reports[0]) !== JSON.stringify(reports[1]))
@@ -283,6 +251,12 @@ export function judgeReplay(plan, trials) {
   return {
     status: probe === 'match' && reversible ? 'passed' : 'failed',
     note: note + (reversible ? ' Retorno integral.' : ' Perda de esquema ou dados na reversão.'),
-    result: { ...reports[0], repetitions: 2, reversible, changes },
+    result: {
+      ...reports[0],
+      repetitions: 2,
+      reversible,
+      changes,
+      ...(smaller && { reduced: smaller.report }),
+    },
   }
 }

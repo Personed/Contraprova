@@ -812,6 +812,7 @@ function incidentSummary(item) {
     'Versão ' + item.revision.slice(0, 12),
     (item.deploy === item.broken ? 'Deploy ' : 'Falha em ') + item.broken.slice(0, 12),
     'Tempo até a reprodução · ' + number(item.elapsedMs) + ' ms',
+    ...(item.originalSteps ? [item.confirmedSteps + ' de ' + item.originalSteps + ' operações no caso'] : []),
     retention(item.expiresAt),
   ].join(' · ')
 }
@@ -2724,6 +2725,7 @@ const rejections = {
   incident_revision: 'Use um único commit de correção, filho direto da revisão defeituosa.',
   incident_source: 'A fonte obrigatória expirou, foi descartada ou perdeu a validade.',
   incident_unconfirmed: 'A medição da revisão defeituosa perdeu a validade. Repita a execução.',
+  incident_superseded: 'Há um ensaio mais recente desta correção. Confira o resultado da última execução.',
 }
 function proofItems(page) {
   const available = page.items.filter((x) => !x.reason && (!x.equivalent || owner)).length

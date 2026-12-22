@@ -648,3 +648,94 @@ if (process.env.CP_TEST_DOCKER === '1')
       }
     }
   })
+
+if (process.env.CP_TEST_DOCKER === '1')
+  test('Execução local · #56 · o ZIP reduz a migração, mede a correção no Git e detecta a reincidência', async (t) => {
+    const { noisyMigration } = await import('./migration-fixtures.mjs')
+    const { distributions } = await import('../scripts/dist.mjs')
+    const home = mkdtempSync(join(tmpdir(), 'counter-56-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const { worker } = distributions(home)
+    await promisify(execFile)('unzip', ['-q', worker.file, '-d', home])
+    const { sha, settings } = await gitFixture(t)
+    const repo = settings.CP_REPO
+    const revision = (value) => {
+      writeFileSync(join(repo, 'migrate.mjs'), 'export const migrate = (current) => ' + value)
+      git(repo, 'add', 'migrate.mjs')
+      git(repo, 'commit', '-qm', 'Atualizar migração')
+      return sha('HEAD')
+    }
+    const base = revision('current'),
+      broken = revision('0'),
+      fixed = revision('current'),
+      again = revision('0')
+    const adapter = join(home, 'adapter.mjs')
+    writeFileSync(
+      adapter,
+      `import { readFileSync } from 'node:fs'
+      const { format, steps, probe } = JSON.parse(readFileSync(0, 'utf8'))
+      const { migrate } = await import(process.cwd() + '/migrate.mjs')
+      if (format !== 'counter/incident-case/1' || steps.length !== 2 || steps[0].length !== 2) process.exit(1)
+      const clock = 17, row = {}
+      for (const [op, , column] of steps[0]) {
+        if (op === 'add') row[column] = clock
+        if (op === 'set') row[column] = migrate(row[column])
+      }
+      console.log(Number(row[probe.column] !== clock))`,
+    )
+    const f = await site(t)
+    const channel = await f.action('incident-source', { action: 'create', source: 'datadog' })
+    const response = await fetch(f.root + channel.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + channel.key },
+      body: JSON.stringify({ id: '56', transition: 'Triggered', timestamp: String(Date.now()) }),
+    })
+    assert.equal(response.status, 200)
+    const [incident] = (await f.owner.request('incidents?p=' + f.p.id)).items
+    const { key } = await f.action('key')
+    const env = {
+      ...process.env,
+      ...settings,
+      CP_REPLAY: '1',
+      CP_REPEAT: '2',
+      CP_KEY: key,
+      CP_URL: f.root,
+      CP_ADAPTER: adapter,
+    }
+    const run = () =>
+      promisify(execFile)(process.execPath, ['worker.mjs', '--once'], { cwd: home, env, timeout: 120000 })
+    const source = await f.action('replay-source', {
+      action: 'authorize',
+      confirmed: true,
+      incident: incident.id,
+      plan: noisyMigration(),
+    })
+    const job = await f.action('replay', {
+      sourceId: source.id,
+      revision: source.revision,
+      requestId: 'zip-56-' + source.id,
+    })
+    await assert.rejects(run(), (e) => e.code === 1)
+    const draft = await f.action('incident-rule', { jobId: job.id, revision: source.revision, broken })
+    assert.equal(draft.incident.confirmedSteps, 3)
+    const rule = await f.action('decide', { ruleId: draft.id, status: 'approved' })
+    const schedule = (base, sha) => f.action('job', { ruleId: rule.id, base, heads: [{ sha }] })
+    await schedule(base, broken)
+    await assert.rejects(run(), (e) => e.code === 1)
+    const [issue] = (await f.state()).analysis
+    assert.equal(issue.incident.broken, broken)
+    const fix = await schedule(base, fixed)
+    await run()
+    const proof = (await f.state()).runs.find((r) => r.job === fix.id)
+    const closed = await f.action('regression', {
+      action: 'resolve',
+      issueId: issue.id,
+      lastRun: issue.lastRun,
+      runId: proof.id,
+    })
+    assert.equal(closed.resolution.incident.fixed, fixed)
+    await schedule(fixed, again)
+    await assert.rejects(run(), (e) => e.code === 1)
+    assert.ok((await f.state()).analysis.some((i) => i.reopenedFrom === issue.id && i.incident.broken === again))
+    assert.equal(git(repo, 'status', '--porcelain'), '')
+  })
