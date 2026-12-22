@@ -364,6 +364,7 @@ export async function work(env, once = false, inspect = false) {
     const job = await api('claim', {
       protocol: 1,
       coverage: 1,
+      riskExpansion: 1,
       ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],
       profiles: ['events', ...profileTypes],
