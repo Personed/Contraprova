@@ -1,5 +1,6 @@
 import { currentVersion, migrateBrain } from './brain/migrate.mjs'
 import { brainFor } from './brain/index.mjs'
+import { indexReviews, reviewStore } from './brain/review-store.mjs'
 import { migrateChecks } from './checks.mjs'
 import { migrateCases } from './evidence.mjs'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -37,9 +38,10 @@ export function queueQuery(pg, allowReplay = true, matchImage = false, allowDeli
       AND COALESCE(CAST(${field('until')} AS bigint),0) <= $2
     ORDER BY q.stamp,q.id LIMIT 1`
 }
-function repo(query, pg) {
+function repo(query, pg, brain = false) {
   const rows = async (q, a = []) => (await query(q, a)).rows
   return {
+    ...reviewStore(rows, pg, brain),
     async nextQueued(scope, at, allowReplay = true, image = null, allowDeliveries = true) {
       const start = performance.now()
       const args = image ? [scope, at, image] : [scope, at]
@@ -271,6 +273,7 @@ export async function openStore(env = {}, emulator = null) {
         await c.query('UPDATE cp_version SET version=2 WHERE id=1')
       }
       if (brain) await migrateBrain(c, version)
+      await indexReviews(c, pg, brain)
       await c.query('COMMIT')
     } catch (err) {
       await c.query('ROLLBACK').catch(() => {})
@@ -295,7 +298,7 @@ export async function openStore(env = {}, emulator = null) {
           if (!active) throw Error('Transação encerrada.')
           return client.query(q, a)
         }
-        const db = repo(query, pg)
+        const db = repo(query, pg, brain)
         if (brain) {
           db.runDecisions = async (project, run) => {
             if (run.scope?.project !== project.id || !run.ruleId || !run.scope.contract || !run.started)

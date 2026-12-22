@@ -1,6 +1,7 @@
 import { authorizeAgent, manageToken } from './mcp-tokens.mjs'
 import { inspectRun, resolveRun } from './inspection.mjs'
 import { readImpact, saveImpact } from './impact.mjs'
+import { reviewMemory } from './brain/review.mjs'
 import { expireIncidents, incidentPage, manageSource, receiveIncidents } from './incidents.mjs'
 import { incidentBytes } from '../lib/incidents.mjs'
 import { manageReplay, scheduleReplay } from './replay.mjs'
@@ -238,6 +239,13 @@ export async function createApi(env, options = {}) {
         }
         const p = await project(db, ctx, pid)
         if (action === 'incidents') return incidentPage(db, ctx, p, url.searchParams.get('cursor'))
+        if (action === 'memory') {
+          const query = Object.fromEntries(url.searchParams)
+          delete query.p
+          if ('limit' in query) query.limit = Number(query.limit)
+          if (query.history === 'true' || query.history === 'false') query.history = query.history === 'true'
+          return reviewMemory(db, p, query)
+        }
         if (action === 'impact') {
           const query = Object.fromEntries(url.searchParams)
           delete query.p

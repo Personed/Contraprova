@@ -1095,6 +1095,37 @@ function impactPath(path, start, open) {
       )
       .join('')}</ol></details>`
 }
+function memoryItem({ name, kind, ruleRevision, source, evidence: e }) {
+  const causes = {
+    duplicate_write: 'Escrita duplicada',
+    stale_webhook: 'Webhook fora de ordem',
+    missing_column: 'Coluna ausente',
+    mismatch: 'Valores divergentes',
+    irreversible: 'Reversão com perda',
+  }
+  const fact = kind === 'fact'
+  const scope = source.file + ' · ' + source.sha.slice(0, 12)
+  const relation = source.commit
+    ? 'Arquivo alterado em ' + source.commit.slice(0, 12)
+    : source.steps.map((step) => impactReasons[step.relation] + ' · ' + step.at).join(' → ')
+  const status = { open: 'Regressão aberta', resolved: 'Correção registrada', passed: 'Medição aprovada' }
+  const origin = (reading, title) =>
+    reading
+      ? `<a href="${h(reading.reviewPath)}">${title} · ${reading.source === 'worker' ? 'Executor' : 'Importação'} · ${h(reading.runId.slice(0, 8))}</a>`
+      : ''
+  const proof = e
+    ? `<small>${status[e.status]} · ${date(e.observedAt)}${e.validUntil ? ' · ' + retention(e.validUntil) : ''}</small>
+       ${e.incident ? `<strong>${h(causes[e.cause])}</strong><small>Fonte · ${h(incidentNames[e.incident.provider])} · ${h(e.incident.revision.slice(0, 12))}</small>` : ''}
+       <div class="flex">${origin(e.failure, 'Falha')}${origin(e.proof, e.failure ? 'Correção' : 'Medição')}</div>
+       ${e.decisions.map((d) => `<small>Decisão ${h(d.decisionId.slice(0, 8))} · revisão ${d.revision}</small><p>${h(d.text)}</p>`).join('')}`
+    : '<small>Sem medição válida para este vínculo.</small>'
+  return `<article class="impact-meta">
+    <div class="between"><strong>${h(name)}</strong>${tag(fact ? 'Fato verificado' : 'Hipótese', fact ? 'good' : 'warn')}</div>
+    <small>${h(scope)} · regra ${h(ruleRevision.slice(0, 12))}</small>
+    <small>${h(relation)}${source.uncertain ? ' · vínculo incerto' : ''}</small>${proof}
+  </article>`
+}
+
 async function impactExplorer(initialSha) {
   const project = pid,
     workspace = ws
@@ -1149,6 +1180,7 @@ async function impactExplorer(initialSha) {
         <div class="impact-meta"><code>${h(revision.sha)}</code>
         <small>Índice declarado · ${h(revision.format || 'counter-impact/1')} · ${files.length} arquivos${revision.base ? ' · base ' + h(revision.base.slice(0, 12)) + ' · ' + changed.length + ' novos ou alterados' : ''}</small></div>
         ${removed.length ? `<details><summary>Arquivos removidos · ${removed.length}</summary><small>Selecione um arquivo para consultar o impacto na base anterior.</small><ul>${removed.map((s) => '<li><button type="button" class="link" data-previous-file="' + h(s) + '">' + h(s) + '</button></li>').join('')}</ul></details>` : ''}
+        ${files.length ? '<div class="between"><strong id="memory-label">Memória de engenharia</strong><button type="button" class="btn alt tiny" data-memory aria-controls="review-memory">Consultar histórico</button></div><section id="review-memory" aria-labelledby="memory-label" class="stack" aria-live="polite" hidden></section>' : ''}
         <div class="between"><div><h3>${total === 1 ? '1 caminho' : total + ' caminhos'}</h3><small>Até ${result.maxDepth} etapas · regras em vigor</small></div>
         ${destinations.length > 1 ? select('impactKind', 'Filtrar por destino', destinations, kind) : ''}</div>
         ${total ? `<div>${paths.map((path, i) => impactPath(path, result.file, i === 0)).join('')}</div>` : note('Nenhum caminho reconhecido. A análise estática pode omitir dependências.')}
@@ -1160,6 +1192,29 @@ async function impactExplorer(initialSha) {
             : ''
         }`
       box.querySelector('[name=impactSha]').onchange = (e) => show(e.target.value)
+      const memory = box.querySelector('[data-memory]')
+      if (memory) memory.onclick = async () => {
+        const target = el('review-memory')
+        const params = new URLSearchParams({ p: project, sha: revision.sha, file: result.file })
+        memory.disabled = true
+        target.hidden = false
+        target.textContent = 'Conferindo as fontes…'
+        try {
+          const { items, truncated } = await api('memory?' + params, undefined, signal)
+          if (signal.aborted || !current()) return
+          target.innerHTML = items.length
+            ? '<small>Os fatos descrevem medições anteriores. Confira a relação com a mudança atual.</small>' +
+              items.map(memoryItem).join('') +
+              (truncated ? '<small>Mostrando as cinco primeiras sugestões.</small>' : '')
+            : note('Nenhuma regra relacionada a este arquivo.')
+          memory.textContent = 'Atualizar histórico'
+          for (const a of target.querySelectorAll('a')) a.onclick = () => dlg.close()
+        } catch (error) {
+          if (!signal.aborted && current()) target.textContent = error.message
+        } finally {
+          memory.disabled = false
+        }
+      }
       const fileSelect = box.querySelector('[name=impactFile]')
       if (fileSelect) fileSelect.onchange = (e) => show(revision.sha, e.target.value)
       const kindSelect = box.querySelector('[name=impactKind]')

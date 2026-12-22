@@ -444,3 +444,43 @@ test('#56 · um par de ida e volta irrelevante pode sair da mesma migração sem
   assert.deepEqual(result.plan.migrations, [{ up: [target.up[0], target.up[2]], down: target.down }])
   assert.deepEqual(result.report, reduced)
 })
+test('#57 · a causa confirmada requer um arquivo alterado e perde validade com a fonte ou outra tentativa', async (t) => {
+  const f = await fixture(t)
+  const source = await f.replay()
+  const rule = await f.approve(await f.propose(source))
+  const file = 'ledger.js',
+    other = 'stable.js'
+  const old = [
+    { path: file, blob: sha('a'), facts: [] },
+    { path: other, blob: sha('e'), facts: [] },
+  ]
+  const change = [{ path: file, blob: sha('b'), facts: [] }]
+  await f.action('impact', {
+    index: { format, base: null, sha: base, files: old, removed: [], catalog: catalog(old) },
+  })
+  await f.action('impact', {
+    index: { format, base, sha: broken, files: change, removed: [], catalog: catalog([...change, old[1]]) },
+  })
+  const memory = async (path) =>
+    (await f.owner.request('memory?' + new URLSearchParams({ p: f.p.id, file: path, sha: broken }))).items
+  assert.deepEqual(await memory(file), [])
+  await f.measure(rule, broken, 1)
+  assert.deepEqual(await memory(other), [])
+  const [issue] = (await f.state()).analysis
+  const pass = await f.measure(rule, fixed, 0)
+  await f.resolve(issue, pass, 200)
+  const [item] = await memory(file)
+  assert.equal(item.evidence.cause, 'duplicate_write')
+  assert.equal(item.evidence.proof.runId, pass.id)
+  assert.equal(item.evidence.incident.revision, source.revision)
+  assert.equal(item.evidence.validUntil, rule.incident.expiresAt)
+  assert.doesNotMatch(JSON.stringify(item), /PRIVADO_56|encrypted|lease|attempts|receipt|steps/)
+  await f.reserve(rule, fixed)
+  assert.deepEqual(await memory(file), [])
+  const next = await f.replay()
+  const second = await f.approve(await f.propose(next))
+  await f.measure(second, broken, 1)
+  assert.equal((await memory(file)).length, 1)
+  await f.discard(next)
+  assert.deepEqual(await memory(file), [])
+})

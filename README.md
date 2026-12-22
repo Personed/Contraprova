@@ -89,6 +89,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Reprodução com estado](docs/v1.5/REPRODUCAO.md) | Repetir uma hipótese de esquema e conferir a volta das migrações em PostgreSQL descartável |
 | [Concorrência e reentregas](docs/v1.5/ENTREGAS.md) | Reproduzir uma escrita duplicada e um webhook fora de ordem, reduzir a sequência e conferir a correção |
 | [Do incidente à correção](docs/v1.5/PROTECAO.md) | Revisar o caso reproduzido, medir o defeito no Git e comprovar a correção antes que a fonte expire |
+| [Memória de engenharia](docs/v1.6/MEMORIA.md) | Consultar regressões e decisões por arquivo, conferir as fontes e distinguir medições de hipóteses |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação
