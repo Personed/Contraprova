@@ -1340,9 +1340,9 @@ function estimateJob(f) {
   update()
 }
 function coverageDetails(c) {
-  if (!c || c.mode === 'exhaustive') return ''
+  if (!c || (c.mode === 'exhaustive' && !c.requiresRerun)) return ''
   const title = c.requiresRerun ? 'Cobertura parcial' : 'Cobertura integral'
-  const seed = c.seed === undefined ? '' : ' · semente ' + h(c.seed)
+  const seed = c.mode === 'exhaustive' || c.seed === undefined ? '' : ' · semente ' + h(c.seed)
   const text =
     title +
     ' · ' +

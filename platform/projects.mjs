@@ -344,7 +344,7 @@ export async function record(db, p, actor, b, job = null) {
     s = analyze(report)
   // A reserva define o plano. Nunca aceitar contagens ou lacunas declaradas pelo executor.
   let coverage
-  if (job || s.skipped?.length) {
+  if (job || s.unknown.length) {
     const plan = job && (job.coverage ?? planCoverage(report.branches.length))
     try {
       coverage = coverageResult(plan, report, s)

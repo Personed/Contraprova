@@ -162,9 +162,12 @@ export async function runner(db, key, action, b) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
       }
+      // Na reserva por estado o próprio servidor escolhe os próximos vizinhos.
+      const partitioning = executor && j.coverage && j.status === 'waiting'
       if (
         (j.partition && !acceptsExecutor(j, executor)) ||
         (j.coverage && j.coverage.mode !== 'exhaustive' && b.coverage !== 1) ||
+        (j.coverage?.expansionOrder && !j.partition && !partitioning && b.riskExpansion !== 1) ||
         j.request.some(
           (r) =>
             (r.contract && !(Array.isArray(b.contracts) && b.contracts.includes(r.contract.version))) ||
@@ -175,7 +178,7 @@ export async function runner(db, key, action, b) {
         await db.put('workerStatus', p.id, 'last', { at: Date.now(), status: 'incompatible' })
         return { idle: true, incompatible: true }
       }
-      if (executor && j.coverage && j.status === 'waiting') startPartition(j, executor)
+      if (partitioning) startPartition(j, executor)
       j.status = 'running'
       j.timing ??= { waitMs: item.waitMs }
       j.timing.selectMs = item.selectMs
