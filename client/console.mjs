@@ -1732,7 +1732,7 @@ function rollbackResults(plans) {
       revert: 'Erro de reversão',
     }
     const notes = [
-      plan.delivery.status !== 'passed' && 'Entrega sem aprovação',
+      (plan.deliveryStatus ?? plan.delivery.status) !== 'passed' && 'Entrega sem aprovação',
       failure && 'Falha ao retirar ' + failure.letter,
       gap && (reasons[gap.reason] || 'Medição inconclusiva') + ' · ' + gap.letter,
       plan.status !== 'passed' &&
@@ -1755,7 +1755,9 @@ function rollbackResults(plans) {
 }
 function mergeResults(run) {
   if (!run.report.sequences) return ''
-  const { executed, plans } = orderAnalysis(run.report)
+  const { executed, plans } = run.inspection
+    ? { executed: run.inspection.sequences, plans: run.inspection.plans }
+    : orderAnalysis(run.report)
   const rows = executed.map((sequence) => {
     const blocking = sequence.steps.find((step) => step.status !== 'passed')
     const mask = sequence.steps.find((step) => step.maskedBy)
@@ -1902,6 +1904,21 @@ function profileReview(report, { summary, mask, row: focus }) {
     <small>Custo da matriz · ${totalCost}${coverage}. O cálculo soma as durações declaradas pelo adaptador${performance ? ', incluindo o aquecimento' : ''}.</small>
   </section>`
 }
+function inspectionNote(run) {
+  const info = run.inspection
+  if (!info) return ''
+  const state = {
+    current: 'Composição atual do Check na consulta',
+    stale: 'Revisão desatualizada · consulte o Check mais recente',
+    recorded: 'Medição registrada · sem Check ativo',
+  }[info.freshness]
+  return `<details class="inspection"${info.freshness === 'stale' ? ' open' : ''}>
+    <summary>Inspecionar na CLI e no VS Code · ${h(state)}</summary>
+    <p>Use o ID desta execução ou o link desta revisão com um token de leitura do projeto.</p>
+    <pre>node cli.mjs inspect ${h(run.id)} --json</pre>
+    <small>Para conferir offline, baixe o JSON e abra o relatório no editor.</small>
+  </details>`
+}
 function showRun(r) {
   const { report } = r,
     sample = measurement(report)
@@ -1972,7 +1989,8 @@ function showRun(r) {
    ])}${reference}${s.pending.length ? note(pendingText(s.pending), 'warn') : ''}
    ${profileReview(report, sample)}
    ${reviewContext(r, s)}
-   ${r.check ? '<details open><summary>' + (r.check.group ? 'Check da fila · ' + h(r.check.group.slice(0,12)) : 'Check do PR #' + h(r.pr)) + ' · ' + (r.check.invalidated ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
+   ${inspectionNote(r)}
+   ${r.check ? '<details open><summary>' + (r.check.group ? 'Check da fila · ' + h(r.check.group.slice(0,12)) : 'Check do PR #' + h(r.pr)) + ' · ' + (r.check.invalidated || r.inspection?.freshness === 'stale' ? 'Desatualizado' : r.check.status === 'passed' ? 'Aprovado' : 'Requer revisão') + '</summary><p class="check-note">' + h(r.check.note) + '</p></details>' : ''}
    <section class="matrix-results stack"><div class="between"><h3>${s.skipped?.length ? 'Estados da matriz' : 'Combinações medidas'}</h3>${segments('Combinações', options, options[0][0])}</div>
    ${table(
      ['Combinação', 'Valor medido', s.metrics ? 'Diferença vs. base' : 'Diferença', 'Resultado'],

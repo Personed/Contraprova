@@ -2,7 +2,10 @@ import {writeFileSync} from 'node:fs'
 import {parseArgs} from 'node:util'
 import {analyze,code,orderAnalysis} from './lib/matrix.mjs'
 import {scan} from './lib/runner.mjs'
-try {
+if (process.argv[2] === 'inspect') {
+  const { inspect } = await import('./scripts/inspect.mjs')
+  await inspect(process.argv.slice(3))
+} else try {
   const {values:v,positionals:branches}=parseArgs({allowPositionals:true,options:{
     repo:{type:'string',default:'.'}, base:{type:'string',default:'main'}, probe:{type:'string'},
     expected:{type:'string'},rule:{type:'string',default:'Valor observado'},unit:{type:'string',default:'unidades'},
@@ -14,6 +17,7 @@ try {
     console.log('node cli.mjs --repo ./repo --base main --probe ./regra.mjs --expected 1200 --unit tokens --rule "Total por geração" --out relatorio.json branch-a [branch-b branch-c ...]\nUse só com código e teste confiáveis. Executa Node no computador local. --repeat 1 a 5. --timeout em ms.')
     console.log('Opcional · --order auto escolhe ordens pela simulação. Repita --order ABC --order CAB para executar sequências explícitas. As letras seguem a ordem dos argumentos.')
     console.log('Use --rollback B --rollback CB para ensaiar retiradas independentes após cada entrega. Sem --order, a escolha é automática. --irreversible A impede retirar A.')
+    console.log('node cli.mjs inspect <referência> [--json] ou node cli.mjs inspect --offline arquivo.json [--json]')
     process.exitCode=v.help?0:2
   } else {
     const report=scan({...v,orders:v.order,rollbacks:v.rollback,expected:Number(v.expected),repeat:Number(v.repeat),timeout:Number(v.timeout),branches,

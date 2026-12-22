@@ -18,6 +18,7 @@ const parts = {
     'lib/agent.mjs',
     'lib/discovery.mjs',
     'lib/impact.mjs',
+    'lib/inspection.mjs',
     'lib/coverage.mjs',
     'lib/profiles.mjs',
     'lib/events.mjs',

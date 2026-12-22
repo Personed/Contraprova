@@ -124,8 +124,8 @@ function repo(query, pg) {
           filter +=
             ' AND EXISTS (SELECT 1 FROM ' +
             commits +
-            ' WHERE value LIKE ' +
-            param(filters.revision + '%') +
+            (filters.exact ? ' WHERE value = ' : ' WHERE value LIKE ') +
+            param(filters.exact ? filters.revision : filters.revision + '%') +
             ')'
         }
       }
