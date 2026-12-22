@@ -59,6 +59,10 @@ Antes de publicar, o servidor consulta os PRs e a referência Git e verifica se 
 
 O publicador tenta até três vezes com intervalos de 30 e 60 segundos. Após falhas de leitura, tenta marcar o Check para intervenção. Se a instalação também impedir a escrita, verifique **Atividade**, restabeleça o acesso e solicite nova análise pelo PR. Confira o vínculo e a geração atual antes de liberar a mudança. Retentativas de publicação e reentregas não descontam outra cota. Uma análise de uma nova composição consome uma unidade.
 
+## Incidentes de produção
+
+Em **Integrações → Incidentes**, confira a prévia local antes de habilitar uma origem. O [guia de incidentes](v1.5/INCIDENTES.md) descreve a autenticação de OpenTelemetry, Sentry, Grafana e Datadog, o vínculo com o deploy, a retenção e a revogação. O recebimento é opcional e não dispara medições.
+
 ## IA e memória de decisões
 
 Em **Integrações**, selecione OpenAI ou Anthropic, informe um modelo da sua conta com saída estruturada e descreva o JSON de entrada do adaptador. Para o exemplo, use `{"total":1200}` e explique que o valor observado corresponde aos tokens debitados uma vez por geração. Para estimar custos, informe tarifas em reais por milhão de tokens de entrada e de saída.

@@ -1,6 +1,8 @@
 import { authorizeAgent, manageToken } from './mcp-tokens.mjs'
 import { inspectRun, resolveRun } from './inspection.mjs'
 import { readImpact, saveImpact } from './impact.mjs'
+import { expireIncidents, incidentPage, manageSource, receiveIncidents } from './incidents.mjs'
+import { incidentBytes } from '../lib/incidents.mjs'
 import { candidates } from './evidence.mjs'
 import { openStore } from './store.mjs'
 import { authenticate, accountAction } from './accounts.mjs'
@@ -78,6 +80,27 @@ export async function createApi(env, options = {}) {
     const action = url.pathname.slice(5)
     const post = req.method === 'POST'
     check(post || req.method === 'GET', 'Método inválido.', 405)
+    if (action.startsWith('hooks/incidents/')) {
+      check(post, 'Use POST para entregar incidentes.', 405)
+      const route =
+        /^hooks\/incidents\/(opentelemetry|sentry|grafana|datadog)\/([0-9a-f]{24})(?:\/v1\/(traces|logs))?$/.exec(
+          action,
+        )
+      check(route && (route[1] === 'opentelemetry') === Boolean(route[3]), 'Rota de incidente inválida.', 404)
+      check(
+        !url.search && !['x-workspace', 'x-project', 'x-agent'].some((h) => h in req.headers),
+        'Escopo inválido.',
+      )
+      check(
+        /^application\/json(?:;|$)/i.test(req.headers['content-type'] || '') &&
+          (req.headers['content-encoding'] ?? 'identity') === 'identity',
+        'Envie JSON sem compressão.',
+        415,
+      )
+      rate('incident:' + route[2], 180)
+      const raw = await body(req, incidentBytes)
+      return store.tx((db) => receiveIncidents(db, env, route, req.headers, raw))
+    }
     const cookies = (req.headers.cookie || '').split(/;\s*/)
     const readCookie = (name) => cookies.find((s) => s.startsWith(name + '='))?.slice(name.length + 1)
     const previous = readCookie(previousCookie)
@@ -212,6 +235,7 @@ export async function createApi(env, options = {}) {
           return workspaceInfo(ctx)
         }
         const p = await project(db, ctx, pid)
+        if (action === 'incidents') return incidentPage(db, ctx, p, url.searchParams.get('cursor'))
         if (action === 'impact') {
           const query = Object.fromEntries(url.searchParams)
           delete query.p
@@ -291,6 +315,8 @@ export async function createApi(env, options = {}) {
       may(ctx)
       const p = await project(db, ctx, pid)
       switch (action) {
+        case 'incident-source':
+          return manageSource(db, ctx, p, b, env)
         case 'impact':
           return saveImpact(db, p, ctx.actor, b.index)
         case 'settings':
@@ -341,6 +367,14 @@ export async function createApi(env, options = {}) {
   }
   let timer,
     busy = false
+  let retentionTimer
+  if (!options.noTimer) {
+    const sweep = () =>
+      store.tx(expireIncidents).catch(() => console.error('Falha na expiração de incidentes.'))
+    await sweep()
+    retentionTimer = setInterval(sweep, 3600000)
+    retentionTimer.unref()
+  }
   if (env.GITHUB_APP_ID && !options.noTimer) {
     timer = setInterval(async () => {
       if (busy) return
@@ -361,6 +395,7 @@ export async function createApi(env, options = {}) {
     github: gh,
     async close() {
       clearInterval(timer)
+      clearInterval(retentionTimer)
       await store.close()
     },
   }

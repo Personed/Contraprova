@@ -83,6 +83,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Sequências de merge](docs/v1.4/SEQUENCIAS.md) | Executar ordens específicas, localizar falhas mascaradas e comparar o custo observado |
 | [Reversões parciais](docs/v1.4/REVERSOES.md) | Comparar retiradas para o mesmo objetivo, declarar restrições e examinar os commits de reversão |
 | [Fila de merge do GitHub](docs/v1.4/FILA.md) | Medir o commit integrado, acompanhar o Check e autorizar uma nova análise |
+| [Incidentes de produção](docs/v1.5/INCIDENTES.md) | Filtrar sinais de OpenTelemetry, Sentry, Grafana e Datadog e investigar o deploy e as regras do projeto |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação

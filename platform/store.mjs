@@ -90,6 +90,27 @@ function repo(query, pg) {
       )
       return data
     },
+    // Uma ida ao banco por lote. Uma repetição não renova o prazo de retenção.
+    async insertIncidents(scope, entries) {
+      const values = [scope]
+      const param = (v) => '$' + values.push(v)
+      const tuples = entries.map((entry) =>
+        [
+          "'incident'",
+          '$1',
+          param(entry.id),
+          param(Date.parse(entry.observedAt)),
+          param(JSON.stringify(entry)),
+        ].join(','),
+      )
+      const stored = await rows(
+        'INSERT INTO cp_items(kind,scope,id,stamp,body) VALUES (' +
+          tuples.join('),(') +
+          ') ON CONFLICT(kind,scope,id) DO NOTHING RETURNING id',
+        values,
+      )
+      return stored.length
+    },
     async list(k, s, limit = 1000, offset = 0) {
       const values = s === null ? [k] : [k, s]
       const fields = s === null ? '' : 'AND scope=$2'

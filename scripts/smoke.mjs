@@ -76,6 +76,7 @@ try {
     '/lib/discovery.mjs',
     '/lib/profiles.mjs',
     '/lib/events.mjs',
+    '/lib/incidents.mjs',
     '/lib/measurement.mjs',
     '/lib/matrix.mjs',
     '/lib/sequences.mjs',

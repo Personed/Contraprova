@@ -39,6 +39,7 @@ const pages = new Map([
   ['/lib/discovery.mjs', ['text/javascript', load('./lib/discovery.mjs')]],
   ['/lib/profiles.mjs', ['text/javascript', load('./lib/profiles.mjs')]],
   ['/lib/events.mjs', ['text/javascript', load('./lib/events.mjs')]],
+  ['/lib/incidents.mjs', ['text/javascript', load('./lib/incidents.mjs')]],
   ['/lib/measurement.mjs', ['text/javascript', load('./lib/measurement.mjs')]],
   ['/lib/matrix.mjs', ['text/javascript', load('./lib/matrix.mjs')]],
   ['/lib/sequences.mjs', ['text/javascript', load('./lib/sequences.mjs')]],
@@ -71,7 +72,8 @@ export function makeServer({
         return send(200, await api.handle(req, res, new URL(req.url, 'http://localhost')))
       } catch (e) {
         if (e instanceof Problem) return send(e.status, { error: e.message })
-        console.error('Falha na API', path.slice(0, 65), e.name, e.code || '')
+        const route = path.startsWith('/api/hooks/incidents/') ? '/api/hooks/incidents' : path.slice(0, 65)
+        console.error('Falha na API', route, e.name, e.code || '')
         return send(500, {
           error: 'A operação não foi concluída. Confira a configuração e os logs do servidor.',
         })
