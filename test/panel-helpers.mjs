@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mountLab } from '../web/app.mjs'
 import * as results from '../client/results.mjs'
 import * as discovery from '../lib/discovery.mjs'
+import * as incidents from '../lib/incidents.mjs'
 import * as profiles from '../lib/profiles.mjs'
 import * as contracts from '../lib/measurement.mjs'
 import * as matrix from '../lib/matrix.mjs'
@@ -35,7 +36,7 @@ export async function openPanel(t, root, owner, url = root, prepare = () => {}) 
   w.AbortController = AbortController
   w.fetch = (path, opts = {}) =>
     fetch(root + path, { ...opts, headers: { ...opts.headers, cookie: owner.cookie } })
-  Object.assign(w, matrix, contracts, discovery, profiles, results, { mountLab })
+  Object.assign(w, matrix, contracts, discovery, profiles, incidents, results, { mountLab })
   prepare(w)
   const code = await fetch(root + '/console.mjs').then((r) => r.text())
   w.eval(code.replace(/^import [^\n]+/gm, ''))

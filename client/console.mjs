@@ -1,6 +1,7 @@
 import { inspectFolder, runtimeLabels, explainOrigin, discoveryTarget } from '/lib/discovery.mjs'
 import { usesProfile, profileMetric, pixelChange } from '/lib/profiles.mjs'
 import { mountLab } from '/app.mjs'
+import { incidentSources, incidentBytes, previewIncidents } from '/lib/incidents.mjs'
 import { code, size, FORMAT, validate, orderAnalysis } from '/lib/matrix.mjs'
 import { canonical, matches, validateContract } from '/lib/measurement.mjs'
 import { number, difference, measurement, trend } from '/results.mjs'
@@ -916,7 +917,7 @@ function impactPath(path, start, open) {
       )
       .join('')}</ol></details>`
 }
-async function impactExplorer() {
+async function impactExplorer(initialSha) {
   const project = pid,
     workspace = ws
   const upload = write
@@ -1014,7 +1015,7 @@ async function impactExplorer() {
       if (current()) flash(saved.reused ? 'Esta revisão já estava indexada.' : 'Índice importado.')
     }
   }
-  await show()
+  await show(initialSha)
 }
 function selectionDetails(review) {
   if (!review.selection) return ''
@@ -1391,6 +1392,150 @@ function selectionFields() {
     )
   )
 }
+const incidentNames = {
+  opentelemetry: 'OpenTelemetry',
+  sentry: 'Sentry',
+  grafana: 'Grafana',
+  datadog: 'Datadog',
+}
+const incidentSignals = {
+  error: 'Erro',
+  warning: 'Aviso',
+  no_data: 'Sem dados',
+  recovered: 'Recuperação',
+  reminder: 'Lembrete',
+}
+function incidentEndpoint(channel) {
+  const hints = {
+    opentelemetry: 'OTLP/HTTP em JSON sem compressão. Use Bearer e acrescente /v1/traces ou /v1/logs.',
+    sentry: 'Assine o evento error.created com o segredo da integração do Sentry.',
+    grafana: 'HMAC-SHA256 com X-Grafana-Alerting-Signature e X-Counter-Timestamp em segundos.',
+    datadog: 'Envie o modelo JSON de monitor com Authorization Bearer. Veja o guia de incidentes.',
+  }
+  return '<code>' + h(location.origin + channel.path) + '</code><p>' + hints[channel.source] + '</p>'
+}
+function incidentControl(source, channels) {
+  const channel = channels.find((c) => c.source === source)
+  const label = incidentNames[source]
+  if (!channel) return row(label, 'Inativo', btn('incidentSetup', 'Conectar', 'alt tiny', 'create:' + source))
+  const target = [source, channel.revision, channel.sentryProject].join(':')
+  return row(
+    label,
+    incidentEndpoint(channel),
+    btn('incidentSetup', 'Trocar chave', 'alt tiny', 'rotate:' + target) +
+      btn('incidentSetup', 'Revogar', 'danger tiny', 'revoke:' + target),
+  )
+}
+function incidentSetup(id) {
+  const [action, source, revision, external] = id.split(':')
+  const label = { create: 'Conectar', rotate: 'Trocar chave', revoke: 'Revogar' }[action]
+  let fields = hidden('source', source) + hidden('action', action)
+  if (revision) fields += hidden('revision', revision)
+  if (action === 'revoke')
+    fields += note(
+      'Novas entregas serão recusadas. Os incidentes anteriores expiram no prazo original.',
+      'warn',
+    )
+  else {
+    if (revision) fields += note('A credencial anterior deixará de funcionar imediatamente.', 'warn')
+    if (source === 'sentry')
+      fields +=
+        field(
+          'sentryProject',
+          'ID do projeto no Sentry',
+          external,
+          'text',
+          external ? 'readonly' : 'required inputmode="numeric"',
+        ) +
+        field(
+          'secret',
+          'Segredo da integração',
+          '',
+          'password',
+          'required minlength="24" maxlength="256" autocomplete="new-password"',
+        )
+    else fields += note('A chave será exibida uma única vez. Guarde-a nos segredos da origem.')
+  }
+  modal(
+    label + ' · ' + incidentNames[source],
+    form('incident-source', fields, label) + link('incidents', 'Voltar'),
+  )
+}
+function incidentRow(item, bindings) {
+  const hypotheses = item.hypotheses.map(({ ruleId, ruleRevision }) => {
+    const active = bindings.some((r) => r.ruleId === ruleId && r.ruleRevision === ruleRevision)
+    const rule = active && data.rules.find((r) => r.id === ruleId && r.ruleRevision === ruleRevision)
+    return h(rule ? rule.name : 'Revisão histórica ' + ruleRevision.slice(0, 12))
+  })
+  const detail = [date(item.observedAt), item.environment, item.httpStatus && 'HTTP ' + item.httpStatus]
+    .filter(Boolean)
+    .join(' · ')
+  return row(
+    incidentNames[item.source] + ' · ' + incidentSignals[item.signal],
+    h(detail) + '<br>' + (hypotheses.length ? 'Hipótese · ' + hypotheses.join(', ') : 'Sem regra associada'),
+    item.deploy
+      ? link('incidentImpact', 'Deploy ' + item.deploy.slice(0, 12), item.deploy)
+      : '<small>Sem deploy indexado</small>',
+  )
+}
+async function incidentDialog(cursor = '') {
+  const project = pid,
+    workspace = ws
+  modal(
+    'Incidentes',
+    '<section id="incident-list" class="stack" aria-live="polite">Consultando o projeto…</section>',
+    true,
+  )
+  const box = el('incident-list')
+  const page = await api('incidents?' + new URLSearchParams({ p: project, cursor }))
+  if (!box.isConnected || !dlg.open || project !== pid || workspace !== ws) return
+  const controls = owner
+    ? '<details><summary>Configurar origens</summary>' +
+      incidentSources.map((s) => incidentControl(s, page.sources)).join('') +
+      '</details>'
+    : ''
+  const preview = form(
+    'incidentPreview',
+    select(
+      'source',
+      'Origem',
+      incidentSources.map((s) => [s, incidentNames[s]]),
+    ) +
+      '<label>Exemplo sintético em JSON<textarea name="payload" rows="4" spellcheck="false" autocomplete="off" required></textarea></label>',
+    'Ver prévia local',
+  )
+  box.innerHTML =
+    controls +
+    '<h3>Incidentes do projeto · ' +
+    page.total +
+    '</h3>' +
+    note('Retenção de sete dias. As hipóteses apontam para regras de eventos e precisam de confirmação.') +
+    (page.items.map((item) => incidentRow(item, page.bindings)).join('') ||
+      '<p>Ainda não há incidentes.</p>') +
+    '<div class="flex">' +
+    (cursor ? link('incidents', 'Mais recentes') : '') +
+    (page.next ? btn('incidents', 'Próximos', 'alt', page.next) : '') +
+    '</div>' +
+    '<h3>Conferir os campos que serão salvos</h3><p>O exemplo fica no navegador. A prévia não verifica a credencial nem consome a cota.</p>' +
+    preview +
+    '<pre id="incident-preview" role="status" hidden></pre>'
+  const f = box.querySelector('form')
+  f.preview = ({ source, payload }) => {
+    const output = el('incident-preview')
+    output.hidden = false
+    f.elements.payload.value = ''
+    if (new Blob([payload]).size > incidentBytes) {
+      output.textContent = 'O exemplo excede 128 KiB.'
+      return
+    }
+    try {
+      const records = previewIncidents(source, JSON.parse(payload), page)
+      output.textContent = records.length ? JSON.stringify(records, null, 2) : 'Nenhum sinal de erro no lote.'
+    } catch {
+      output.textContent = 'Confira a origem, o horário, o formato JSON e o limite de 25 registros.'
+    }
+  }
+}
 function settings() {
   const c = data.config
   const gh = `<div class="stack">${tag(p.github?.repo || 'Sem vínculo', p.github ? 'good' : '')}${
@@ -1464,6 +1609,15 @@ function settings() {
     panels([
       ['github', 'GitHub', card('GitHub App', gh)],
       ['mcp', 'Agentes e MCP', mcpSettings()],
+      [
+        'incidents',
+        'Incidentes',
+        card(
+          'Incidentes de produção',
+          '<p>Receba sinais de OpenTelemetry, Sentry, Grafana e Datadog. Confira a prévia dos campos permitidos antes de conectar uma origem.</p>' +
+            btn('incidents', 'Abrir incidentes'),
+        ),
+      ],
       ['provider', 'IA e políticas', card('Provedor e regras de revisão', config)],
     ]),
     '',
@@ -2557,6 +2711,9 @@ async function change(action, id) {
     )
   if (action === 'discover' && write) return discoverTests()
   if (action === 'impact') return impactExplorer()
+  if (action === 'incidentImpact') return impactExplorer(id)
+  if (action === 'incidents') return incidentDialog(id)
+  if (action === 'incidentSetup') return incidentSetup(id)
   if (action === 'selectRule' || action === 'viewDiscovery') {
     if (action === 'viewDiscovery') dlg.close()
     selectedRule = id
@@ -2903,6 +3060,23 @@ async function submit(f) {
   }
   if (a === 'filterProofs') return browseProofs(a)
   if (a === 'impact') return f.sendIndex()
+  if (a === 'incidentPreview') return f.preview(values)
+  if (a === 'incident-source') {
+    const project = pid,
+      workspace = ws
+    if (f.elements.secret) f.elements.secret.value = ''
+    const result = await api(a, { ...values, project })
+    if (!f.isConnected || !dlg.open || project !== pid || workspace !== ws) return
+    if (result.revoked) return incidentDialog()
+    return modal(
+      incidentNames[result.source] + ' · Origem configurada',
+      incidentEndpoint(result) +
+        (result.key
+          ? note('Copie a chave agora. Ela só aparece aqui.') + '<pre>' + h(result.key) + '</pre>'
+          : '') +
+        btn('incidents', 'Voltar aos incidentes', 'alt'),
+    )
+  }
   let route = a
   let b = { ...values, project: pid }
   if (['approve', 'archive'].includes(a)) {

@@ -473,6 +473,92 @@ test('#53 · painel prepara a prévia local sem enviar o exemplo e mostra o depl
   assert.ok(!JSON.stringify(requests).includes(sentinel))
   assert.ok(!q('dialog').textContent.includes(sentinel))
   assert.equal((await list(f)).total, 1)
+  form.elements.payload.value = '{"bad":"' + sentinel
+  form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  await until(() => q('#incident-preview').textContent.includes('Confira'))
+  assert.equal(form.elements.payload.value, '')
+  assert.equal(requests.length, before)
+  assert.ok(!q('dialog').textContent.includes(sentinel))
+  q('[data-act=incidentImpact]').click()
+  await until(() => q('[name=impactSha]')?.value === deploy)
+  assert.equal(q('[name=impactFile]').value, 'payment.js')
+})
+
+test('#53 · titular conecta, troca a chave e revoga pelo painel, com exibição única', async (t) => {
+  const f = await site(t)
+  const { w, q } = await openPanel(t, f.root, f.owner, f.root + '/#integracoes')
+  const setup = async (action) => {
+    const control = '[data-act=incidentSetup][data-id^="' + action + ':datadog"]'
+    await until(() => q(control))
+    q(control).click()
+    const form = q('form[data-action=incident-source]')
+    assert.equal(form.elements.action.value, action)
+    form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }))
+  }
+  q('[data-act=incidents]').click()
+  await setup('create')
+  await until(() => q('dialog pre')?.textContent.startsWith('cpi_'))
+  const key = q('dialog pre').textContent
+  const [channel] = (await list(f)).sources
+  assert.equal(channel.key, undefined)
+  const sample = payloads().datadog
+  await send(f, { ...channel, key }, sample)
+  q('dialog [data-act=incidents]').click()
+  await setup('rotate')
+  await until(() => q('dialog pre')?.textContent.startsWith('cpi_'))
+  const next = q('dialog pre').textContent
+  assert.notEqual(key, next)
+  await send(f, { ...channel, key }, sample, 401)
+  await send(f, { ...channel, key: next }, sample)
+  q('dialog [data-act=incidents]').click()
+  await setup('revoke')
+  await until(() => q('[data-id="create:datadog"]'))
+  assert.ok(!q('dialog').textContent.includes(next))
+  await send(f, { ...channel, key: next }, sample, 401)
+})
+
+test('#53 · o teto por projeto rejeita somente novas entradas, sem renovar a retenção', async (t) => {
+  const f = await site(t)
+  const channel = await create(f, 'datadog')
+  const sample = payloads().datadog
+  await send(f, channel, sample)
+  const [item] = (await list(f)).items
+  const scope = f.owner.workspace + '/' + f.p.id
+  await f.api.store.tx(async (db) => {
+    for (let i = 1; i < 1000; i++)
+      await db.put(
+        'incident',
+        scope,
+        String(i),
+        { ...item, id: String(i) },
+        Date.parse(item.observedAt) - 100,
+      )
+  })
+  await send(f, channel, { ...sample, id: '5555' }, 429)
+  assert.deepEqual(await send(f, channel, { ...sample, timestamp: String(Date.now()) }), {
+    accepted: 0,
+    duplicates: 1,
+  })
+  const page = await list(f)
+  assert.equal(page.total, 1000)
+  assert.deepEqual(page.items[0], item)
+})
+
+test('#53 · OTLP conta o lote antes de filtrar e aceita log sem trace somente com identidade estável', async (t) => {
+  const f = await site(t)
+  const channel = await create(f, 'opentelemetry')
+  const { logs } = payloads()
+  const rows = logs.resourceLogs[0].scopeLogs[0].logRecords
+  delete rows[0].traceId
+  delete rows[0].spanId
+  await send(f, channel, logs, 400)
+  rows[0].attributes.push(attribute('log.record.uid', sentinel))
+  await send(f, channel, logs)
+  await send(f, channel, logs)
+  rows.push(...Array.from({ length: 25 }, () => ({ severityNumber: 9 })))
+  await send(f, channel, logs, 413)
+  assert.equal((await list(f)).total, 1)
+  assert.ok(!(await persisted(f)).includes(sentinel))
 })
 
 test(
