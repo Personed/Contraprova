@@ -54,6 +54,8 @@ Use **Testar no laboratório** para explorar a matriz da execução sem repetir 
 
 Use `--order auto` na CLI para conferir a previsão da matriz com merges sucessivos em cópias descartáveis. No exemplo, **A → B → C → D → E** chega a 2.500 tokens e volta a 1.200 com D. **A → B → D → C → E** mantém 1.200 em cada etapa. Selecione um prefixo em **Sequências executadas no Git** para conferir valor, commit e árvore.
 
+Em **Planos de reversão**, compare o que acontece ao retirar C e D. Com a entrega **A → B → D → C → E**, retirar D primeiro reabre a falha até a retirada de C. Retirar C primeiro mantém 1.200 tokens. Use `--order ABDCE --rollback DC --rollback CD` para repetir os dois planos.
+
 A tecla `/` abre a busca de telas e regras fora dos campos de texto. No celular, o menu reúne a navegação e a troca de espaço.
 
 ## Quando abrir uma regressão
@@ -77,6 +79,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Adaptadores de referência](adapters/README.md) | Kit de conformidade do protocolo v2 em Node.js, Python, Go e Rust |
 | [Laboratório e CLI](docs/LABORATORIO.md) | Experimento, formatos, limites e interpretação da análise |
 | [Sequências de merge](docs/v1.4/SEQUENCIAS.md) | Executar ordens específicas, localizar falhas mascaradas e comparar o custo observado |
+| [Reversões parciais](docs/v1.4/REVERSOES.md) | Comparar retiradas para o mesmo objetivo, declarar restrições e examinar os commits de reversão |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação

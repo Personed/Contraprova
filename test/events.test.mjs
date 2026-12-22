@@ -91,6 +91,30 @@ test('#49 · sequências de eventos removem dados privados e aplicam o prazo ao 
   assert.equal(sequence.steps[1].different, true)
 })
 
+test('#50 · eventos de uma reversão usam o contrato original e preservam apenas a evidência sanitizada', () => {
+  const commits = ['a'.repeat(40), 'b'.repeat(40)]
+  const steps = commits.map((source, mask) => ({
+    mask,
+    source,
+    commit: source,
+    tree: 'c'.repeat(40),
+    value: reference,
+  }))
+  const revert = { mask: 0, target: commits[1], commit: 'd'.repeat(40), tree: steps[0].tree, value: late }
+  const rollbacks = [{ order: 'A', elapsedMs: 1, steps: [revert] }]
+  const report = reportOf({
+    ...matrix(reference),
+    commits,
+    sequences: [{ order: 'A', elapsedMs: 2, steps, rollbacks }],
+  })
+  assert.doesNotMatch(JSON.stringify(report), /SECRET|payload/)
+  assert.deepEqual(reportOf(report), report)
+  const [plan] = orderAnalysis(report).plans
+  assert.equal(plan.delivery.status, 'passed')
+  assert.equal(plan.status, 'failed')
+  assert.equal(plan.steps[0].different, true)
+  assert.equal(plan.steps[0].reopened, true)
+})
 test('#41 · o relógio é relativo, os IDs são locais e somente a ordem aprovada pode variar', () => {
   const r = reportOf(matrix(trace(audit, start, done)))
   assert.equal(analyze(r).status, 'passed')

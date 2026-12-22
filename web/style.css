@@ -438,7 +438,7 @@
   min-width: 0;
 }
 .laboratory .merge-run,
-.laboratory #merge-proof {
+.laboratory :is(#merge-proof, #rollback-proof) {
   border-top: 1px solid var(--line);
   margin-top: 20px;
   padding-top: 16px;
@@ -450,7 +450,7 @@
   gap: 8px;
   margin-top: 12px;
 }
-.laboratory .merge-step {
+.laboratory :is(.merge-step, .plan-step) {
   padding: 10px;
   display: grid;
   gap: 6px;
@@ -463,35 +463,35 @@
   border: 1px solid #373737;
   border-radius: 8px;
 }
-.laboratory .merge-step b {
+.laboratory :is(.merge-step, .plan-step) b {
   color: #ededed;
 }
 .laboratory .merge-state,
-.laboratory .merge-step span,
+.laboratory :is(.merge-step, .plan-step) span,
 .laboratory .merge-meta dd {
   font: .815rem var(--mono);
 }
 .laboratory .merge-state {
   color: var(--secondary);
 }
-.laboratory .merge-step.failed {
+.laboratory :is(.merge-step, .plan-step).failed {
   background: #24170d;
   border-color: #754021;
 }
-.laboratory .merge-step.failed span,
+.laboratory :is(.merge-step, .plan-step).failed span,
 .laboratory .merge-state.failed,
 .laboratory .orders .merge-alert,
 .laboratory .merge-compare {
   color: #ff934f;
 }
-.laboratory .merge-step.unknown {
+.laboratory :is(.merge-step, .plan-step).unknown {
   border-style: dashed;
 }
-.laboratory .merge-step:hover,
-.laboratory .merge-step[aria-current="step"] {
+.laboratory :is(.merge-step, .plan-step):hover,
+.laboratory :is(.merge-step, .plan-step)[aria-current="step"] {
   border-color: #ff7529;
 }
-.laboratory #merge-proof {
+.laboratory :is(#merge-proof, #rollback-proof) {
   background: #151515;
   border: 1px solid var(--line);
   border-radius: 9px;
@@ -517,7 +517,7 @@
     grid-auto-flow: row;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .laboratory .merge-step {
+  .laboratory :is(.merge-step, .plan-step) {
     padding: 9px 4px;
   }
   .laboratory .merge-meta {
@@ -525,5 +525,47 @@
   }
   .laboratory .merge-meta dd {
     margin-bottom: 6px;
+  }
+}
+.laboratory .rollback-choice {
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+  max-width: 32rem;
+}
+.laboratory .rollback-choice select {
+  width: 100%;
+  min-width: 0;
+}
+.laboratory #rollback-policy {
+  color: var(--muted);
+  font-size: .85rem;
+}
+.laboratory .rollback-tracks {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: 16px;
+}
+.laboratory .rollback-tracks .merge-track + .merge-track {
+  border-left: 1px solid var(--edge);
+  padding-left: 16px;
+}
+.laboratory .plan-step {
+  min-width: 0;
+  scroll-margin-block: 90px;
+  justify-items: stretch;
+  padding: 9px 4px;
+}
+.laboratory .rollback-step b {
+  color: #ff934f;
+}
+@media (max-width: 960px) {
+  .laboratory .rollback-tracks {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .laboratory .rollback-tracks .merge-track + .merge-track {
+    border: 0;
+    padding: 0;
   }
 }

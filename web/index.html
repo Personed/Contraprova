@@ -63,6 +63,15 @@
     <div id="merge-list"></div>
     <div id="merge-proof" tabindex="-1" aria-live="polite"></div>
   </section>
+  <section class="card orders" id="rollback-section" hidden>
+    <div class="row"><h2>Planos de reversão</h2><span id="rollback-count" class="eyebrow"></span></div>
+    <p>Cada plano reverte um merge por vez pelo primeiro pai. Todas as etapas da entrega e da retirada precisam passar. O tempo inclui as duas fases. Dados e efeitos externos ficam fora do ensaio.</p>
+    <label class="rollback-choice">Objetivo da retirada<select id="rollback-goal"></select></label>
+    <p id="rollback-policy"></p>
+    <p id="rollback-summary" aria-live="polite"></p>
+    <div id="rollback-list"></div>
+    <div id="rollback-proof" tabindex="-1" aria-live="polite"></div>
+  </section>
   <section class="card matrix">
     <div class="row"><h2 id="matrix-title">Todas as combinações</h2><div class="legend" id="legend"></div></div>
     <div id="grid"></div>

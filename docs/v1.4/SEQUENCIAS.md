@@ -43,7 +43,7 @@ A CLI resolve a base e as branches em commits antes de medir a matriz. Cada orde
 
 O campo opcional `sequences` registra ordem, duração e etapas. Cada etapa referencia o commit de origem em `commits`, a máscara do conjunto, o commit integrado e a árvore quando disponíveis, além do valor ou do erro. A base é a etapa zero. O laboratório recalcula a classificação e mostra os caminhos no JSON. Os objetos Git temporários são removidos ao final. Para reproduzir, preserve os commits de origem, a versão do Git, o teste, a regra e o ambiente.
 
-A CLI retorna 2 se a base for inválida ou faltarem medições, 1 se houver divergência com base válida e cobertura completa, e 0 se a matriz e todas as sequências solicitadas passarem. Uma execução extra não preenche lacunas na matriz. A importação valida a estrutura e as referências declaradas. A procedência de um arquivo enviado depende do remetente. O fluxo de regressões, a aprovação de correções e os Checks continuam usando a matriz.
+A CLI retorna 2 se a base for inválida ou faltarem medições, 1 se houver divergência com base válida e cobertura completa, e 0 se a matriz, todas as sequências e as [reversões solicitadas](REVERSOES.md) passarem. Uma execução extra não preenche lacunas na matriz. A importação valida a estrutura e as referências declaradas. A procedência de um arquivo enviado depende do remetente. O fluxo de regressões, a aprovação de correções e os Checks continuam usando a matriz.
 
 A opção é local. A API de código `scanBatch` aceita `orders: ['auto']` ou uma lista de ordens explícitas para um trabalho inteiro, inclusive com contratos estruturados. Uma tarefa distribuída de estado único não executa sequências. Para arquivos grandes, prefira poucas ordens por relatório. O projeto limita o relatório a 50.000 bytes e o laboratório aceita arquivos de até 256 KiB.
 
@@ -58,4 +58,4 @@ npm run check:browser
 
 Os testes incluem uma integração com `merge=union` em que inverter duas mudanças altera o conteúdo final, conflitos, referência movida durante o ensaio, validação de evidências e remoção de dados privados de eventos. O teste de navegador usa Chromium em 390 e 1.440 px.
 
-Para voltar ao fluxo anterior, omita `--order` ou remova `orders` da chamada local. Relatórios anteriores continuam válidos. Para reverter o código, restaure em conjunto as versões anteriores da CLI, painel, laboratório e pacotes do servidor e executor. Preserve os JSONs originais para consultar a evidência em uma versão compatível. A mudança dispensa migração de banco.
+Para voltar ao fluxo da matriz, omita `--order`, `--rollback` e `--irreversible` ou remova `orders`, `rollbacks` e `irreversible` da chamada local. Relatórios anteriores continuam válidos. Para reverter o código, restaure em conjunto as versões anteriores da CLI, painel, laboratório e pacotes do servidor e executor. Preserve os JSONs originais para consultar a evidência em uma versão compatível. A mudança dispensa migração de banco.
