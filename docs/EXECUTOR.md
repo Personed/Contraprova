@@ -6,6 +6,8 @@ Em **Agendar ensaio**, confira o [plano de cobertura e a estimativa de custo](v1
 
 A [execução distribuída por estado](v1.3/EXECUCAO-DISTRIBUIDA.md) permite dividir um ensaio entre processos. Por padrão, um processo mede a matriz inteira. A distribuição e o cache local são opcionais e independentes.
 
+Na [fila de merge do GitHub](v1.4/FILA.md), o executor precisa autorizar todos os autores e obter o commit temporário. Atualize os executores antes de ativar a fila. Cada regra mede a base e o SHA integrado pelo GitHub.
+
 ## Provar a correção do mesmo caso
 
 Atualize o servidor e o executor juntos. O executor envia a impressão digital do adaptador e do modo de execução, além do pai direto de cada commit quando ele é único. Cada relatório do executor exige `adapter` com o SHA-256 em 64 caracteres hexadecimais minúsculos. Um relatório sem essa identificação ou com valor e erro simultâneos recebe HTTP 422 e pode ser reenviado enquanto a reserva estiver válida. Use a mesma imagem, o mesmo adaptador e ao menos o número de repetições da falha original. Para tornar a imagem reproduzível, fixe seu digest em `CP_DOCKER_IMAGE`.

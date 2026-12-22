@@ -84,6 +84,18 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     throw Error('Repositório não autorizado neste executor.')
   if (job.heads.some((h) => h.pr && (!authors.includes(h.author?.toLowerCase()) || !job.repo)))
     throw Error('Autor do PR fora de CP_AUTHORS.')
+  const group = job.heads.some((h) => h.members !== undefined)
+  if (group) {
+    const members = job.heads[0].members
+    if (
+      !job.repo ||
+      job.heads.length !== 1 ||
+      !Array.isArray(members) ||
+      !members.length ||
+      members.some((m) => !m.author || !authors.includes(m.author.toLowerCase()))
+    )
+      throw Error('Autor do grupo fora de CP_AUTHORS.')
+  }
   if (env.CP_FETCH === '1' && job.repo) {
     const remote = git(repo, 'remote', 'get-url', 'origin').toLowerCase()
     if (!trustedOrigin(remote, job.repo)) throw Error('O origin deve apontar para o repositório aprovado.')
@@ -149,7 +161,8 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
     return { measure, contract, ruleRevision, expected: rule.expected, rule: rule.name, unit: rule.unit }
   })
   const batches = reuseTrees(env) ? [rules] : rules.map((rule) => [rule])
-  const artifacts = artifactsFor(job, env, identity)
+  if (group) git(repo, 'merge-base', '--is-ancestor', refs[0], refs[1])
+  const artifacts = group ? null : artifactsFor(job, env, identity)
   let reports
   try {
     reports = batches.flatMap((batch) =>
@@ -157,6 +170,7 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
         repo,
         base: job.base,
         branches: refs.slice(1),
+        exactHead: group,
         rules: batch,
         plan: job.coverage,
         stateMask: job.mask,
@@ -173,7 +187,10 @@ export function measureJob(job, env, timing = { probeMs: 0 }) {
   timing.probeMs = Math.round(timing.probeMs)
   return reports.map((report, index) => {
     report.branches = job.heads.map(
-      (h, i) => String.fromCharCode(65 + i) + ' ' + (h.pr ? 'PR #' + h.pr : h.sha.slice(0, 12)),
+      (h, i) =>
+        String.fromCharCode(65 + i) +
+        ' ' +
+        (h.pr ? 'PR #' + h.pr : (h.members ? 'Fila ' : '') + h.sha.slice(0, 12)),
     )
     const rule = job.rules[index]
     const part = job.mask !== undefined ? { ruleId: rule.id, contractId: hash(revisionContent(rule)) } : {}
@@ -365,6 +382,7 @@ export async function work(env, once = false, inspect = false) {
       protocol: 1,
       coverage: 1,
       riskExpansion: 1,
+      mergeGroup: 1,
       ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],
       profiles: ['events', ...profileTypes],

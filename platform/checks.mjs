@@ -1,5 +1,6 @@
 import { hash, now } from './common.mjs'
 import { nextSequence } from './evidence.mjs'
+import { queueComment } from './check-feedback.mjs'
 
 export function policyOf(p) {
   return {
@@ -45,11 +46,14 @@ export async function releaseJob(db, job) {
   await db.remove('queue', job.p, job.id)
 }
 
-// O identificador do lote é (projeto, PR alvo). A geração é monotônica no projeto,
+// A chave do lote combina o projeto com o PR alvo ou a posição na fila.
+// A geração é monotônica no projeto,
 // mesmo após fechamento, mudança A → B → A ou nova conexão ao repositório.
-export async function refreshBatch(db, p, pr, reason, remove = false) {
+export async function refreshBatch(db, p, pr, reason, remove = false, replacement) {
   const old = await batchOf(db, p, pr)
+  const group = replacement ?? old?.group
   if (old) {
+    await queueComment(db, p, old, 'stale')
     if (old.pending) await db.remove('task', '', old.pending)
     if (old.checkId) await retireCheck(db, p, old.checkId)
     if (old.jobId) {
@@ -67,16 +71,17 @@ export async function refreshBatch(db, p, pr, reason, remove = false) {
       await db.remove('task', '', old.jobId)
     }
   }
-  if (remove) {
+  if (remove || (group && group.baseRef !== p.base)) {
     await db.remove('checkBatch', p.id, String(pr))
     return
   }
   const generation = await nextSequence(db, p.id)
-  const id = hash(JSON.stringify([p.id, p.github.repoId, pr, generation]))
-  await saveBatch(db, p, { pr, generation, pending: id })
+  const id = hash(JSON.stringify([p.id, p.github.repoId, pr, generation, group]))
+  await saveBatch(db, p, { pr, generation, pending: id, ...(group && { group }) })
   await db.put('task', '', id, {
     id,
     type: 'pr',
+    ...(group && { group }),
     repoId: p.github.repoId,
     install: p.github.install,
     p: p.id,
@@ -112,7 +117,13 @@ export async function currentJob(db, p, job) {
   )
     return false
   const batch = await batchOf(db, p, c.pr)
-  return batch?.generation === c.generation && batch.checkId === c.checkId && batch.jobId === job.id
+  return (
+    batch?.generation === c.generation &&
+    batch.checkId === c.checkId &&
+    batch.jobId === job.id &&
+    same(batch.group, c.group) &&
+    (!c.group || (c.group.sha === job.heads[0].sha && same(batch.heads, job.heads)))
+  )
 }
 
 // Na primeira inicialização só reagendar trabalho que ainda estava em voo.

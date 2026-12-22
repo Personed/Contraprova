@@ -80,6 +80,7 @@ A [auditoria de testes](docs/INTEGRACOES.md#o-que-é-verificado) considera os ou
 | [Laboratório e CLI](docs/LABORATORIO.md) | Experimento, formatos, limites e interpretação da análise |
 | [Sequências de merge](docs/v1.4/SEQUENCIAS.md) | Executar ordens específicas, localizar falhas mascaradas e comparar o custo observado |
 | [Reversões parciais](docs/v1.4/REVERSOES.md) | Comparar retiradas para o mesmo objetivo, declarar restrições e examinar os commits de reversão |
+| [Fila de merge do GitHub](docs/v1.4/FILA.md) | Medir o commit integrado, acompanhar o Check e autorizar uma nova análise |
 | [Variáveis do servidor](.env.example) e [do executor](.env.worker.example) | Modelos sem credenciais |
 
 ## Verificação

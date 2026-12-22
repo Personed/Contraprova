@@ -165,6 +165,7 @@ export async function runner(db, key, action, b) {
       // Na reserva por estado o próprio servidor escolhe os próximos vizinhos.
       const partitioning = executor && j.coverage && j.status === 'waiting'
       if (
+        (j.checks?.group && b.mergeGroup !== 1) ||
         (j.partition && !acceptsExecutor(j, executor)) ||
         (j.coverage && j.coverage.mode !== 'exhaustive' && b.coverage !== 1) ||
         (j.coverage?.expansionOrder && !j.partition && !partitioning && b.riskExpansion !== 1) ||
@@ -314,7 +315,8 @@ export async function runner(db, key, action, b) {
     if (j.checks) {
       const decision = judgeCheck(s, j.checks)
       const description = resultDescription(rule.name, s, j.checks, decision)
-      const required = j.checks.policy.checkScope === 'individual' ? decision.individual : s.status
+      const required =
+        !j.checks.group && j.checks.policy.checkScope === 'individual' ? decision.individual : s.status
       if (decision.blocked && (!sampled || required === 'failed' || required === 'failed-base')) {
         if (!errors.length) j.highlight = row.id
         errors.push(description)
