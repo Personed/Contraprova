@@ -322,3 +322,86 @@ test('#56 · o painel apresenta a retenção e o primeiro desvio antes de criar 
   assert.match(q('#rule-detail').textContent, /Tempo até a reprodução/)
   assert.equal((await f.state()).rules[0].status, 'draft')
 })
+
+test('#56 · repetir uma correção suspende a prova anterior mesmo se o novo ensaio for inconclusivo', async (t) => {
+  const f = await fixture(t)
+  const rule = await f.approve(await f.propose(await f.replay()))
+  await f.measure(rule, broken, 1)
+  const [issue] = (await f.state()).analysis
+  for (const deviation of [null, 1]) {
+    const pass = await f.measure(rule, fixed, 0)
+    await f.measure(rule, fixed, deviation)
+    await f.resolve(issue, pass)
+    assert.equal((await f.proofs(issue)).items.find((x) => x.id === pass.id).reason, 'incident_superseded')
+  }
+  const current = await f.measure(rule, fixed, 0)
+  await f.measure(rule, sha('d'), 1)
+  await f.resolve(issue, current, 200)
+})
+
+test('#56 · os dois recibos devem corresponder aos commits medidos para encerrar o caso', async (t) => {
+  const f = await fixture(t)
+  const rule = await f.approve(await f.propose(await f.replay()))
+  const fail = await f.measure(rule, broken, 1)
+  const [issue] = (await f.state()).analysis
+  const pass = await f.measure(rule, fixed, 0)
+  const replace = (id, value) =>
+    f.api.store.tx(async (db) => {
+      const job = await db.get('job', f.p.id, id)
+      job.heads[0].sha = value
+      await db.put('job', f.p.id, id, job)
+    })
+  for (const [run, head] of [[pass, fixed], [fail, broken]]) {
+    await replace(run.job, sha('f'))
+    await f.resolve(issue, pass)
+    await replace(run.job, head)
+  }
+  await f.resolve(issue, pass, 200)
+})
+
+const original = { probe: 'mismatch', changed: [2, 2, 2, 2], restored: [true, true] }
+const reduced = { probe: 'mismatch', changed: [2, 2], restored: [true] }
+
+test('#56 · o caso reduzido conserva a divergência exata e a reversão no PostgreSQL', async (t) => {
+  const { PGlite } = await import('@electric-sql/pglite')
+  const { compileReplay, reduceMigration } = await import('../lib/replay.mjs')
+  const { noisyMigration } = await import('./migration-fixtures.mjs')
+  const input = noisyMigration()
+  const smaller = reduceMigration(input)
+  assert.deepEqual(input, noisyMigration())
+  assert.deepEqual(smaller.report, reduced)
+  const { up, down } = input.migrations[1]
+  assert.deepEqual(smaller.plan.migrations, [{ up: [up[0], up[2]], down }])
+  assert.equal(reduceMigration(smaller.plan), null)
+  const db = new PGlite()
+  t.after(() => db.close())
+  const run = async (plan) =>
+    (await db.exec(compileReplay(plan, new Date().toISOString()))).flatMap((r) => r.rows).find((r) => r.report).report
+  assert.deepEqual(await run(input), original)
+  assert.deepEqual(await run(smaller.plan), reduced)
+  input.probe.expected = [987654, 987654]
+  assert.equal(reduceMigration(input), null)
+  down.push({ op: 'set', table: 't1', column: 'c1', value: 7 })
+  const rollback = reduceMigration(input)
+  assert.deepEqual(rollback.report, { probe: 'match', changed: [2, 2], restored: [false] })
+  assert.deepEqual(rollback.report, await run(rollback.plan))
+})
+
+test('#56 · só cria a regra se as duas repetições confirmarem também a redução sem expor valores', async (t) => {
+  const { noisyMigration } = await import('./migration-fixtures.mjs')
+  const { judgeReplay } = await import('../platform/replay.mjs')
+  const f = await fixture(t)
+  const plan = noisyMigration()
+  await f.propose(await f.replay(plan, [original, original]), 409)
+  const trial = { ...original, reduced }
+  for (const invalid of [undefined, null, { ...reduced, secret: 123 }, { ...reduced, restored: [false] }])
+    assert.throws(() => judgeReplay(plan, [trial, { ...original, reduced: invalid }]))
+  const draft = await f.propose(await f.replay(plan, [trial, trial]))
+  assert.deepEqual(draft.input.steps, [
+    [['add', 't1', 'c2'], ['set', 't1', 'c2']],
+    [['drop', 't1', 'c2']],
+  ])
+  assert.equal(draft.incident.originalSteps, 6)
+  assert.equal(draft.incident.confirmedSteps, 3)
+  assert.doesNotMatch(JSON.stringify(draft.input), /c3|915743|780589|987654|111555|clock/)
+})
