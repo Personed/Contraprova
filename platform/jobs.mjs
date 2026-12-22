@@ -157,14 +157,25 @@ export async function runner(db, key, action, b, env = {}) {
       b.replay === 1 &&
       typeof b.replayImage === 'string' &&
       /^sha256:[0-9a-f]{64}$/.test(b.replayImage)
+    let requiredImage = null
     // A transação do store serializa a seleção e a gravação da reserva entre réplicas.
     // Limite de limpeza por transação para não monopolizar o banco após uma interrupção.
     for (let cleaned = 0; cleaned < 32; cleaned++) {
-      const item = await db.nextQueued(p.id, Date.now(), canReplay)
-      if (!item) break
+      const at = Date.now()
+      const item = await db.nextQueued(p.id, at, canReplay, requiredImage)
+      if (!item) {
+        if (requiredImage) return { idle: true, incompatible: true, reason: 'replay_image' }
+        break
+      }
       const j = item.job
+      // Só repetir a seleção se a primeira reserva exigir outra imagem. Manter
+      // a posição e as tentativas dela e escolher o primeiro trabalho compatível.
+      if (j.replay?.image && j.replay.image !== b.replayImage && !exhausted(j, at)) {
+        requiredImage = b.replayImage
+        continue
+      }
       if (b.jobId !== undefined && b.jobId !== j.id) break
-      if (exhausted(j, Date.now())) {
+      if (exhausted(j, at)) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
       }
@@ -175,7 +186,6 @@ export async function runner(db, key, action, b, env = {}) {
           await outcome(db, j, 'canceled', 'Fonte indisponível.')
           continue
         }
-        if (j.replay.image && j.replay.image !== b.replayImage) return { idle: true, incompatible: true }
         j.replay.image = b.replayImage
         replay.image = b.replayImage
       }

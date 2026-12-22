@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import timers from 'node:timers/promises'
 import { PGlite } from '@electric-sql/pglite'
 import { site, rule } from './helpers.mjs'
 import { openPanel, until } from './panel-helpers.mjs'
@@ -382,6 +383,76 @@ test(
     await noData(f)
   },
 )
+
+for (const postgres of [false, true])
+  test(
+    '#54 · a imagem de outra reserva não bloqueia a fila em ' + (postgres ? 'PostgreSQL' : 'SQLite'),
+    postgres ? pgOnly : {},
+    async (t) => {
+      const f = await setup(t, postgres ? (await isolatedPostgres(t)).env : {})
+      const source = await f.authorize()
+      const first = await f.schedule(source, 'primeiro-54')
+      const old = await f.runner('claim', capabilities)
+      assert.equal(old.id, first.id)
+      await f.api.store.tx(async (db) => {
+        const job = await db.get('job', f.p.id, first.id)
+        await db.put('job', f.p.id, first.id, { ...job, until: 0 })
+      })
+      const other = { ...capabilities, replayImage: 'sha256:' + 'c'.repeat(64) }
+      const approved = await f.action('rule', rule)
+      await f.action('decide', { ruleId: approved.id, status: 'approved' })
+      const git = await f.action('job', { base: 'a'.repeat(40), heads: [{ sha: 'b'.repeat(40) }] })
+      const second = await f.schedule(source, 'segundo-54')
+      // Fixar a ordem até quando as inserções caem no mesmo milissegundo.
+      await f.api.store.tx(async (db) => {
+        const start = Date.now() - 100
+        for (const [i, { id }] of [first, git, second].entries()) {
+          const marker = await db.get('queue', f.p.id, id)
+          await db.put('queue', f.p.id, id, marker, start + i)
+        }
+      })
+      const ordinary = await f.runner('claim', other)
+      assert.equal(ordinary.id, git.id)
+      assert.equal(ordinary.replay, undefined)
+      const fresh = await f.runner('claim', other)
+      assert.equal(fresh.id, second.id)
+      assert.equal(fresh.replay.image, other.replayImage)
+      assert.equal((await f.runner('complete', proof(fresh))).status, 'passed')
+      assert.deepEqual(await f.runner('claim', other), {
+        idle: true,
+        incompatible: true,
+        reason: 'replay_image',
+      })
+      const waiting = await f.api.store.tx((db) => db.get('job', f.p.id, first.id))
+      assert.equal(waiting.attempts, 1)
+      assert.equal(waiting.replay.image, image)
+      const resumed = await f.runner('claim', capabilities)
+      assert.equal(resumed.id, old.id)
+      assert.equal(resumed.replay.image, image)
+      assert.notEqual(resumed.lease, old.lease)
+      await f.runner('complete', proof(old), 409)
+      assert.equal((await f.runner('complete', proof(resumed))).status, 'passed')
+      assert.equal((await f.state()).usage, 3)
+    },
+  )
+
+test('#54 · o executor aguarda outra reserva quando a única reprodução exige outra imagem', async (t) => {
+  const { work } = await import('../worker.mjs')
+  const env = { CP_URL: 'http://localhost', CP_KEY: 'teste', CP_REPO: '.', CP_ADAPTER: 'exemplo' }
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++
+    return Response.json({ idle: true, incompatible: true, ...(calls <= 2 && { reason: 'replay_image' }) })
+  })
+  await assert.rejects(work(env, true), /outra imagem/)
+  const pause = t.mock.method(timers, 'setTimeout', async () => {})
+  await assert.rejects(work(env), /Versão do executor incompatível/)
+  assert.deepEqual(
+    pause.mock.calls.map((call) => call.arguments),
+    [[8000]],
+  )
+  assert.equal(calls, 3)
+})
 
 test('#54 · o painel do executor mostra as diferenças de ida e volta sem linhas de origem', async (t) => {
   const f = await setup(t)

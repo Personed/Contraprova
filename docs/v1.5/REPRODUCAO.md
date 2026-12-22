@@ -10,6 +10,8 @@ Use um [incidente do projeto](INCIDENTES.md) para confirmar uma hipótese de esq
 
 Cada pedido consome uma análise da cota do projeto, incluindo as duas repetições. A fila usa a mesma reserva renovável dos demais ensaios e um ID de pedido para impedir consumo duplicado em reenvios. A repetição não usa o cache de Git. A imagem fica fixada pelo ID local na primeira reserva. Se a reserva vencer, um executor com a mesma imagem pode reiniciar o ensaio completo.
 
+Se o projeto tiver executores com imagens diferentes, cada um recebe o trabalho mais antigo que puder reservar. Uma reprodução vinculada a outra imagem permanece na fila com a posição e o número de tentativas originais. O executor pode pegar um ensaio Git ou uma nova reprodução enquanto espera. Se restarem apenas reproduções de outra imagem, o modo contínuo volta a consultar em oito segundos e `--once` informa a incompatibilidade. Para retomar uma versão pendente, inicie um executor com o ID original antes de a fonte expirar.
+
 ## Reproduzir, corrigir e conferir
 
 1. Em **Integrações → Incidentes → Abrir incidentes**, escolha **Preparar reprodução** no incidente. Prepare os dados fora do Counter. Substitua nomes de tabelas e colunas por aliases e remova identificadores, segredos, valores pessoais e valores raros que possam identificar alguém. Nunca use um dump real. A validação de formato não consegue detectar um dado pessoal codificado como número.
