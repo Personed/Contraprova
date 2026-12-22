@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { realpathSync, readFileSync, existsSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { setTimeout as wait } from 'node:timers/promises'
+import timers from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
 import { openArtifacts } from './lib/artifacts.mjs'
 import { replayImage, replayTrials } from './lib/replay-postgres.mjs'
@@ -355,7 +355,7 @@ export async function work(env, once = false, inspect = false) {
         return await response.json()
       } catch (e) {
         if (attempt >= retries || e.status < 500) throw e
-        await wait(500 * 2 ** attempt)
+        await timers.setTimeout(500 * 2 ** attempt)
       }
     }
   }
@@ -392,14 +392,17 @@ export async function work(env, once = false, inspect = false) {
       contracts: [2],
       profiles: ['events', ...profileTypes],
     })
-    if (job.incompatible) throw Error('Versão do executor incompatível.')
+    if (job.incompatible) {
+      if (!job.idle || job.reason !== 'replay_image') throw Error('Versão do executor incompatível.')
+      if (once) throw Error('A reprodução pendente exige outra imagem do PostgreSQL.')
+    }
     if (job.idle) {
       if (once) {
         // Uma parte entregue não permite sinalizar aprovação do trabalho.
         if (jobId) process.exitCode = 1
         return
       }
-      await wait(8000)
+      await timers.setTimeout(8000)
       continue
     }
     const { lease, ...request } = job
