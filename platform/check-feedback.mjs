@@ -26,15 +26,14 @@ export function annotationsFor(analysis, files) {
     }))
 }
 
+export const validReviewer = (sender) =>
+  sender?.type === 'User' &&
+  Number.isSafeInteger(sender.id) &&
+  typeof sender.login === 'string' &&
+  /^[a-z0-9-]{1,39}$/i.test(sender.login)
+
 export async function mayRepeat(get, sender) {
-  if (
-    !sender ||
-    sender.type !== 'User' ||
-    !Number.isSafeInteger(sender.id) ||
-    typeof sender.login !== 'string' ||
-    !/^[a-z0-9-]{1,39}$/i.test(sender.login)
-  )
-    return false
+  if (!validReviewer(sender)) return false
   const result = await get('/collaborators/' + encodeURIComponent(sender.login) + '/permission', {
     allowMissing: true,
   })
@@ -97,7 +96,10 @@ export async function postComment(task, p, inst, store, get, send) {
     url +
     ')'
   const path = '/issues/' + integer(current.pr, 1) + '/comments'
+  const edit = (id) => send('/issues/comments/' + integer(id, 1), 'PATCH', { body })
   let id = current.commentId
+  // Um 404 pode indicar remoção. Procurar o marcador antes de recriar a mensagem.
+  if (id && (await edit(id)) === undefined) id = undefined
   if (!id) {
     // Recuperar um POST cuja resposta se perdeu sem editar comentários de terceiros.
     for (let page = 1; page <= 3; page++) {
@@ -116,9 +118,9 @@ export async function postComment(task, p, inst, store, get, send) {
       if (list.length < 100) break
       check(page < 3, 'Lista de comentários parcial.', 502)
     }
+    if (id) check((await edit(id)) !== undefined, 'O comentário mudou durante a atualização.', 502)
+    else id = integer((await send(path, 'POST', { body })).id, 1)
   }
-  if (id) await send('/issues/comments/' + integer(id, 1), 'PATCH', { body })
-  else id = integer((await send(path, 'POST', { body })).id, 1)
   await store.tx(async (db) => {
     if ((await db.get('task', '', task.id))?.claim !== task.claim) return
     const latest = await db.get('checkFeedback', p.id, task.slot)

@@ -23,6 +23,7 @@ import {
   annotationsFor,
   repeatAction,
   canComment,
+  validReviewer,
   mayRepeat,
   queueComment,
   postComment,
@@ -233,7 +234,14 @@ export function github(env, store, fetcher = fetch) {
   }
   async function scheduleReconciliation(db, p, batch, event) {
     const id = hash(JSON.stringify([p.id, batch.pr, batch.generation, event]))
-    if (await db.get('task', '', id)) return
+    const pending = await db.get('task', '', id)
+    if (pending) {
+      // A leitura em voo pode preceder o novo aviso. Revogar a reserva faz
+      // owned() descartar essa leitura, sem contar a interrupção como falha.
+      if (batch.group && pending.claim)
+        await db.put('task', '', id, { ...pending, claim: null, attempts: pending.attempts - 1 })
+      return
+    }
     await db.put('task', '', id, {
       id,
       type: 'reconcile',
@@ -345,7 +353,7 @@ export function github(env, store, fetcher = fetch) {
           String(run.app?.id) !== String(env.GITHUB_APP_ID) ||
           run.name !== checkName ||
           !run.external_id ||
-          e.sender?.type !== 'User'
+          !validReviewer(e.sender)
         )
           return { ignored: true }
         for await (const { value: batch } of db.scan('checkBatch', p.id)) {
@@ -364,7 +372,10 @@ export function github(env, store, fetcher = fetch) {
             )
               return { ignored: true }
           }
-          const id = 'repeat:' + batch.externalId
+          // A autorização ainda será consultada. Um revisor não pode reservar
+          // a repetição de outro enquanto aguarda a resposta do GitHub.
+          const id =
+            'repeat:' + hash(JSON.stringify([batch.externalId, e.sender.id, e.sender.login.toLowerCase()]))
           if (await db.get('task', '', id)) return { duplicate: true }
           await db.put('task', '', id, {
             id,
@@ -419,23 +430,21 @@ export function github(env, store, fetcher = fetch) {
       for await (const { value: batch } of db.scan('checkBatch', p.id)) {
         if (batch.group) {
           const group = batch.group
+          if (temporary && group.ref !== queueRef) continue
           const member = batch.heads?.[0].members?.find((m) => m.pr === e.number)
-          if (
-            push &&
-            !temporary &&
-            batch.heads &&
-            e.before &&
-            e.before !== group.base &&
-            e.after !== group.base
-          ) {
+          // Uma ponta intermediária pode ter se perdido ou a mesma referência
+          // pode ter sido recriada com outros IDs de entrada e o mesmo SHA.
+          const uncertain = temporary
+            ? e.before !== group.sha
+            : e.before && e.before !== group.base && e.after !== group.base
+          if (push && batch.heads && uncertain) {
             await scheduleReconciliation(db, p, batch, 'queue')
             reconciling = true
             continue
           }
           if (
             temporary
-              ? group.ref === queueRef &&
-                (type === 'delete' || (e.before === group.sha && e.after !== group.sha))
+              ? type === 'delete' || (e.before === group.sha && e.after !== group.sha)
               : push
                 ? e.after !== group.base
                 : member && (e.action === 'dequeued' || !eligible || member.sha !== pr.head.sha)
@@ -762,9 +771,11 @@ export function github(env, store, fetcher = fetch) {
     const patch = (id, body) => api(root + '/check-runs/' + integer(id, 1), access, 'PATCH', body)
     if (task.type === 'retire') return patch(task.checkId, suspended)
     if (task.type === 'comment')
-      return postComment(task, p, inst, store, get, (path, method, body) =>
-        api(root + path, access, method, body),
-      )
+      return postComment(task, p, inst, store, get, async (path, method, body) => {
+        const response = await request(root + path, access, method, body)
+        if (method === 'PATCH' && response.status === 404) return undefined
+        return decode(response)
+      })
     const read = async (batch) => {
       if (!batch.group) return snapshot(p, batch.pr, get, batch.heads ? batch : undefined)
       check(queueEnabled(inst), 'Confira a leitura de Merge queues e o evento merge_group.', 409)
@@ -1044,7 +1055,7 @@ export function github(env, store, fetcher = fetch) {
       await store.tx(async (db) => {
         if (!(await owned(db, task))) return
         if (task.attempts < 3) {
-          await db.put('task', '', task.id, task, at + task.attempts * 30000)
+          await db.put('task', '', task.id, { ...task, claim: null }, at + task.attempts * 30000)
           return
         }
         await db.remove('task', '', task.id)

@@ -24,6 +24,7 @@ const group = (head_sha = first) => ({
   head_sha,
 })
 const user = { id: 42, login: 'revisor', type: 'User' }
+const reader = { id: 43, login: 'leitor', type: 'User' }
 const reply = (data) => Response.json(data)
 async function setup(t, comments = false, store) {
   const f = await fixture(t, store)
@@ -83,6 +84,7 @@ async function setup(t, comments = false, store) {
     }
     if (path.endsWith('/collaborators/revisor/permission'))
       return reply({ permission: state.permission, user: state.actor ?? user })
+    if (path.endsWith('/collaborators/leitor/permission')) return reply({ permission: 'read', user: reader })
     if (path.includes('/issues/')) {
       if (opts.method === 'GET') return reply(state.feedback)
       state.writes.push([opts.method, path, body.body])
@@ -96,7 +98,7 @@ async function setup(t, comments = false, store) {
         return reply(created)
       }
       const item = state.feedback.find((x) => x.id === Number(path.split('/').at(-1)))
-      assert.ok(item)
+      if (!item) return new Response(null, { status: 404 })
       item.body = body.body
       return reply(item)
     }
@@ -274,6 +276,72 @@ test('#51 · retirar uma PR, apagar a referência ou trocar a base invalida grup
   assert.equal(f.checks.filter((c) => c.head_sha).length, 4)
 })
 
+test('#51 · push temporário com salto de SHA distingue atraso de atualização perdida', async (t) => {
+  const f = await setup(t)
+  await f.complete(await f.begin())
+  await f.drain()
+  const third = 'e'.repeat(40)
+  const ref = group().head_ref
+  const reads = f.q.queryCount
+  await f.push(third, second, ref + '-outra')
+  await f.drain()
+  assert.equal(f.q.queryCount, reads)
+  await f.push('7'.repeat(40), '6'.repeat(40), ref)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  f.moveGroup(third)
+  // A entrega da troca de first para second se perdeu.
+  await f.push(third, second, ref)
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'action_required')
+  assert.ok((await f.claimGroup()).idle)
+  assert.equal((await f.state()).usage, 1)
+  await f.hook()
+  await f.drain()
+  assert.equal((await f.claimGroup()).heads[0].sha, third)
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#51 · recriação da referência com o mesmo SHA confere as entradas antes de manter o sucesso', async (t) => {
+  const f = await setup(t)
+  await f.complete(await f.begin())
+  await f.drain()
+  const creation = { ...link, ref: group().head_ref, before: '0'.repeat(40), after: first, created: true }
+  await f.send('push', creation, 'initial')
+  await f.drain()
+  assert.equal(f.checks.at(-1).conclusion, 'success')
+  f.q.entries[0].id = 'reentrada'
+  await f.send('push', creation, 'reentry')
+  assert.ok((await f.send('push', creation, 'reentry')).duplicate)
+  await f.drain()
+  assert.equal(f.checks.findLast((c) => c.id === 100).conclusion, 'action_required')
+  assert.equal((await f.claimGroup()).heads[0].members[0].entry, 'reentrada')
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#51 · aviso durante a releitura da fila exige conferir a composição mais recente', async (t) => {
+  const f = await setup(t)
+  await f.complete(await f.begin())
+  await f.drain()
+  const respond = f.remote.respond
+  let changed = false
+  f.remote.respond = async (path, opts) => {
+    const response = await respond(path, opts)
+    if (!changed && path === '/graphql') {
+      changed = true
+      f.q.entries[1].id = 'nova-entrada'
+      await f.hook(group(), 'during-read')
+    }
+    return response
+  }
+  await f.hook(group(), 'before-read')
+  await f.drain()
+  assert.ok(changed)
+  assert.equal(f.checks.findLast((c) => c.id === 100).conclusion, 'action_required')
+  assert.equal((await f.claimGroup()).heads[0].members[1].entry, 'nova-entrada')
+  assert.equal((await f.state()).usage, 2)
+})
+
 test('#51 · rejeita vínculos, referências e instalações incompatíveis antes de criar o Check', async (t) => {
   const f = await setup(t)
   for (const value of [
@@ -348,6 +416,86 @@ test('#51 · resposta perdida na criação do comentário não duplica análise,
   assert.equal(f.q.writes.filter(([op]) => op === 'POST').length, 1)
   assert.equal(f.checks.filter((c) => c.head_sha).length, 1)
   assert.equal((await f.state()).usage, 1)
+})
+
+test('#51 · comentário apagado é recuperado sem editar cópia alheia ou duplicar o POST perdido', async (t) => {
+  const f = await setup(t, true)
+  const job = await f.begin()
+  const prior = f.q.feedback[0]
+  const copy = { id: 999, body: prior.body, performed_via_github_app: { id: 222 } }
+  f.q.feedback.splice(0, 1, copy)
+  f.q.lostComment = true
+  await f.complete(job)
+  await f.drain()
+  await f.api.github.tick(Date.now() + 60000)
+  await f.drain()
+  assert.equal(f.q.feedback.length, 2)
+  assert.equal(copy.body, prior.body)
+  assert.match(f.q.feedback[1].body, /Aprovado/)
+  await f.hook(group(), 'leave', 'destroyed')
+  await f.drain()
+  assert.match(f.q.feedback[1].body, /desatualizada/)
+  assert.equal(f.q.writes.at(-1)[1], '/repos/org/fixture/issues/comments/701')
+  assert.equal(f.q.writes.filter(([op]) => op === 'POST').length, 2)
+  assert.equal((await f.state()).usage, 1)
+})
+
+test('#51 · erro transitório ao editar comentário mantém o ID sem criar uma segunda mensagem', async (t) => {
+  const f = await setup(t, true)
+  const job = await f.begin()
+  const respond = f.remote.respond
+  let interrupted = false
+  f.remote.respond = (path, opts) => {
+    if (!interrupted && path.endsWith('/issues/comments/700') && opts.method === 'PATCH') {
+      interrupted = true
+      return new Response(null, { status: 503 })
+    }
+    return respond(path, opts)
+  }
+  await f.complete(job)
+  await f.drain()
+  assert.ok(interrupted)
+  assert.match(f.q.feedback[0].body, /Em análise/)
+  await f.api.github.tick(Date.now() + 60000)
+  await f.drain()
+  assert.match(f.q.feedback[0].body, /Aprovado/)
+  assert.equal(f.q.writes.filter(([op]) => op === 'POST').length, 1)
+})
+
+test('#51 · pedido sem permissão não bloqueia a repetição de outro revisor na mesma geração', async (t) => {
+  const f = await setup(t)
+  await f.complete(await f.begin())
+  await f.drain()
+  assert.ok((await f.repeat(undefined, { sender: reader })).ok)
+  assert.ok((await f.repeat()).ok)
+  assert.ok((await f.repeat(undefined, { action: 'rerequested' })).duplicate)
+  await f.drain()
+  assert.equal(f.checks.findLast((c) => c.id === 100).conclusion, 'action_required')
+  assert.ok((await f.claimGroup()).id)
+  assert.ok((await f.claimGroup()).idle)
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#51 · dois revisores autorizados com consultas sobrepostas geram uma única repetição', async (t) => {
+  const f = await setup(t)
+  await f.complete(await f.begin())
+  await f.drain()
+  const other = { ...user, id: 44, login: 'outro' }
+  const respond = f.remote.respond
+  let permissions = 0
+  f.remote.respond = async (path, opts) => {
+    if (path.endsWith('/permission')) {
+      if (++permissions === 1) await f.api.github.tick()
+      if (path.endsWith('/outro/permission')) return reply({ permission: 'write', user: other })
+    }
+    return respond(path, opts)
+  }
+  await f.repeat()
+  await f.repeat(undefined, { sender: other })
+  await f.drain()
+  assert.equal(permissions, 2)
+  assert.equal(f.checks.filter((c) => c.head_sha).length, 2)
+  assert.equal((await f.state()).usage, 2)
 })
 
 test('#51 · repetição confere autor, instalação, aplicativo, Check e geração antes da nova cobrança', async (t) => {
