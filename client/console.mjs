@@ -680,8 +680,18 @@ function findingsList() {
             ? '<span>Revisar histórico legado</span>'
             : (i.protectedBy
                 ? link('resolve', 'Validar correção', i.id)
-                : link('protect', 'Proteger caso', i.id)) + (owner ? link('dismiss', 'Descartar', i.id) : '')
-      const detail = [date(i.last), i.minimal?.join(', '), pendingText(i.pending), i.resolution?.reason]
+                : link('protect', 'Proteger caso', i.id)) +
+              (owner && !i.incident ? link('dismiss', 'Descartar', i.id) : '') +
+              (owner && i.incident ? link('incidentFix', 'Medir correção', i.id) : '')
+      const detail = [
+        date(i.last),
+        i.minimal?.join(', '),
+        pendingText(i.pending),
+        i.resolution?.reason,
+        i.incident && incidentSummary(i.incident),
+        i.reopenedFrom && 'Reaberta após o caso ' + i.reopenedFrom.slice(0, 10),
+        i.resolution?.incident && 'Correção ' + i.resolution.incident.fixed.slice(0, 12),
+      ]
         .filter(Boolean)
         .join(' · ')
       return row(
@@ -796,15 +806,62 @@ function deliveryEvidence(result) {
   }
   return detail
 }
+function incidentSummary(item) {
+  return [
+    incidentNames[item.provider],
+    'Versão ' + item.revision.slice(0, 12),
+    (item.deploy === item.broken ? 'Deploy ' : 'Falha em ') + item.broken.slice(0, 12),
+    'Tempo até a reprodução · ' + number(item.elapsedMs) + ' ms',
+    retention(item.expiresAt),
+  ].join(' · ')
+}
+function retention(expiresAt) {
+  return (Date.parse(expiresAt) > Date.now() ? 'Expira em ' : 'Fonte expirada em ') + date(expiresAt)
+}
+function incidentProposal(job) {
+  const { replay, replayResult } = job
+  const reason = replayResult.firstDivergence?.reason
+  const cause = reason === 'duplicate_write' ? 'Escrita duplicada' : reason ? 'Webhook antigo aplicado' : job.note
+  const summary = [
+    cause,
+    'Versão ' + replay.revision.slice(0, 12),
+    retention(replay.expiresAt),
+  ].join(' · ')
+  return modal(
+    'Proteger incidente',
+    form(
+      'incident-rule',
+      note(summary) +
+        field(
+          'broken',
+          'SHA completo do commit com defeito',
+          replay.deploy || '',
+          'text',
+          replay.deploy ? 'required readonly' : 'required pattern="[a-f0-9]{40}|[a-f0-9]{64}"',
+        ) +
+        hidden('jobId', job.id) +
+        hidden('revision', replay.revision) +
+        note(
+          'O rascunho guarda o caso sem valores privados. Revise o adaptador e a entrada antes de aprovar. A fonte precisa estar disponível até a comprovação da correção.',
+        ),
+      'Criar rascunho',
+    ),
+  )
+}
 function replayRow(job) {
   const source = job.replay
   const result = job.replayResult
+  const linked = data.rules.find((r) => r.incident?.jobId === job.id)
+  const confirmed = job.status === 'failed' && result?.repetitions === 2
+  const protect = owner && confirmed && !linked && Date.parse(source.expiresAt) > Date.now()
   const summary = [
     date(job.at),
     'Incidente ' + source.incident.slice(0, 10),
     'Versão ' + source.revision.slice(0, 12),
     source.deploy && 'Deploy ' + source.deploy.slice(0, 12),
     result && result.repetitions + ' repetições',
+    confirmed && 'Tempo até a reprodução · ' + number(Math.max(0, Date.parse(job.finished) - Date.parse(source.clock))) + ' ms',
+    retention(source.expiresAt),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -837,6 +894,8 @@ function replayRow(job) {
     'Reprodução ' + h(job.id.slice(0, 8)),
     h(summary) + '<br>' + h(job.note || 'Aguardando o executor com CP_REPLAY=1.') + detail,
     status(job.status) +
+      (linked ? link('incidentDetail', 'Ver regra', linked.id) : '') +
+      (protect ? link('incidentRule', 'Proteger incidente', job.id) : '') +
       (owner && ['waiting', 'running'].includes(job.status) ? link('cancel', 'Cancelar', job.id) : ''),
   )
 }
@@ -964,12 +1023,14 @@ function rules() {
 }
 function ruleDetail(r) {
   const actions =
+    (owner && r.incident && r.status === 'approved' ? btn('incidentMeasure', 'Medir defeito', '', r.id) : '') +
     (owner && r.status === 'draft' ? btn('approve', 'Aprovar', '', r.id, 'passed') : '') +
     (write ? btn('rule', 'Nova versão', 'alt', r.id) : '') +
     (owner && r.status !== 'archived' ? link('archive', 'Arquivar', r.id) : '')
   return `<section class="card stack">
     <div class="between"><h2>${h(r.name)}</h2>${status(r.status)}</div>
     <p>${h(r.description || 'Sem descrição')}</p>
+    ${r.incident ? note(incidentSummary(r.incident)) : ''}
     <div class="between"><small>${h(r.author)} · ${date(r.created)} ${h(r.source)}</small>${r.reviewer ? tag('Revisão · ' + r.reviewer) : ''}</div>
     <div><h3>Entrada JSON</h3><pre>${h(JSON.stringify(r.input, null, 2))}</pre></div>
     <div><small>Valor esperado</small><h3>${displayValue(r.expected)} ${h(r.unit)}</h3></div>
@@ -2660,6 +2721,9 @@ const rejections = {
   proof_inconclusive: 'A matriz divergiu, está incompleta ou tem repetições insuficientes.',
   coverage_missing: 'A base, os participantes ou o adaptador não correspondem ao caso.',
   mapping_required: 'O titular precisa conferir a correspondência entre commits.',
+  incident_revision: 'Use um único commit de correção, filho direto da revisão defeituosa.',
+  incident_source: 'A fonte obrigatória expirou, foi descartada ou perdeu a validade.',
+  incident_unconfirmed: 'A medição da revisão defeituosa perdeu a validade. Repita a execução.',
 }
 function proofItems(page) {
   const available = page.items.filter((x) => !x.reason && (!x.equivalent || owner)).length
@@ -2919,6 +2983,12 @@ async function change(action, id) {
   if (action === 'incidentImpact') return impactExplorer(id)
   if (action === 'incidents') return incidentDialog(id)
   if (action === 'incidentSetup') return incidentSetup(id)
+  if (action === 'incidentDetail') {
+    selectedRule = id
+    location.hash = 'regras'
+    return
+  }
+  if (action === 'incidentRule' && owner) return incidentProposal(data.jobs.find((j) => j.id === id))
   if (action === 'replaySetup') return replaySetup(id)
   if (action === 'deliverySetup') return replaySetup(id, true)
   if (action === 'replayStart' || action === 'replayDiscard') return replayConfirm(id, action === 'replayDiscard')
@@ -3066,6 +3136,24 @@ async function change(action, id) {
     f.elements.coverageMode.value = 'exhaustive'
     f.elements.coverageMode.dispatchEvent(new Event('input', { bubbles: true }))
     f.elements.heads.focus()
+    return
+  }
+  if (owner && (action === 'incidentMeasure' || action === 'incidentFix')) {
+    const issue = action === 'incidentFix' && data.analysis.find((i) => i.id === id)
+    const rule = data.rules.find((r) => r.id === (issue ? issue.protectedBy : id))
+    if (rule?.status !== 'approved') throw Error('A regra precisa estar aprovada.')
+    await change('schedule')
+    const f = dlg.querySelector('form')
+    const instructions = issue
+      ? 'Use um único commit, filho direto de ' + issue.incident.broken.slice(0, 12) + '. Mantenha a base e o adaptador.'
+      : 'Informe como base o pai direto do commit com defeito.'
+    f.insertAdjacentHTML('afterbegin', note(instructions + ' Configure no mínimo duas repetições no executor.'))
+    f.elements.base.value = issue ? issue.scope.base : ''
+    f.elements.heads.value = issue ? '' : rule.incident.broken
+    f.elements.ruleId.value = rule.id
+    f.elements.coverageMode.value = 'exhaustive'
+    f.elements.coverageMode.dispatchEvent(new Event('input', { bubbles: true }))
+    f.elements[issue ? 'heads' : 'base'].focus()
     return
   }
   if (action === 'schedule') {
@@ -3269,6 +3357,16 @@ async function submit(f) {
   if (a === 'filterProofs') return browseProofs(a)
   if (a === 'impact') return f.sendIndex()
   if (a === 'incidentPreview') return f.preview(values)
+  if (a === 'incident-rule') {
+    const project = pid,
+      workspace = ws
+    const draft = await api(a, { ...values, project })
+    if (!f.isConnected || !dlg.open || project !== pid || workspace !== ws) return
+    selectedRule = draft.id
+    dlg.close()
+    history.pushState(null, '', '#regras')
+    return refresh()
+  }
   if (a === 'replay-source' || a === 'replay') {
     const project = pid,
       workspace = ws
