@@ -1,7 +1,7 @@
 import { hash, id, line, log, now, requireThat as check, may } from './common.mjs'
 import { canonical, revisionContent, STRUCTURED } from '../lib/measurement.mjs'
 import { analyze, code } from '../lib/matrix.mjs'
-import { incidentStatus } from './incident-rules.mjs'
+import { incidentAttemptKey, incidentReadingValid, incidentStatus } from './incident-rules.mjs'
 
 // Ordem lógica dentro da mesma transação que agenda, importa ou conclui o trabalho.
 // Não comparar relógios de réplicas nem desempatar execuções por UUID.
@@ -264,10 +264,14 @@ async function verify(db, p, issue, proof, rule, mapping = issue.mapping) {
       !job?.receipt ||
       job.invalidated ||
       !job.runs?.includes(proof.id) ||
-      (issue.incident && job.status !== 'passed') ||
       !['passed', 'failed'].includes(job.status)
     )
       return 'source_insufficient'
+    if (issue.incident) {
+      if (job.status !== 'passed' || !incidentReadingValid(job, proof, rule)) return 'source_insufficient'
+      const latest = await db.get('incidentAttempt', p.id, incidentAttemptKey(rule.id, job))
+      if (latest && latest.id !== job.id) return 'incident_superseded'
+    }
   }
   return null
 }

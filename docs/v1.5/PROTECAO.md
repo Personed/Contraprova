@@ -16,7 +16,13 @@ A entrada `counter/incident-case/1` contém o identificador da versão autorizad
 | Origem | Entrada para a medição |
 | --- | --- |
 | Entregas | `seed` e `steps` com o relógio virtual, ações, tentativas, aliases e barreiras da sequência reduzida. Cada remoção de cópia preserva a primeira divergência e o executor confirma a redução duas vezes. A minimalidade é local. |
-| Migrações | `probe` com os aliases de tabela e coluna. Cada item de `steps` agrupa as operações de uma ida ou volta na ordem executada. A operação contém tipo, tabela, coluna e eventual novo alias. A sequência completa é a única confirmada nesse ensaio. |
+| Migrações | `probe` com os aliases de tabela e coluna. Cada item de `steps` agrupa as operações de uma ida ou volta na ordem executada. A operação contém tipo, tabela, coluna e eventual novo alias. O executor confirma a sequência original e, se conseguir reduzi-la, a sequência menor. A regra informa quantas operações ficaram. |
+
+### Como o Counter reduz as migrações
+
+O Counter tenta retirar migrações inteiras, operações e pares de ida e volta sobre a mesma coluna. Mantém a primeira linha divergente e o valor observado na consulta. Quando há perda na reversão, preserva a primeira etapa com perda, a diferença encontrada e o resultado de cada volta mantida. A busca é local e limitada a 256 tentativas. Ela conserva as linhas e a ordem dos passos restantes e pode deixar operações que só sairiam com uma combinação de remoções.
+
+Por exemplo, se uma migração cria e apaga `c3` e outra sobrescreve `c2` duas vezes, a primeira migração e a escrita intermediária podem sair quando a última escrita ainda reproduz o mesmo erro em `c2`. O executor roda cada versão duas vezes em PostgreSQL isolado. A API compara as contagens e os resultados com o plano autorizado. Se o executor anterior mediu só a versão original e o plano permite redução, atualize o executor e repita o ensaio antes de criar a regra.
 
 Os efeitos observados, as linhas do banco, os valores esperados da consulta e o conteúdo original do alerta ficam fora da entrada. O adaptador de migrações precisa de dados sintéticos locais compatíveis. Se o exemplo não reproduzir o defeito no checkout, a regra não terá uma prova de regressão. O servidor confia no executor do projeto para medir os commits e informar os pais Git.
 
@@ -32,6 +38,8 @@ Configure `CP_REPEAT=2` ou mais. Use a mesma configuração, repositório e adap
 
 Em **Execuções → Regressões → Validar correção**, confira os motivos das recusas. Selecione a prova elegível, compare o antes e o depois e confirme. O servidor confere novamente a fonte, a aprovação, os recibos das medições e a última ocorrência. A correção precisa ter pelo menos tantas repetições quanto a falha. Uma medição iniciada antes da última ocorrência não serve como prova. Um resultado reservado antes do encerramento não reabre o caso.
 
+Ao agendar outra medição individual da mesma regra, base e correção no mesmo repositório e configuração, a prova anterior deixa de valer. A ordem de término dos executores não altera essa decisão. Se a tentativa mais recente ficar pendente, for cancelada, falhar ou resultar inconclusiva, obtenha uma nova medição válida. Antes de encerrar, o Counter confere os commits de ambas as execuções contra os respectivos relatórios e recibos.
+
 Uma falha em outro commit, um ensaio com múltiplos participantes ou uma medição insuficiente ficam no histórico sem comprovar o incidente. Importação, mapeamento manual, troca de regra e descarte da regressão não encerram esse tipo de caso. Se a fonte vencer ou for descartada, a prova perde a elegibilidade e o caso continua aberto. Uma nova autorização inicia outro ciclo, sem substituir a versão histórica.
 
 ## Verificar e reverter
@@ -44,4 +52,12 @@ npm test
 npm run smoke
 ```
 
-Para suspender a proteção, interrompa os agendamentos, termine as verificações em andamento e arquive a regra. Descarte a fonte pelo painel se ela não for mais necessária. A regra e a evidência sanitizada permanecem no histórico. Antes de voltar à versão anterior do servidor, mantenha as regressões de incidentes sem alterações e bloqueie decisões sobre elas. Versões anteriores não aplicam as validações de fonte e parentesco Git. Não há alteração no esquema do banco.
+Para testar o ZIP do executor com Docker, use as imagens locais de Node 24 e PostgreSQL 17 indicadas abaixo. O teste executa uma migração sintética, aprova a regra reduzida, mede os commits, encerra o caso e comprova a reincidência.
+
+```sh
+docker pull node:24-alpine
+docker pull pgvector/pgvector:pg17
+CP_TEST_DOCKER=1 node --test --test-name-pattern="Execução local · #56" test/platform.test.mjs
+```
+
+Para suspender a proteção, interrompa os agendamentos, termine as verificações em andamento e arquive a regra. Descarte a fonte pelo painel se ela não for mais necessária. A regra e a evidência sanitizada permanecem no histórico. Antes de voltar à versão anterior do servidor, mantenha as regressões de incidentes sem alterações e bloqueie decisões sobre elas. Volte primeiro os executores e depois o servidor. A versão anterior à redução ignora tentativas posteriores da mesma correção e pode aceitar uma prova superada. Versões anteriores à proteção também deixam de conferir a fonte e o parentesco Git. Não há alteração no esquema do banco.
