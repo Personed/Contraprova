@@ -725,6 +725,77 @@ function timingLine(timing) {
     )
   return values.length ? '<br>' + values.join(' · ') : ''
 }
+function deliveryEvidence(result) {
+  const actions = {
+    read: 'Leitura',
+    write: 'Escrita',
+    unavailable: 'Indisponível',
+    lost_ack: 'Confirmação perdida',
+  }
+  const effects = {
+    fresh: 'Novo',
+    seen: 'Já recebido',
+    applied: 'Aplicado',
+    ignored: 'Ignorado',
+    retry: 'Repetir',
+  }
+  function timeline(title, replay) {
+    const rows = replay.sequence.map((event, i) => [
+      (replay.firstDivergence?.step === i + 1 ? tag('Divergência', 'warn') + ' ' : '') + (i + 1),
+      '+' + event.atMs + ' ms',
+      'E' + event.delivery + ' · cópia ' + event.copy + ' · tentativa ' + event.attempt,
+      (event.service === 'ledger' ? 'Lançamento' : 'Webhook') +
+        ' · ' +
+        h(event.target) +
+        ' · v' +
+        event.version,
+      actions[event.action] + (event.barrier ? ' · ' + h(event.barrier) : ''),
+      effects[event.effect],
+    ])
+    return (
+      '<details><summary>' +
+      title +
+      ' · ' +
+      rows.length +
+      ' etapas</summary>' +
+      table(['Etapa', 'Tempo virtual', 'Entrega', 'Serviço', 'Ação', 'Efeito'], rows) +
+      '</details>'
+    )
+  }
+  let detail = '<p>Semente ' + result.seed + '</p>'
+  if (!result.sequence) return detail
+  const writing = { always: 'incondicional', check: 'verificação prévia', atomic: 'chave atômica' }
+  const ordering = { arrival: 'ordem de chegada', version: 'versão crescente' }
+  detail +=
+    '<p>Escrita · ' +
+    writing[result.policy.write] +
+    ' · Webhook por ' +
+    ordering[result.policy.webhook] +
+    '</p>'
+  const divergence = result.firstDivergence
+  if (divergence) {
+    const reason = divergence.reason === 'duplicate_write' ? 'Escrita duplicada' : 'Webhook antigo aplicado'
+    detail += note(
+      'Primeira divergência · ' +
+        reason +
+        ' · etapa ' +
+        divergence.step +
+        ' · +' +
+        divergence.atMs +
+        ' ms · esperado ' +
+        effects[divergence.expectedEffect] +
+        ' · observado ' +
+        effects[divergence.actualEffect],
+      'warn',
+    )
+  }
+  detail += timeline('Sequência original', result)
+  if (result.reduction) {
+    const shorter = result.reduction.sequence.length < result.sequence.length
+    detail += timeline(shorter ? 'Sequência reduzida' : 'Sequência sem etapas removíveis', result.reduction)
+  }
+  return detail
+}
 function replayRow(job) {
   const source = job.replay
   const result = job.replayResult
@@ -738,7 +809,7 @@ function replayRow(job) {
     .filter(Boolean)
     .join(' · ')
   const ops = { add: 'criar', drop: 'remover', rename: 'renomear', set: 'atualizar' }
-  let detail = ''
+  let detail = result?.format === 'counter/deliveries/1' ? deliveryEvidence(result) : ''
   if (result?.changes) {
     const count = result.restored.length
     const rows = result.changes.map((steps, i) => {
@@ -1506,19 +1577,31 @@ function incidentSetup(id) {
     form('incident-source', fields, label) + link('incidents', 'Voltar'),
   )
 }
-function replaySetup(incident) {
-  const example = {
-    format: 'counter/replay/1',
-    kind: 'synthetic',
-    tables: [{ table: 't1', columns: ['c1'], rows: [[1], [2]] }],
-    migrations: [
-      {
-        up: [{ op: 'add', table: 't1', column: 'c2', value: 0 }],
-        down: [{ op: 'drop', table: 't1', column: 'c2' }],
-      },
-    ],
-    probe: { table: 't1', column: 'c2', expected: [0, 0] },
-  }
+function replaySetup(incident, temporal = false) {
+  const example = temporal
+    ? {
+        format: 'counter/deliveries/1',
+        kind: 'synthetic',
+        seed: 55,
+        policy: { write: 'check', webhook: 'arrival' },
+        deliveries: [
+          { service: 'ledger', target: 'r1', version: 1, sentMs: 0, copies: 2, barrier: 'b1' },
+          { service: 'webhook', target: 'r2', version: 1, sentMs: 0, delayMs: 1200 },
+          { service: 'webhook', target: 'r2', version: 2, sentMs: 30, fault: 'after', retryMs: 60 },
+        ],
+      }
+    : {
+        format: 'counter/replay/1',
+        kind: 'synthetic',
+        tables: [{ table: 't1', columns: ['c1'], rows: [[1], [2]] }],
+        migrations: [
+          {
+            up: [{ op: 'add', table: 't1', column: 'c2', value: 0 }],
+            down: [{ op: 'drop', table: 't1', column: 'c2' }],
+          },
+        ],
+        probe: { table: 't1', column: 'c2', expected: [0, 0] },
+      }
   const fields =
     hidden('incident', incident) +
     hidden('action', 'authorize') +
@@ -1529,10 +1612,13 @@ function replaySetup(incident) {
     '<label>Plano de reprodução em JSON<textarea name="plan" class="mono" rows="14" spellcheck="false" autocomplete="off" required>' +
     h(JSON.stringify(example, null, 2)) +
     '</textarea></label>' +
-    '<small>Use aliases t1 a t4 e c1 a c16. O plano expira em até 24 horas ou junto com o incidente. Guarde o exemplo seguro para preparar outra versão.</small>' +
+    (temporal
+      ? '<small>Os serviços são simulados. A barreira sincroniza as leituras. Para testar a correção, compare com write igual a atomic e webhook igual a version. Mantenha a mesma semente.</small>'
+      : '<small>Use aliases t1 a t4 e c1 a c16.</small>') +
+    '<small>O plano expira em até 24 horas ou junto com o incidente. Guarde o exemplo seguro para preparar outra versão.</small>' +
     '<label class="tick"><input name="confirmed" type="checkbox" required>Revisei os dados e autorizo esta versão para o executor isolado do projeto.</label>'
   modal(
-    'Reproduzir incidente ' + incident.slice(0, 10),
+    (temporal ? 'Simular entregas · ' : 'Reproduzir incidente ') + incident.slice(0, 10),
     form('replay-source', fields, 'Autorizar versão') + link('incidents', 'Voltar'),
     true,
   )
@@ -1563,7 +1649,10 @@ function replayVersions(sources) {
       .map((s) => {
         const id = s.id + ':' + s.revision
         return row(
-          (s.kind === 'redacted' ? 'Instantâneo' : 'Semente') + ' · ' + h(s.revision.slice(0, 12)),
+          (s.format === 'counter/deliveries/1' ? 'Entregas · ' : '') +
+            (s.kind === 'redacted' ? 'Instantâneo' : 'Semente') +
+            ' · ' +
+            h(s.revision.slice(0, 12)),
           'Incidente ' + h(s.incident.slice(0, 10)) + ' · Expira em ' + date(s.expiresAt),
           (p.runner ? btn('replayStart', 'Reproduzir', 'tiny', id) : '<small>Conecte o executor</small>') +
             btn('replayDiscard', 'Descartar', 'danger tiny', id),
@@ -1587,7 +1676,10 @@ function incidentRow(item, bindings) {
     (item.deploy
       ? link('incidentImpact', 'Deploy ' + item.deploy.slice(0, 12), item.deploy)
       : '<small>Sem deploy indexado</small>') +
-      (owner ? link('replaySetup', 'Preparar reprodução', item.id) : ''),
+      (owner
+        ? link('replaySetup', 'Preparar reprodução', item.id) +
+          link('deliverySetup', 'Simular entregas', item.id)
+        : ''),
   )
 }
 async function incidentDialog(cursor = '') {
@@ -2828,6 +2920,7 @@ async function change(action, id) {
   if (action === 'incidents') return incidentDialog(id)
   if (action === 'incidentSetup') return incidentSetup(id)
   if (action === 'replaySetup') return replaySetup(id)
+  if (action === 'deliverySetup') return replaySetup(id, true)
   if (action === 'replayStart' || action === 'replayDiscard') return replayConfirm(id, action === 'replayDiscard')
   if (action === 'selectRule' || action === 'viewDiscovery') {
     if (action === 'viewDiscovery') dlg.close()

@@ -581,3 +581,70 @@ if (process.env.CP_TEST_DOCKER === '1')
       assert.equal(containers(), initial)
     }
   })
+
+if (process.env.CP_TEST_DOCKER === '1')
+  test('Execução local · #55 · o ZIP do executor reproduz corrida e webhook tardio, reduz e confirma a correção', async (t) => {
+    const { race, late } = await import('./delivery-fixtures.mjs')
+    const { distributions } = await import('../scripts/dist.mjs')
+    const home = mkdtempSync(join(tmpdir(), 'counter-deliveries-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const { worker } = distributions(home)
+    await promisify(execFile)('unzip', ['-q', worker.file, '-d', home])
+    const f = await site(t)
+    const channel = await f.action('incident-source', { action: 'create', source: 'datadog' })
+    const response = await fetch(f.root + channel.path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + channel.key },
+      body: JSON.stringify({ id: '55', transition: 'Triggered', timestamp: String(Date.now()) }),
+    })
+    assert.equal(response.status, 200)
+    const [incident] = (await f.owner.request('incidents?p=' + f.p.id)).items
+    const { key } = await f.action('key')
+    const env = {
+      ...process.env,
+      CP_MODE: 'docker',
+      CP_REPLAY: '1',
+      CP_KEY: key,
+      CP_URL: f.root,
+      CP_REPO: home,
+      CP_ADAPTER: join(home, 'example/adapter.mjs'),
+    }
+    for (const [example, reason] of [
+      [race, 'duplicate_write'],
+      [late, 'stale_webhook'],
+    ]) {
+      for (const repaired of [false, true]) {
+        const plan = example(repaired)
+        const source = await f.action('replay-source', {
+          action: 'authorize',
+          confirmed: true,
+          incident: incident.id,
+          plan,
+        })
+        const job = await f.action('replay', {
+          sourceId: source.id,
+          revision: source.revision,
+          requestId: 'zip-55-' + source.id,
+        })
+        const run = promisify(execFile)(process.execPath, ['worker.mjs', '--once'], {
+          cwd: home,
+          env,
+          timeout: 80000,
+        })
+        if (repaired) await run
+        else await assert.rejects(run, (e) => e.code === 1)
+        const row = (await f.state()).jobs.find((j) => j.id === job.id)
+        assert.equal(row.status, repaired ? 'passed' : 'failed')
+        const replay = row.replayResult
+        assert.equal(replay.repetitions, 2)
+        if (!repaired) {
+          assert.equal(replay.firstDivergence.reason, reason)
+          assert.equal(replay.reduction.firstDivergence.reason, reason)
+          assert.ok(replay.reduction.sequence.length < replay.sequence.length)
+        } else {
+          assert.equal(replay.firstDivergence, null)
+          assert.ok(replay.sequence.some((e) => e.effect === 'ignored'))
+        }
+      }
+    }
+  })
