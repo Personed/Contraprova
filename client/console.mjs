@@ -725,10 +725,55 @@ function timingLine(timing) {
     )
   return values.length ? '<br>' + values.join(' · ') : ''
 }
+function replayRow(job) {
+  const source = job.replay
+  const result = job.replayResult
+  const summary = [
+    date(job.at),
+    'Incidente ' + source.incident.slice(0, 10),
+    'Versão ' + source.revision.slice(0, 12),
+    source.deploy && 'Deploy ' + source.deploy.slice(0, 12),
+    result && result.repetitions + ' repetições',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const ops = { add: 'criar', drop: 'remover', rename: 'renomear', set: 'atualizar' }
+  let detail = ''
+  if (result?.changes) {
+    const count = result.restored.length
+    const rows = result.changes.map((steps, i) => {
+      const label = i < count ? 'Ida ' + (i + 1) : 'Volta ' + (2 * count - i)
+      const changes = steps.map(
+        (s) => ops[s.op] + ' ' + s.table + '.' + s.column + (s.to ? ' → ' + s.to : ''),
+      )
+      const restored = i < count ? '' : result.restored[i - count] ? ' · restaurado' : ' · perda detectada'
+      return (
+        '<li>' +
+        h(
+          label +
+            ' · ' +
+            (changes.join(', ') || 'sem operação') +
+            ' · linhas alteradas ' +
+            result.changed[i] +
+            restored,
+        ) +
+        '</li>'
+      )
+    })
+    detail = '<details><summary>Diferenças por migração</summary><ol>' + rows.join('') + '</ol></details>'
+  }
+  return row(
+    'Reprodução ' + h(job.id.slice(0, 8)),
+    h(summary) + '<br>' + h(job.note || 'Aguardando o executor com CP_REPLAY=1.') + detail,
+    status(job.status) +
+      (owner && ['waiting', 'running'].includes(job.status) ? link('cancel', 'Cancelar', job.id) : ''),
+  )
+}
 function queueList() {
   const items = data.jobs
-    .map((j) =>
-      row(
+    .map((j) => {
+      if (j.replay) return replayRow(j)
+      return row(
         'Ensaio ' + h(j.id.slice(0, 8)) + ' · ' + j.rules.length + ' regra(s)',
         date(j.at) +
           ' · ' +
@@ -753,8 +798,8 @@ function queueList() {
             : status(j.status)) +
           (j.runs?.length ? link('run', 'Ver ensaio', j.highlight || j.runs[0]) : '') +
           (owner && ['running', 'waiting'].includes(j.status) ? link('cancel', 'Cancelar', j.id) : ''),
-      ),
-    )
+      )
+    })
     .join('')
   return (items || '<p>Nenhum trabalho na fila.</p>') + pager(data.jobsPage, 'jobs')
 }
@@ -1461,6 +1506,72 @@ function incidentSetup(id) {
     form('incident-source', fields, label) + link('incidents', 'Voltar'),
   )
 }
+function replaySetup(incident) {
+  const example = {
+    format: 'counter/replay/1',
+    kind: 'synthetic',
+    tables: [{ table: 't1', columns: ['c1'], rows: [[1], [2]] }],
+    migrations: [
+      {
+        up: [{ op: 'add', table: 't1', column: 'c2', value: 0 }],
+        down: [{ op: 'drop', table: 't1', column: 'c2' }],
+      },
+    ],
+    probe: { table: 't1', column: 'c2', expected: [0, 0] },
+  }
+  const fields =
+    hidden('incident', incident) +
+    hidden('action', 'authorize') +
+    note(
+      'Revise a versão antes de autorizar. Use synthetic para uma semente ou redacted para um instantâneo já anonimizado. Nunca cole credenciais, dados pessoais ou SQL.',
+      'warn',
+    ) +
+    '<label>Plano de reprodução em JSON<textarea name="plan" class="mono" rows="14" spellcheck="false" autocomplete="off" required>' +
+    h(JSON.stringify(example, null, 2)) +
+    '</textarea></label>' +
+    '<small>Use aliases t1 a t4 e c1 a c16. O plano expira em até 24 horas ou junto com o incidente. Guarde o exemplo seguro para preparar outra versão.</small>' +
+    '<label class="tick"><input name="confirmed" type="checkbox" required>Revisei os dados e autorizo esta versão para o executor isolado do projeto.</label>'
+  modal(
+    'Reproduzir incidente ' + incident.slice(0, 10),
+    form('replay-source', fields, 'Autorizar versão') + link('incidents', 'Voltar'),
+    true,
+  )
+}
+function replayConfirm(id, discard) {
+  const [sourceId, revision] = id.split(':')
+  const fields = hidden('sourceId', sourceId) + hidden('revision', revision)
+  const label = discard ? 'Descartar versão' : 'Agendar reprodução'
+  const prompt = discard
+    ? 'A fonte será excluída. Trabalhos pendentes serão cancelados e resultados em trânsito serão recusados.'
+    : 'O executor usará dois bancos descartáveis. O pedido consome uma análise. Confira o resultado em Executor.'
+  modal(
+    label + ' · ' + revision.slice(0, 12),
+    form(
+      discard ? 'replay-source' : 'replay',
+      fields +
+        (discard ? hidden('action', 'discard') : hidden('requestId', crypto.randomUUID())) +
+        note(prompt),
+      label,
+    ) + link('incidents', 'Voltar'),
+  )
+}
+function replayVersions(sources) {
+  if (!sources.length) return ''
+  return (
+    '<h3>Versões autorizadas</h3>' +
+    sources
+      .map((s) => {
+        const id = s.id + ':' + s.revision
+        return row(
+          (s.kind === 'redacted' ? 'Instantâneo' : 'Semente') + ' · ' + h(s.revision.slice(0, 12)),
+          'Incidente ' + h(s.incident.slice(0, 10)) + ' · Expira em ' + date(s.expiresAt),
+          (p.runner ? btn('replayStart', 'Reproduzir', 'tiny', id) : '<small>Conecte o executor</small>') +
+            btn('replayDiscard', 'Descartar', 'danger tiny', id),
+        )
+      })
+      .join('')
+  )
+}
 function incidentRow(item, bindings) {
   const hypotheses = item.hypotheses.map(({ ruleId, ruleRevision }) => {
     const active = bindings.some((r) => r.ruleId === ruleId && r.ruleRevision === ruleRevision)
@@ -1471,11 +1582,12 @@ function incidentRow(item, bindings) {
     .filter(Boolean)
     .join(' · ')
   return row(
-    incidentNames[item.source] + ' · ' + incidentSignals[item.signal],
+    incidentNames[item.source] + ' · ' + incidentSignals[item.signal] + ' · ' + h(item.id.slice(0, 10)),
     h(detail) + '<br>' + (hypotheses.length ? 'Hipótese · ' + hypotheses.join(', ') : 'Sem regra associada'),
-    item.deploy
+    (item.deploy
       ? link('incidentImpact', 'Deploy ' + item.deploy.slice(0, 12), item.deploy)
-      : '<small>Sem deploy indexado</small>',
+      : '<small>Sem deploy indexado</small>') +
+      (owner ? link('replaySetup', 'Preparar reprodução', item.id) : ''),
   )
 }
 async function incidentDialog(cursor = '') {
@@ -1506,6 +1618,7 @@ async function incidentDialog(cursor = '') {
   )
   box.innerHTML =
     controls +
+    replayVersions(page.replaySources) +
     '<h3>Incidentes do projeto · ' +
     page.total +
     '</h3>' +
@@ -2714,6 +2827,8 @@ async function change(action, id) {
   if (action === 'incidentImpact') return impactExplorer(id)
   if (action === 'incidents') return incidentDialog(id)
   if (action === 'incidentSetup') return incidentSetup(id)
+  if (action === 'replaySetup') return replaySetup(id)
+  if (action === 'replayStart' || action === 'replayDiscard') return replayConfirm(id, action === 'replayDiscard')
   if (action === 'selectRule' || action === 'viewDiscovery') {
     if (action === 'viewDiscovery') dlg.close()
     selectedRule = id
@@ -3061,6 +3176,32 @@ async function submit(f) {
   if (a === 'filterProofs') return browseProofs(a)
   if (a === 'impact') return f.sendIndex()
   if (a === 'incidentPreview') return f.preview(values)
+  if (a === 'replay-source' || a === 'replay') {
+    const project = pid,
+      workspace = ws
+    if (values.action === 'authorize') {
+      if (!f.elements.confirmed.checked) throw Error('Confirme a autorização.')
+      values.confirmed = true
+      try {
+        values.plan = JSON.parse(values.plan)
+      } catch {
+        throw Error('JSON de reprodução inválido.')
+      }
+    }
+    await api(a, { ...values, project })
+    if (f.elements.plan) f.elements.plan.value = ''
+    if (!f.isConnected || !dlg.open || project !== pid || workspace !== ws) return
+    if (a === 'replay' || values.action === 'discard') await refresh()
+    if (!f.isConnected || !dlg.open || project !== pid || workspace !== ws) return
+    flash(
+      a === 'replay'
+        ? 'Reprodução agendada. Acompanhe em Executor.'
+        : values.action === 'discard'
+          ? 'Versão descartada.'
+          : 'Versão autorizada.',
+    )
+    return incidentDialog()
+  }
   if (a === 'incident-source') {
     const project = pid,
       workspace = ws

@@ -15,6 +15,7 @@ import {
   token,
 } from './common.mjs'
 import { bindings } from './impact.mjs'
+import { expireReplays, replaySources } from './replay.mjs'
 
 const scope = (p) => p.w + '/' + p.id
 const clock = async (db) => (db.clock ? (await db.clock()).getTime() : Date.now())
@@ -107,15 +108,21 @@ export async function expireIncidents(db) {
   const now = await clock(db)
   await db.clean('incident', now - retentionMs + 1)
   await db.clean('incidentBudget', now - 60000 + 1)
+  await expireReplays(db, now)
   return now
 }
 
 export async function incidentPage(db, ctx, p, cursor) {
   may(ctx, 'viewer')
-  await expireIncidents(db)
+  const at = await expireIncidents(db)
   const page = await db.page('incident', scope(p), 25, cursor)
   const channels = ctx.role === 'owner' ? await db.list('incidentSource', scope(p), 4) : []
-  return { ...page, ...(await references(db, p)), sources: channels.map(publicSource) }
+  return {
+    ...page,
+    ...(await references(db, p)),
+    sources: channels.map(publicSource),
+    replaySources: await replaySources(db, ctx, p, at),
+  }
 }
 
 function decode(raw) {

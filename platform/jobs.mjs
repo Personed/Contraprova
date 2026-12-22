@@ -14,6 +14,7 @@ import {
   addTiming,
 } from './partitions.mjs'
 import { nextSequence, matchesRule } from './evidence.mjs'
+import { readReplay, judgeReplay } from './replay.mjs'
 import { record, reportOf, approved, readCoverage } from './projects.mjs'
 import { planCoverage } from '../lib/coverage.mjs'
 import { analyze } from '../lib/matrix.mjs'
@@ -141,7 +142,7 @@ export async function runnerProject(db, key) {
   check(p?.workerHash === hash(key), 'Credencial expirada.', 403)
   return p
 }
-export async function runner(db, key, action, b) {
+export async function runner(db, key, action, b, env = {}) {
   const p = await runnerProject(db, key)
   if (action === 'claim') {
     const executor = executorOf(b)
@@ -151,16 +152,32 @@ export async function runner(db, key, action, b) {
     if (seen?.status !== status || Date.now() - seen.at >= 30000)
       await db.put('workerStatus', p.id, 'last', { at: Date.now(), status })
     if (!compatible) return { idle: true, incompatible: true }
+    const canReplay =
+      b.protocol === 1 &&
+      b.replay === 1 &&
+      typeof b.replayImage === 'string' &&
+      /^sha256:[0-9a-f]{64}$/.test(b.replayImage)
     // A transação do store serializa a seleção e a gravação da reserva entre réplicas.
     // Limite de limpeza por transação para não monopolizar o banco após uma interrupção.
     for (let cleaned = 0; cleaned < 32; cleaned++) {
-      const item = await db.nextQueued(p.id, Date.now())
+      const item = await db.nextQueued(p.id, Date.now(), canReplay)
       if (!item) break
       const j = item.job
       if (b.jobId !== undefined && b.jobId !== j.id) break
       if (exhausted(j, Date.now())) {
         await outcome(db, j, 'error', 'Execução expirou três vezes.')
         continue
+      }
+      let replay
+      if (j.replay) {
+        replay = await readReplay(db, p, j, env)
+        if (!replay) {
+          await outcome(db, j, 'canceled', 'Fonte indisponível.')
+          continue
+        }
+        if (j.replay.image && j.replay.image !== b.replayImage) return { idle: true, incompatible: true }
+        j.replay.image = b.replayImage
+        replay.image = b.replayImage
       }
       // Na reserva por estado o próprio servidor escolhe os próximos vizinhos.
       const partitioning = executor && j.coverage && j.status === 'waiting'
@@ -199,6 +216,7 @@ export async function runner(db, key, action, b) {
         heads: j.heads,
         project: p.id,
         ...reservation,
+        ...(replay && { replay }),
         repo: p.github?.repo,
         ...(b.coverage === 1 && j.coverage && { coverage: j.coverage }),
       }
@@ -225,6 +243,8 @@ export async function runner(db, key, action, b) {
       409,
     )
   if (j.checks) check(await currentJob(db, p, j), 'Geração do Check expirada.', 409)
+  const replay = j.replay && (await readReplay(db, p, j, env))
+  if (j.replay) check(replay && j.replay.revision === b.revision, 'Fonte expirada ou versão divergente.', 409)
   if (action === 'extend') {
     const seen = await db.get('workerStatus', p.id, 'last')
     if (seen) await db.put('workerStatus', p.id, 'last', { ...seen, at: Date.now() })
@@ -248,6 +268,13 @@ export async function runner(db, key, action, b) {
     j.receipt = receipt
     await outcome(db, j, 'error', 'O executor não pôde medir. Verifique os registros locais.')
     return { ok: true }
+  }
+  if (replay) {
+    const { status, note, result } = judgeReplay(replay.plan, b.trials)
+    j.receipt = receipt
+    j.replayResult = result
+    await outcome(db, j, status, note)
+    return { ok: true, status, note }
   }
   const reports = slot ? await collectState(db, j, slot, b, receipt) : b.reports
   if (slot && !reports) return { ok: true, status: 'running' }

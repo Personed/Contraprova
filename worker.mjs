@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { scanBatch, git } from './lib/runner.mjs'
 import { openArtifacts } from './lib/artifacts.mjs'
+import { replayImage, replayTrials } from './lib/replay-postgres.mjs'
 import { revisionContent } from './lib/measurement.mjs'
 import { selectRuntime, measurementArgs } from './adapters/runtimes.mjs'
 import { ref } from './platform/ref.mjs'
@@ -319,6 +320,9 @@ export async function work(env, once = false, inspect = false) {
   )
     throw Error('Use a origem HTTPS do Counter sem caminho ou credenciais.')
   if (!env.CP_KEY || !env.CP_ADAPTER || !env.CP_REPO) throw Error('Defina CP_KEY, CP_ADAPTER e CP_REPO.')
+  if (env.CP_REPLAY === '1' && env.CP_MODE === 'local-trusted')
+    throw Error('A reprodução de incidentes exige Docker.')
+  const image = env.CP_REPLAY === '1' ? replayImage() : null
   const api = async (method, payload) => {
     // Depois de um ensaio demorado a conexão anterior pode ter expirado no proxy.
     const retries = method === 'claim' ? 0 : 2
@@ -383,6 +387,7 @@ export async function work(env, once = false, inspect = false) {
       coverage: 1,
       riskExpansion: 1,
       mergeGroup: 1,
+      ...(image && { replay: 1, replayImage: image }),
       ...(distributed && { states: 1, executor, jobId }),
       contracts: [2],
       profiles: ['events', ...profileTypes],
@@ -401,7 +406,31 @@ export async function work(env, once = false, inspect = false) {
     const proof = {
       id: job.id,
       lease,
+      ...(job.replay && { revision: job.replay.revision }),
       ...(job.mask !== undefined && { mask: job.mask, revision: job.revision }),
+    }
+    if (job.replay) {
+      let trials
+      try {
+        if (!image) throw Error('Reprodução desabilitada.')
+        trials = await replayTrials(job.replay, image, () => api('extend', proof))
+      } catch (error) {
+        if (error.status !== 409) await deliver({ ...proof, error: true })
+        console.error(error.code === 'timeout' ? 'Tempo de reprodução esgotado.' : 'Reprodução interrompida.')
+        if (once) {
+          process.exitCode = 2
+          return
+        }
+        continue
+      }
+      const result = await deliver({ ...proof, trials })
+      if (result) console.log(job.id, result.status)
+      if (once) {
+        if (!result) process.exitCode = 2
+        else if (result.status !== 'passed') process.exitCode = 1
+        return
+      }
+      continue
     }
     const reports = [],
       timing = { gitMs: 0, probeMs: 0 }

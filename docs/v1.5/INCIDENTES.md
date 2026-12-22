@@ -2,6 +2,8 @@
 
 Em **Integrações → Incidentes → Abrir incidentes**, selecione uma origem e cole um exemplo sintético. A prévia usa o mesmo filtro do servidor e apaga o campo depois da análise. O exemplo fica no navegador. O resultado mostra os campos permitidos antes de autenticação, deduplicação e cota. Use horários recentes e atualize a página de incidentes depois de importar um índice ou aprovar uma regra.
 
+Quando um sinal sugerir uma falha dependente do esquema, o titular pode [autorizar uma reprodução com estado](REPRODUCAO.md). Essa etapa exige um plano sintético ou previamente anonimizado e um executor habilitado.
+
 ## Preparar o projeto
 
 1. Importe o [índice de impacto](../v1.3/IMPACTO.md) do commit publicado e configure a origem para informar o SHA completo. O Counter procura essa revisão entre os 100 índices mais recentes do projeto. O link **Deploy** abre o índice correspondente. Uma versão textual, um SHA abreviado ou uma revisão desconhecida deixam o vínculo vazio.

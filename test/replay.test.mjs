@@ -238,6 +238,29 @@ test('#54 · ensaio instável, perda no retorno e defeito de esquema não viram 
   assert.ok(jobs.every((j) => j.status !== 'passed'))
 })
 
+test('#54 · um sucesso incompatível com as colunas, os dados ou as diferenças é recusado', async (t) => {
+  const f = await setup(t)
+  const wrong = fixed()
+  wrong.probe.expected = [1, 2]
+  const lossy = fixed()
+  lossy.migrations[0].down = [
+    { op: 'drop', table: 't1', column: 'c2' },
+    { op: 'set', table: 't1', column: 'c1', value: 0 },
+  ]
+  for (const [plan, result] of [
+    [broken(), clean],
+    [wrong, clean],
+    [lossy, clean],
+    [fixed(), { ...clean, changed: [0, 0] }],
+  ]) {
+    const source = await f.authorize(plan)
+    await f.schedule(source, 'pedido-' + source.id)
+    const request = await f.runner('claim', capabilities)
+    await f.runner('complete', proof(request, result), 422)
+    await f.discard(source)
+  }
+})
+
 test('#54 · executor legado ainda mede trabalhos comuns e nunca recebe o instantâneo', async (t) => {
   const f = await setup(t)
   const source = await f.authorize()
@@ -258,11 +281,8 @@ test('#54 · executor legado ainda mede trabalhos comuns e nunca recebe o instan
     detail: sentinel,
   })
   assert.equal((await f.state()).jobs.find((o) => o.id === j.id).status, 'error')
-  await noDataForReplay(f)
-})
-async function noDataForReplay(f) {
   assert.ok(!JSON.stringify((await f.state()).jobs).includes(sentinel))
-}
+})
 
 const at = '2026-12-01T12:30:00.000Z'
 async function exercise(execute) {
@@ -282,6 +302,23 @@ async function exercise(execute) {
   assert.equal(loss.probe, 'match')
   assert.deepEqual(loss.changed, [2, 2, 2, 2])
   assert.deepEqual(loss.restored, [false, false])
+  const reordered = fixed()
+  reordered.tables[0] = {
+    table: 't1',
+    columns: ['c1', 'c2'],
+    rows: [
+      [5, 10],
+      [5, 11],
+    ],
+  }
+  reordered.probe.expected = [10, 11]
+  reordered.migrations = [
+    {
+      up: [{ op: 'drop', table: 't1', column: 'c1' }],
+      down: [{ op: 'add', table: 't1', column: 'c1', value: 5 }],
+    },
+  ]
+  assert.deepEqual((await run(reordered)).restored, [false])
   const data = fixed()
   data.tables.push({ table: 't2', columns: ['c1'], rows: [[null]] })
   data.migrations.unshift({
@@ -314,6 +351,51 @@ test('#54 · PostgreSQL real executa ida e volta sem contaminar a repetição se
     const results = await admin.query(sql)
     return results.flatMap((r) => r.rows).find((row) => row.report).report
   })
+})
+
+test(
+  '#54 · PostgreSQL reserva uma vez, preserva a imagem e rejeita a entrega da reserva anterior',
+  pgOnly,
+  async (t) => {
+    const { env } = await isolatedPostgres(t)
+    const f = await setup(t, env)
+    const s = await f.authorize()
+    const [a, b] = await Promise.all([f.schedule(s), f.schedule(s)])
+    assert.equal(a.id, b.id)
+    assert.equal((await f.state()).usage, 1)
+    const claims = await Promise.all([f.runner('claim', capabilities), f.runner('claim', capabilities)])
+    assert.equal(claims.filter((r) => r.idle).length, 1)
+    const old = claims.find((r) => !r.idle)
+    await f.api.store.tx(async (db) => {
+      const job = await db.get('job', f.p.id, a.id)
+      await db.put('job', f.p.id, a.id, { ...job, until: 0 })
+    })
+    assert.equal(
+      (await f.runner('claim', { ...capabilities, replayImage: 'sha256:' + 'c'.repeat(64) })).incompatible,
+      true,
+    )
+    const fresh = await f.runner('claim', capabilities)
+    assert.notEqual(fresh.lease, old.lease)
+    await f.runner('complete', proof(old), 409)
+    assert.equal((await f.runner('complete', proof(fresh))).status, 'passed')
+    await f.discard(s)
+    await noData(f)
+  },
+)
+
+test('#54 · o painel do executor mostra as diferenças de ida e volta sem linhas de origem', async (t) => {
+  const f = await setup(t)
+  const source = await f.authorize()
+  await f.schedule(source)
+  const request = await f.runner('claim', capabilities)
+  await f.runner('complete', proof(request))
+  const { q } = await openPanel(t, f.root, f.owner, f.root + '/#fila')
+  const text = q('#view').textContent
+  assert.ok(text.includes(source.revision.slice(0, 12)))
+  assert.ok(text.includes('Ida 1 · criar t1.c2'))
+  assert.ok(text.includes('Volta 1 · remover t1.c2'))
+  assert.ok(text.includes('restaurado'))
+  assert.ok(!text.includes('915743'))
 })
 test('#54 · o executor valida novamente a entrada e rejeita texto livre antes do Docker', async () => {
   const { compileReplay } = await import('../lib/replay.mjs')
