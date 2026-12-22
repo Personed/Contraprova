@@ -1,6 +1,9 @@
 import { parseArgs } from 'node:util'
 import { inspectionFormat } from '../lib/inspection.mjs'
 import {
+  compareDeliveries,
+  changesText,
+  comparisonStatus,
   comparisonText,
   exitStatus,
   InspectionError,
@@ -17,16 +20,32 @@ export async function inspect(args) {
       options = parseArgs({
         args,
         allowPositionals: true,
-        options: { json: { type: 'boolean' }, offline: { type: 'string' } },
+        options: {
+          json: { type: 'boolean' },
+          offline: { type: 'string', multiple: true },
+          against: { type: 'string', multiple: true },
+        },
       })
     } catch {
       throw new InspectionError('usage')
     }
     const { positionals, values } = options
-    if (values.offline !== undefined ? positionals.length !== 0 : positionals.length !== 1)
+    if (
+      values.offline
+        ? values.offline.length !== 1 || !values.offline[0] || positionals.length !== 0
+        : positionals.length !== 1
+    )
       throw new InspectionError('usage')
-    const view =
-      values.offline !== undefined ? await offline(values.offline) : await online(positionals[0], process.env)
+    const current = values.offline?.[0] ?? positionals[0]
+    if (values.against) {
+      if (values.against.length !== 1 || !values.against[0]) throw new InspectionError('usage')
+      const result = await compareDeliveries(values.against[0], current, values.offline ? null : process.env)
+      const status = comparisonStatus(result)
+      process.stdout.write(json ? JSON.stringify(result) + '\n' : changesText(result))
+      process.exitCode = status
+      return
+    }
+    const view = values.offline ? await offline(current) : await online(current, process.env)
     const status = exitStatus(view)
     process.stdout.write(json ? JSON.stringify(view) + '\n' : comparisonText(view))
     process.exitCode = status

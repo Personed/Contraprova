@@ -58,6 +58,8 @@ Em **Planos de reversão**, compare o que acontece ao retirar C e D. Com a entre
 
 Para consultar a execução que o Check destacou, abra **Inspecionar na CLI e no VS Code** na revisão. O [guia de inspeção](docs/v1.4/INSPECAO.md) mostra como comparar os planos e preparar uma reprodução pelos commits medidos. Para conferir um relatório baixado sem acessar a rede, use `node cli.mjs inspect --offline relatorio.json --json`.
 
+Para ver o que mudou desde a entrega anterior, use `node cli.mjs inspect --offline atual.json --against anterior.json`. No VS Code, instale o VSIX gerado por `npm run editor:build` e escolha **Counter: Comparar entregas**. A CLI e o editor também aceitam duas revisões do mesmo projeto no Counter.
+
 A tecla `/` abre a busca de telas e regras fora dos campos de texto. No celular, o menu reúne a navegação e a troca de espaço.
 
 ## Quando abrir uma regressão

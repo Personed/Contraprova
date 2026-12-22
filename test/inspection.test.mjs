@@ -46,7 +46,7 @@ async function cli(args, status, env = {}) {
   if (!args.includes('--json')) return r.stdout
   assert.equal(r.stderr, '')
   const value = JSON.parse(r.stdout)
-  assert.equal(value.format, format)
+  assert.equal(value.format, args.includes('--against') && !value.error ? 'counter/comparison/1' : format)
   return value
 }
 async function serve(t, handle) {
@@ -144,6 +144,8 @@ test('#52 · CLI recusa segredos nos argumentos, origem insegura e redirecioname
     [[id, '--token', key], env],
     [[key], env],
     [[id, '--offline', secret], env],
+    [[id, '--against', id, '--against', id], env],
+    [['--offline', secret, '--offline', secret, '--against', secret], env],
     [[id], tokenEnv('http://remote.invalid')],
     [[id], tokenEnv('https://user:' + secret + '@example.test')],
     [[id], tokenEnv(root + '?secret=' + secret)],
@@ -221,9 +223,21 @@ test('#52 · a referência de PR segue o Check e o ID anterior permanece visivel
   assert.equal((await f.state()).usage, 2)
 })
 
-async function editor(t, env, reference, file) {
-  const dir = join(temporary(t), 'counter-vscode')
-  await execute(process.execPath, ['scripts/editor.mjs', dir])
+async function editor(t, env, reference, file, packaged = false) {
+  const output = temporary(t)
+  const dir = join(output, packaged ? 'extension' : 'counter-vscode')
+  if (packaged) {
+    const { stdout } = await execute(process.execPath, ['scripts/vsix.mjs', output])
+    const archive = stdout.trim()
+    if (process.platform === 'win32') await execute('tar', ['-xf', archive, '-C', output])
+    else await execute('unzip', ['-q', archive, '-d', output])
+    assert.match(
+      readFileSync(join(output, 'extension.vsixmanifest'), 'utf8'),
+      /Microsoft.VisualStudio.Code.Manifest/,
+    )
+    assert.match(readFileSync(join(output, '[Content_Types].xml'), 'utf8'), /vsixmanifest/)
+    await assert.rejects(execute(process.execPath, ['scripts/vsix.mjs', output]))
+  } else await execute(process.execPath, ['scripts/editor.mjs', dir])
   const manifest = JSON.parse(readFileSync(join(dir, 'package.json')))
   const { register } = await import(pathToFileURL(join(dir, manifest.main)))
   const commands = new Map()
@@ -248,6 +262,7 @@ async function editor(t, env, reference, file) {
         window.activeTextEditor = { document: { uri: right } }
         history.diff.push({
           left: provider.provideTextDocumentContent(left),
+          leftUri: left,
           right: provider.provideTextDocumentContent(right),
           uri: right,
           title,
@@ -266,7 +281,13 @@ async function editor(t, env, reference, file) {
     },
   }
   await register(host, { subscriptions: [] }, env)
-  for (const command of ['counter.inspect', 'counter.offline', 'counter.reproduce', 'counter.openReview']) {
+  for (const command of [
+    'counter.inspect',
+    'counter.compare',
+    'counter.offline',
+    'counter.reproduce',
+    'counter.openReview',
+  ]) {
     assert.ok(manifest.contributes.commands.some((c) => c.command === command))
     assert.ok(commands.has(command))
   }
@@ -460,3 +481,154 @@ test(
     assert.equal((await cli(['pr:1', '--json'], 2, env)).error.code, 'conflict')
   },
 )
+
+test('#52 · PostgreSQL permite comparar duas execuções sem incrementar o uso', pgOnly, async (t) => {
+  const f = await mcpSite(t)
+  const first = await f.action('import', { report: demo[2] })
+  const second = await f.action('import', { report: demo[3] })
+  const token = await f.create('comparacao', 'read')
+  const env = tokenEnv(f.root, token.key)
+  const args = [second.id, '--against', f.root + path(f, first), '--json']
+  const pair = await cli(args, 0, env)
+  assert.equal(pair.before.revision.run, first.id)
+  assert.equal(pair.after.revision.run, second.id)
+  assert.equal(pair.changes.length, 7)
+  await f.action('mcp-token', { action: 'revoke', agent: token.agent, id: token.id })
+  assert.equal((await cli(args, 2, env)).error.code, 'unauthorized')
+  assert.equal((await f.state()).usage, 2)
+})
+
+test('#52 · comparar dois relatórios no VSIX e na CLI alinha ordens e retiradas sem rede', async (t) => {
+  const before = save(t, { ...demo[2], token: secret })
+  const after = save(t, demo[3])
+  let requests = 0
+  const env = tokenEnv(
+    await serve(t, (_req, res) => {
+      requests++
+      res.end()
+    }),
+  )
+  const args = ['--offline', after, '--against', before]
+  const result = await cli([...args, '--json'], 0, env)
+  verifyComparison(result.before)
+  assert.equal(result.after.matrix.status, 'passed')
+  assert.equal(result.sameBase, true)
+  assert.equal(result.ruleVerified, false)
+  assert.deepEqual(
+    result.changes.map((d) => d.key),
+    ['A+B+C', 'A+B+C+E', 'ABCDE/3', 'ABCDE/D/0', 'ABCDE/DC/0', 'ABDCE/D/0', 'ABDCE/DC/0'],
+  )
+  const change = result.changes.find((d) => d.key === 'ABDCE/D/0')
+  assert.equal(change.before.value, 2500)
+  assert.equal(change.after.value, 1200)
+  assert.equal(change.before.evidence, '#/sequences/0/rollbacks/0/steps/0')
+  assert.match(await cli(args, 0, env), /ABDCE\/D\/0.*2500.*1200/)
+  const e = await editor(t, env, undefined, undefined, true)
+  const files = [before, after]
+  e.window.showQuickPick = async (items) => items.find((i) => i.offline)
+  e.window.showOpenDialog = async () => [{ scheme: 'file', fsPath: files.shift() }]
+  e.window.showInputBox = async () => assert.fail('A comparação offline não solicita token')
+  await e.run('compare')
+  assert.deepEqual(e.history.errors, [])
+  const { left, right, title } = e.history.diff[0]
+  assert.match(left, /ABDCE\/D\/0.*2500/)
+  assert.match(right, /ABDCE\/D\/0.*1200/)
+  assert.match(title, /7 diferenças/)
+  await e.run('openReview')
+  assert.equal(e.history.links.length, 0)
+  assert.equal(requests, 0)
+  assert.ok(!JSON.stringify(e.history).includes(secret))
+})
+
+test('#52 · reordenar planos preserva a comparação e retirar um plano deixa as etapas ausentes', async (t) => {
+  const report = structuredClone(demo[3])
+  const compare = () => cli(['--offline', save(t, report), '--against', save(t, demo[3]), '--json'], 0)
+  report.sequences.reverse()
+  for (const sequence of report.sequences) sequence.rollbacks.reverse()
+  assert.deepEqual((await compare()).changes, [])
+  report.sequences[0].rollbacks.shift()
+  const result = await compare()
+  assert.deepEqual(
+    result.changes.map((d) => d.key),
+    ['ABCDE/CD/0', 'ABCDE/CD/1'],
+  )
+  assert.ok(result.changes.every((d) => d.before && d.after === null))
+})
+
+test('#52 · comparar revisões preserva o link de cada lado e recusa a segunda leitura expirada', async (t) => {
+  const f = await site(t)
+  const runs = await Promise.all([demo[2], demo[3]].map((report) => f.action('import', { report })))
+  const views = await Promise.all(runs.map((r) => f.owner.request(route(f, r.id))))
+  views[0].freshness = 'stale'
+  let expire = false
+  const root = await serve(t, (req, res) => {
+    const index = views.findIndex((v) => '/api/inspect?ref=' + v.revision.run === req.url)
+    if (index < 0 || (expire && index === 1)) {
+      res.writeHead(401)
+      res.end(secret)
+      return
+    }
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(views[index]))
+  })
+  const env = tokenEnv(root)
+  const args = [runs[1].id, '--against', runs[0].id, '--json']
+  const pair = await cli(args, 3, env)
+  assert.equal(pair.before.freshness, 'stale')
+  assert.equal(pair.changes.length, 7)
+  const e = await editor(t, env)
+  e.window.showQuickPick = async (items) => items.find((i) => !i.offline)
+  const refs = runs.map((r) => r.id)
+  e.window.showInputBox = async () => refs.shift()
+  await e.run('compare')
+  assert.deepEqual(e.history.errors, [])
+  const view = e.history.diff[0]
+  assert.match(view.left, /desatualizada/)
+  await e.run('openReview')
+  e.window.activeTextEditor.document.uri = view.leftUri
+  await e.run('openReview')
+  assert.deepEqual(e.history.links, [root + views[1].reviewPath, root + views[0].reviewPath])
+  const status = views[1].matrix.status
+  views[1].matrix.status = null
+  const invalid = await cli(args, 2, env)
+  assert.equal(invalid.error.code, 'invalid_response')
+  assert.ok(!invalid.before)
+  views[1].matrix.status = status
+  expire = true
+  const denied = await cli(args, 2, env)
+  assert.equal(denied.error.code, 'unauthorized')
+  assert.ok(!denied.before)
+  refs.push(...runs.map((r) => r.id))
+  await e.run('compare')
+  assert.equal(e.history.diff.length, 1)
+  assert.match(e.history.errors.at(-1), /expirado/)
+  assert.doesNotMatch(JSON.stringify(e.history), /cpm_|SENTINELA_PRIVADA/)
+})
+
+test('#52 · compara por posição e recusa outra regra ou outra dimensão', async (t) => {
+  const before = save(t, sample())
+  for (const other of [
+    { ...sample(), unit: 'outra' },
+    { ...sample(), rule: 'outra' },
+    { ...sample(), expected: 0 },
+    { ...sample(), branches: ['a'], rows: sample().rows.slice(0, 2) },
+  ]) {
+    const error = await cli(['--offline', save(t, other), '--against', before, '--json'], 2)
+    assert.equal(error.error.code, 'incompatible')
+  }
+  const after = save(t, { ...sample(false), rows: sample(false).rows.reverse() })
+  const fixed = await cli(['--offline', after, '--against', before, '--json'], 0)
+  assert.equal(fixed.sameBase, null)
+  assert.deepEqual(
+    fixed.changes.map((d) => d.key),
+    ['A+B+C'],
+  )
+  const gap = sample()
+  gap.rows[1] = { mask: 1, value: null, error: 'not_selected' }
+  const incomplete = await cli(['--offline', after, '--against', save(t, gap), '--json'], 2)
+  assert.equal(incomplete.changes[0].before.reason, 'not_selected')
+  assert.equal(
+    (await cli(['--offline', before, '--against', after, '--json'], 1)).after.matrix.status,
+    'failed',
+  )
+})

@@ -12,6 +12,7 @@
   "contributes": {
     "commands": [
       { "command": "counter.inspect", "category": "Counter", "title": "Inspecionar entrega" },
+      { "command": "counter.compare", "category": "Counter", "title": "Comparar entregas" },
       { "command": "counter.offline", "category": "Counter", "title": "Conferir relatório offline" },
       { "command": "counter.reproduce", "category": "Counter", "title": "Preparar reprodução", "icon": "$(copy)" },
       { "command": "counter.openReview", "category": "Counter", "title": "Abrir revisão no painel", "icon": "$(link-external)" }
