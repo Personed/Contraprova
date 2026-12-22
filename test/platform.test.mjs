@@ -648,3 +648,81 @@ if (process.env.CP_TEST_DOCKER === '1')
       }
     }
   })
+
+test('Execução local · #56 · a prova mede commits relacionados e exige o mesmo defeito antes da correção', async (t) => {
+  const { setup } = await import('./replay-fixtures.mjs')
+  const { promote, approve, resolve, verify } = await import('./incident-case-fixtures.mjs')
+  const { race } = await import('./delivery-fixtures.mjs')
+  const { sha, settings } = await gitFixture(t)
+  const repo = settings.CP_REPO
+  const commit = (condition) => {
+    writeFileSync(join(repo, 'apply.mjs'), 'export const apply=(seen,stored)=>' + condition)
+    git(repo, 'add', 'apply.mjs')
+    git(repo, 'commit', '-qm', 'Política de lançamento')
+    return sha('HEAD')
+  }
+  const broken = commit('!seen')
+  const invalid = commit('true')
+  const fixed = commit('!stored')
+  const dir = mkdtempSync(join(tmpdir(), 'counter-56-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const adapter = join(dir, 'probe.mjs')
+  writeFileSync(
+    adapter,
+    `import {readFileSync} from 'node:fs'
+    const {version,ruleRevision,input}=JSON.parse(readFileSync(0,'utf8'))
+    const {apply}=await import(process.cwd()+'/apply.mjs')
+    const writes=[], reads=new Map()
+    let stored=false
+    for(const e of input.steps){
+      const key=e.delivery+'/'+e.copy
+      if(e.action==='read') reads.set(key,stored)
+      if(e.action==='write'){
+        const accepted=apply(reads.get(key),stored)
+        if(accepted) stored=true
+        writes.push(accepted?'applied':'ignored')
+      }
+    }
+    console.log(JSON.stringify({version,ruleRevision,value:{writes}}))`,
+  )
+  const probe = { base: broken, heads: [{ sha: sha('stream') }], rules: [], incidentProof: { issueId: 'x' } }
+  assert.throws(
+    () => measureJob(probe, { ...settings, CP_MODE: 'docker', CP_REPEAT: '2' }),
+    /merge-base|descendente/,
+  )
+  assert.throws(
+    () => measureJob({ ...probe, heads: [{ sha: fixed }] }, { ...settings, CP_MODE: 'local-trusted' }),
+    /Docker/,
+  )
+  if (settings.CP_MODE !== 'docker') return
+  const { distributions } = await import('../scripts/dist.mjs')
+  const { worker } = distributions(dir)
+  await promisify(execFile)('unzip', ['-q', worker.file, '-d', dir])
+  const f = await setup(t)
+  const source = await f.authorize(race())
+  const job = await f.schedule(source)
+  const env = {
+    ...process.env,
+    ...settings,
+    CP_ADAPTER: adapter,
+    CP_KEY: f.key,
+    CP_URL: f.root,
+    CP_REPLAY: '1',
+    CP_REPEAT: '2',
+  }
+  const run = () =>
+    promisify(execFile)(process.execPath, ['worker.mjs', '--once'], { env, cwd: dir, timeout: 80000 })
+  await assert.rejects(run(), (e) => e.code === 1)
+  const c = await promote(f, { job, source }, broken)
+  await approve(f, c)
+  await f.action('incident-case', verify(c, 'invalid-56', invalid))
+  await assert.rejects(run(), (e) => e.code === 1)
+  assert.equal((await f.state()).analysis[0].pair.reason, 'invalid_fix')
+  const pair = await f.action('incident-case', verify(c, 'correct-56', fixed))
+  await run()
+  const closed = await f.action('incident-case', resolve(c, pair))
+  assert.equal(closed.status, 'resolved')
+  assert.equal(closed.resolution.fix, fixed)
+  assert.equal(sha('HEAD'), fixed)
+  assert.equal(git(repo, 'status', '--porcelain'), '')
+})
